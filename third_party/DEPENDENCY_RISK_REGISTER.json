@@ -1,0 +1,804 @@
+{
+  "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+  "production_audit": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0
+    },
+    "dependencies": 447,
+    "devDependencies": 0,
+    "optionalDependencies": 193,
+    "totalDependencies": 640
+  },
+  "full_audit": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 7,
+      "high": 5,
+      "critical": 0
+    },
+    "dependencies": 459,
+    "devDependencies": 1084,
+    "optionalDependencies": 375,
+    "totalDependencies": 1724
+  },
+  "rows": [
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1164782",
+      "GHSA": "GHSA-px8p-9vwx-vf98",
+      "CVE_aliases": [
+        "CVE-2026-45820"
+      ],
+      "package": "fflate",
+      "versions": [
+        "0.8.2"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "apps__desktop-host>@deepseek-ai/libreoffice-kit>fflate",
+        "packages__document__office-to-pdf>@deepseek-ai/libreoffice-kit>fflate",
+        "packages__skill__skill-office>@deepseek-ai/libreoffice-kit>fflate"
+      ],
+      "fixed_range": ">=0.8.3",
+      "category": "Office / Desktop dependency",
+      "affected_api_and_input": "unzipSync on an attacker ZIP64 archive; Office/LibreOffice-kit not mounted; Web accepts HDF5 uploads only and never ZIP extraction.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/101arrowz/fflate/commit/e6d5e6e1076892f72770ac732d83c81da9f3316e",
+        "https://github.com/101arrowz/fflate/blob/f7873560ad229c22c4b23b06c6a3806ffde77569/src/index.ts#L2714",
+        "https://github.com/101arrowz/fflate/releases/tag/v0.8.3"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1240991",
+      "GHSA": "GHSA-ch52-4w7c-c8xp",
+      "CVE_aliases": [
+        "CVE-2026-93748"
+      ],
+      "package": "http-cache-semantics",
+      "versions": [
+        "4.2.0"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "packages__telemetry__otel>got>cacheable-request>http-cache-semantics"
+      ],
+      "fixed_range": ">=4.3.0",
+      "category": "Telemetry transitive runtime dependency",
+      "affected_api_and_input": "otel > got > cacheable-request; shared security-zeroed cache plus client max-stale required. got.post exporter does not configure cache; Got default cache is undefined. otel is not mounted by sdk-minimal.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/kornelski/http-cache-semantics/issues/56",
+        "https://github.com/kornelski/http-cache-semantics/blob/f01112e954b83cfa8765b633ba880e5e980aa54c/index.js#L425-L441",
+        "https://github.com/kornelski/http-cache-semantics/blob/f01112e954b83cfa8765b633ba880e5e980aa54c/index.js#L603-L623",
+        "https://www.vulncheck.com/advisories/http-cache-semantics-through-4.2.0-cross-user-cache-disclosure-via-max-stale"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242595",
+      "GHSA": "GHSA-5r4p-p66f-jhc7",
+      "CVE_aliases": [
+        "CVE-2026-109955",
+        "CVE-2026-111757"
+      ],
+      "package": "hono",
+      "versions": [
+        "4.13.7"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__llm__llm-pi-ai>@earendil-works/pi-ai>@google/genai>@modelcontextprotocol/sdk>@hono/node-server>hono",
+        "packages__llm__llm-pi-ai>@earendil-works/pi-ai>@google/genai>@modelcontextprotocol/sdk>hono",
+        "packages__subagent__subagent-claude-code>@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk>@hono/node-server>hono",
+        "packages__subagent__subagent-claude-code>@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk>hono",
+        "packages__subagent__subagent-claude-code>@modelcontextprotocol/sdk>@hono/node-server>hono",
+        "packages__subagent__subagent-claude-code>@modelcontextprotocol/sdk>hono"
+      ],
+      "fixed_range": ">=4.13.11",
+      "category": "Transitive MCP Server HTTP/static support",
+      "affected_api_and_input": "Hono serveStatic and per-prefix security middleware plus crafted path; no Hono server/static API mounted in preview (Python serves React).",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/honojs/hono/security/advisories/GHSA-5r4p-p66f-jhc7",
+        "https://github.com/honojs/hono/commit/8b05c774ef1555c70f5ba5e2991b7e77cc3635cc",
+        "https://github.com/honojs/hono/releases/tag/v4.13.11"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242625",
+      "GHSA": "GHSA-698v-4r3x-3vcv",
+      "CVE_aliases": [
+        "CVE-2026-112943"
+      ],
+      "package": "vite",
+      "versions": [
+        "8.2.2"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__test-support__client-runtime>vitest>vite",
+        "packages__test-support__session-snapshot>vitest>vite"
+      ],
+      "fixed_range": ">=8.2.4",
+      "category": "Test-support / build tool",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-698v-4r3x-3vcv",
+        "https://github.com/vitejs/launch-editor/pull/155",
+        "https://github.com/vitejs/launch-editor/commit/3c2f9bf2ff8fe63d056a8f9cc52d825b66ca79fc",
+        "https://github.com/vitejs/launch-editor/releases/tag/v2.14.2"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242628",
+      "GHSA": "GHSA-22jm-h49p-29qw",
+      "CVE_aliases": [
+        "CVE-2026-111767"
+      ],
+      "package": "@modelcontextprotocol/sdk",
+      "versions": [
+        "1.31.0"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "packages__llm__llm-pi-ai>@earendil-works/pi-ai>@google/genai>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@modelcontextprotocol/sdk"
+      ],
+      "fixed_range": ">=1.32.0",
+      "category": "MCP client dependency / test-only Server",
+      "affected_api_and_input": "HTTP McpServer/Server with a shared experimental taskStore; preview creates neither.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-22jm-h49p-29qw",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2925",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/727075b5bbeb77fbea22041b36b72a73042160fa"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242629",
+      "GHSA": "GHSA-6prh-2h8m-c8cw",
+      "CVE_aliases": [
+        "CVE-2026-111769"
+      ],
+      "package": "@modelcontextprotocol/client",
+      "versions": [
+        "2.2.0"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__mcp__mcp-client>@modelcontextprotocol/client"
+      ],
+      "fixed_range": ">=2.3.0",
+      "category": "MCP runtime client capability",
+      "affected_api_and_input": "Streamable HTTP/SSE/OAuth redirect; DSH supports HTTP clients, so do not dismiss as stdio-only. Fixed default blocks cross-origin 307 in actual transport test.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6prh-2h8m-c8cw",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2901",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2902",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/30bfe5139f4b0825c90cd725f9a7e3f9af5e120d",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/433eb413dc305ebeb93b8ebcde0095a8fc0d5fa0"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242630",
+      "GHSA": "GHSA-6prh-2h8m-c8cw",
+      "CVE_aliases": [
+        "CVE-2026-111769"
+      ],
+      "package": "@modelcontextprotocol/sdk",
+      "versions": [
+        "1.31.0"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__llm__llm-pi-ai>@earendil-works/pi-ai>@google/genai>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@modelcontextprotocol/sdk"
+      ],
+      "fixed_range": ">=1.32.0",
+      "category": "MCP client dependency / test-only Server",
+      "affected_api_and_input": "HTTP/SSE/OAuth client redirect to another origin; stdio unaffected. Fixed SDK/client default tested against an owned 307 redirect canary.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6prh-2h8m-c8cw",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2901",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2902",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/30bfe5139f4b0825c90cd725f9a7e3f9af5e120d",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/433eb413dc305ebeb93b8ebcde0095a8fc0d5fa0"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242649",
+      "GHSA": "GHSA-46jr-4wx8-v453",
+      "CVE_aliases": [
+        "CVE-2026-111768"
+      ],
+      "package": "@modelcontextprotocol/sdk",
+      "versions": [
+        "1.31.0"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "packages__llm__llm-pi-ai>@earendil-works/pi-ai>@google/genai>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@modelcontextprotocol/sdk"
+      ],
+      "fixed_range": ">=1.32.0",
+      "category": "MCP client dependency / test-only Server",
+      "affected_api_and_input": "Untrusted HTTP MCP Server with complex tool input; patched maxToolInputElements is off by default. Preview has no MCP HTTP Server. Explicit bounded Server fixture is separately tested.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-46jr-4wx8-v453",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2926",
+        "https://github.com/modelcontextprotocol/typescript-sdk/pull/2927",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/6d8dbc6cb590edf766fcb66b636ca6b654e99c37",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/fd26801b3b387742fe24a90ed4b275dd6072209f"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242654",
+      "GHSA": "GHSA-r825-w8mm-5pxw",
+      "CVE_aliases": [
+        "CVE-2026-112944"
+      ],
+      "package": "vite",
+      "versions": [
+        "8.2.2"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__test-support__client-runtime>vitest>vite",
+        "packages__test-support__session-snapshot>vitest>vite"
+      ],
+      "fixed_range": ">=8.2.4",
+      "category": "Test-support / build tool",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-r825-w8mm-5pxw",
+        "https://github.com/vitejs/launch-editor/pull/156",
+        "https://github.com/vitejs/launch-editor/commit/f6e6701bb1f16f2dd242b321374f1b6cca6eb6d4",
+        "https://github.com/vitejs/launch-editor/releases/tag/v2.14.2"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242661",
+      "GHSA": "GHSA-587h-7wmj-h5pm",
+      "CVE_aliases": [
+        "CVE-2026-112942"
+      ],
+      "package": "vite",
+      "versions": [
+        "8.2.2"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "packages__test-support__client-runtime>vitest>vite",
+        "packages__test-support__session-snapshot>vitest>vite"
+      ],
+      "fixed_range": ">=8.2.4",
+      "category": "Test-support / build tool",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-587h-7wmj-h5pm",
+        "https://github.com/vitejs/launch-editor/commit/f13cd835d4b8e860b1d4d080ad8a490cc2463679",
+        "https://github.com/vitejs/launch-editor/releases/tag/v2.14.2"
+      ]
+    },
+    {
+      "audit": "original-production",
+      "advisory_row_id": "1242667",
+      "GHSA": "GHSA-rvq5-wwqv-78pq",
+      "CVE_aliases": [
+        "CVE-2026-111771"
+      ],
+      "package": "@modelcontextprotocol/sdk",
+      "versions": [
+        "1.31.0"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__llm__llm-pi-ai>@earendil-works/pi-ai>@google/genai>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk",
+        "packages__subagent__subagent-claude-code>@modelcontextprotocol/sdk"
+      ],
+      "fixed_range": ">=1.32.0",
+      "category": "MCP client dependency / test-only Server",
+      "affected_api_and_input": "HTTP requireBearerAuth/verifyBearerToken plus multi-service issuer and missing audience checks; patched expectedResource is off by default. Neither API exists in active DSH application source.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "PATCHED_COMPATIBLE_VERSION",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-rvq5-wwqv-78pq",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/40f8f4e229d963cd7fd2890bda2aeebe7005299a",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/5a0724d14cf34a27a3b070224d2996cdd611df9f",
+        "https://github.com/modelcontextprotocol/typescript-sdk/commit/5a1867390b91b8836f49af76c45427279f513325"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1102341",
+      "GHSA": "GHSA-67mh-4wv8-2f99",
+      "CVE_aliases": [],
+      "package": "esbuild",
+      "versions": [
+        "0.21.5"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "website>vite>esbuild",
+        "website>vitepress>@vitejs/plugin-vue>vite>esbuild",
+        "website>vitepress>vite>esbuild",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite>esbuild",
+        "website>vitepress-plugin-mermaid>vitepress>vite>esbuild"
+      ],
+      "fixed_range": ">=0.25.0",
+      "category": "Website dev server",
+      "affected_api_and_input": "esbuild serve API exposed to hostile webpage; only website Vite5 uses this version; no serve invocation in preview/build.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/evanw/esbuild/security/advisories/GHSA-67mh-4wv8-2f99",
+        "https://github.com/evanw/esbuild/commit/de85afd65edec9ebc44a11e245fd9e9a2e99760d"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1116229",
+      "GHSA": "GHSA-4w7w-66w2-5vf9",
+      "CVE_aliases": [
+        "CVE-2026-39365"
+      ],
+      "package": "vite",
+      "versions": [
+        "5.4.21"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "website>vite",
+        "website>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress>vite",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress-plugin-mermaid>vitepress>vite"
+      ],
+      "fixed_range": ">=6.4.2",
+      "category": "Upstream website development server",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/vite/security/advisories/GHSA-4w7w-66w2-5vf9",
+        "https://github.com/vitejs/vite/pull/22161",
+        "https://github.com/vitejs/vite/commit/79f002f2286c03c88c7b74c511c7f9fc6dc46694",
+        "https://github.com/vitejs/vite/releases/tag/v6.4.2",
+        "https://github.com/vitejs/vite/releases/tag/v7.3.2",
+        "https://github.com/vitejs/vite/releases/tag/v8.0.5"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1119441",
+      "GHSA": "GHSA-w5hq-g745-h8pq",
+      "CVE_aliases": [
+        "CVE-2026-41907",
+        "CVE-2026-41988"
+      ],
+      "package": "uuid",
+      "versions": [
+        "8.3.2"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "packages__client__ui-sidebar-documentpreview>@fortune-sheet/core>uuid",
+        "packages__client__ui-sidebar-documentpreview>@fortune-sheet/react>@fortune-sheet/core>uuid",
+        "packages__client__ui-sidebar-documentpreview>exceljs>uuid"
+      ],
+      "fixed_range": ">=11.1.1",
+      "category": "Office spreadsheet preview",
+      "affected_api_and_input": "Specific legacy UUID operation and untrusted trigger described in advisory; Office packages are not mounted by sdk-minimal or included in React preview.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/uuidjs/uuid/security/advisories/GHSA-w5hq-g745-h8pq",
+        "https://github.com/uuidjs/uuid/commit/32389c887c9e75f90442ee4cc95bbab0c4e8346e",
+        "https://github.com/uuidjs/uuid/commit/3d2c5b0342f0fcb52a5ac681c3d47c13e7444b34",
+        "https://github.com/uuidjs/uuid/commit/3d61d6ac1f782cf6b1dd8661c60f11722cd49a0d",
+        "https://github.com/uuidjs/uuid/commit/9d27ddf7046ce496ef39569ff84d948eeff9cb2a",
+        "https://github.com/uuidjs/uuid/releases/tag/v11.1.1",
+        "https://github.com/uuidjs/uuid/releases/tag/v12.0.1",
+        "https://github.com/uuidjs/uuid/releases/tag/v13.0.1",
+        "https://github.com/uuidjs/uuid/releases/tag/v14.0.0"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1120784",
+      "GHSA": "GHSA-v6wh-96g9-6wx3",
+      "CVE_aliases": [
+        "CVE-2026-53632"
+      ],
+      "package": "vite",
+      "versions": [
+        "5.4.21"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "website>vite",
+        "website>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress>vite",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress-plugin-mermaid>vitepress>vite"
+      ],
+      "fixed_range": ">=6.4.3",
+      "category": "Upstream website development server",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-v6wh-96g9-6wx3"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1123525",
+      "GHSA": "GHSA-fx2h-pf6j-xcff",
+      "CVE_aliases": [
+        "CVE-2026-53571"
+      ],
+      "package": "vite",
+      "versions": [
+        "5.4.21"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "website>vite",
+        "website>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress>vite",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress-plugin-mermaid>vitepress>vite"
+      ],
+      "fixed_range": ">=6.4.3",
+      "category": "Upstream website development server",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/vite/security/advisories/GHSA-fx2h-pf6j-xcff"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1139346",
+      "GHSA": "GHSA-jmr9-qjv8-65gv",
+      "CVE_aliases": [
+        "CVE-2026-56876"
+      ],
+      "package": "extract-zip",
+      "versions": [
+        "2.0.1"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        ".>extract-zip",
+        "apps__desktop>extract-zip"
+      ],
+      "fixed_range": null,
+      "category": "Optional primary-runtime / Desktop preparation",
+      "affected_api_and_input": "Untrusted ZIP plus symlink/path collision required. Only scripts/primary-runtime/prepare.ts and apps/desktop/scripts/prepare-runtime.ts import it; neither is invoked by bootstrap run build. Optional download function also checks locked archive hash. These preparation/packaging commands are outside qualification.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/ziad626/extract-zip-security-research/security/advisories/GHSA-x7jf-2287-qcpf",
+        "https://raw.githubusercontent.com/cisagov/CSAF/develop/csaf_files/IT/white/2026/va-26-177-01.json",
+        "https://www.cve.org/CVERecord?id=CVE-2026-56876"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1193685",
+      "GHSA": "GHSA-7pqw-9j4j-h8q3",
+      "CVE_aliases": [
+        "CVE-2026-19693"
+      ],
+      "package": "extract-zip",
+      "versions": [
+        "2.0.1"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        ".>extract-zip",
+        "apps__desktop>extract-zip"
+      ],
+      "fixed_range": null,
+      "category": "Optional primary-runtime / Desktop preparation",
+      "affected_api_and_input": "Untrusted ZIP plus symlink/path collision required. Only scripts/primary-runtime/prepare.ts and apps/desktop/scripts/prepare-runtime.ts import it; neither is invoked by bootstrap run build. Optional download function also checks locked archive hash. These preparation/packaging commands are outside qualification.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/max-mapper/extract-zip/pull/160",
+        "https://www.npmjs.com/package/extract-zip"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1240912",
+      "GHSA": "GHSA-86w9-cpqp-85rv",
+      "CVE_aliases": [
+        "CVE-2026-33894",
+        "CVE-2026-85393",
+        "GHSA-ppp5-5v6c-4jwp"
+      ],
+      "package": "node-forge",
+      "versions": [
+        "1.4.0"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "packages__host__webserver>selfsigned>node-forge"
+      ],
+      "fixed_range": null,
+      "category": "Host webserver test certificate fixture",
+      "affected_api_and_input": "Low-exponent RSA signature validation on attacker data. selfsigned is a devDependency and only tests/tls-fixture.ts imports it; runtime webserver source does not. No signature verification input enters preview.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/digitalbazaar/forge/issues/1149",
+        "https://github.com/digitalbazaar/forge/pull/1152",
+        "https://github.com/digitalbazaar/forge/blob/v1.4.0/lib/asn1.js",
+        "https://github.com/digitalbazaar/forge/blob/v1.4.0/lib/rsa.js",
+        "https://www.vulncheck.com/advisories/node-forge-through-1.4.0-rsa-pkcs-1-1.5-signature-forgery-via-nested-digestalgorithm-padding"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1241202",
+      "GHSA": "GHSA-hp3w-g68c-fv3c",
+      "CVE_aliases": [
+        "CVE-2026-97058"
+      ],
+      "package": "sprintf-js",
+      "versions": [
+        "1.1.3"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "apps__desktop>app-builder-lib>@electron/get>global-agent>roarr>sprintf-js",
+        "apps__desktop>electron-builder>app-builder-lib>@electron/get>global-agent>roarr>sprintf-js",
+        "apps__desktop>electron-builder>dmg-builder>app-builder-lib>@electron/get>global-agent>roarr>sprintf-js"
+      ],
+      "fixed_range": null,
+      "category": "Electron packaging dependency",
+      "affected_api_and_input": "Untrusted formatting program required; only electron-builder/app-builder-lib telemetry chain; no Electron packaging or formatting API in preview.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/alexei/sprintf.js/issues/237",
+        "https://github.com/alexei/sprintf.js/blob/3a0d8c26d291b5bd9f1974877ecc50739921d6f5/src/sprintf.js#L17",
+        "https://github.com/alexei/sprintf.js/blob/3a0d8c26d291b5bd9f1974877ecc50739921d6f5/src/sprintf.js#L84-L90",
+        "https://www.vulncheck.com/advisories/sprintf-js-through-1.1.3-denial-of-service-via-unbounded-precision"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1241206",
+      "GHSA": "GHSA-238p-pmpm-9mq7",
+      "CVE_aliases": [
+        "CVE-2026-103923"
+      ],
+      "package": "katex",
+      "versions": [
+        "0.16.47"
+      ],
+      "severity": "low",
+      "introduction_chains": [
+        ".>mermaid>katex",
+        "packages__client__ui-primitives>micromark-extension-math>katex",
+        "website>mermaid>katex",
+        "website>vitepress-plugin-mermaid>mermaid>katex"
+      ],
+      "fixed_range": ">=0.18.2",
+      "category": "Upstream markdown/math/diagram UI",
+      "affected_api_and_input": "Untrusted KaTeX math rendering; this React app uses react-markdown skipHtml without KaTeX/math plugins; official DSH GUI/math not served.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/KaTeX/KaTeX/security/advisories/GHSA-238p-pmpm-9mq7",
+        "https://github.com/KaTeX/KaTeX/pull/4260",
+        "https://github.com/KaTeX/KaTeX/commit/0adf7e77db6915d991803b29699f82b1ccf8d4f4",
+        "https://github.com/KaTeX/KaTeX/releases/tag/v0.18.2"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1242622",
+      "GHSA": "GHSA-698v-4r3x-3vcv",
+      "CVE_aliases": [
+        "CVE-2026-112943"
+      ],
+      "package": "vite",
+      "versions": [
+        "5.4.21"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "website>vite",
+        "website>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress>vite",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress-plugin-mermaid>vitepress>vite"
+      ],
+      "fixed_range": ">=6.4.4",
+      "category": "Upstream website development server",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-698v-4r3x-3vcv",
+        "https://github.com/vitejs/launch-editor/pull/155",
+        "https://github.com/vitejs/launch-editor/commit/3c2f9bf2ff8fe63d056a8f9cc52d825b66ca79fc",
+        "https://github.com/vitejs/launch-editor/releases/tag/v2.14.2"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1242651",
+      "GHSA": "GHSA-r825-w8mm-5pxw",
+      "CVE_aliases": [
+        "CVE-2026-112944"
+      ],
+      "package": "vite",
+      "versions": [
+        "5.4.21"
+      ],
+      "severity": "moderate",
+      "introduction_chains": [
+        "website>vite",
+        "website>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress>vite",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress-plugin-mermaid>vitepress>vite"
+      ],
+      "fixed_range": ">=6.4.4",
+      "category": "Upstream website development server",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-r825-w8mm-5pxw",
+        "https://github.com/vitejs/launch-editor/pull/156",
+        "https://github.com/vitejs/launch-editor/commit/f6e6701bb1f16f2dd242b321374f1b6cca6eb6d4",
+        "https://github.com/vitejs/launch-editor/releases/tag/v2.14.2"
+      ]
+    },
+    {
+      "audit": "candidate-full",
+      "advisory_row_id": "1242658",
+      "GHSA": "GHSA-587h-7wmj-h5pm",
+      "CVE_aliases": [
+        "CVE-2026-112942"
+      ],
+      "package": "vite",
+      "versions": [
+        "5.4.21"
+      ],
+      "severity": "high",
+      "introduction_chains": [
+        "website>vite",
+        "website>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress>vite",
+        "website>vitepress-plugin-mermaid>vitepress>@vitejs/plugin-vue>vite",
+        "website>vitepress-plugin-mermaid>vitepress>vite"
+      ],
+      "fixed_range": ">=6.4.4",
+      "category": "Upstream website development server",
+      "affected_api_and_input": "Editor middleware needs running Vite dev server and attacker file argument; Windows percent/path or WSL flag prerequisites depend on GHSA. Production uses static Vite build served by Python; website Vite5 is not run by official build or preview launcher.",
+      "production_build": "Present in full upstream install/compiled package graph as applicable; not in React Web bundle. See exact importer/lock and source evidence. Installation is not API reachability.",
+      "SDK_minimal_load": "No matched vulnerable package module in covered two-turn OpenAI-compatible SDK path. Static/config evidence also required; coverage is not universal.",
+      "conclusion": "NOT_REACHABLE_QUALIFIED_PROFILE_ONLY",
+      "scope": "simulation-agent-ui-v05 + sdk-minimal + fixed OpenAI-compatible route + Python loopback Web; excludes upstream website/dev server/Desktop/Office/other profiles",
+      "unknowns": "Unqualified profiles/features/platforms not assessed; fresh vulnerabilities are not ruled out.",
+      "primary_references": [
+        "https://github.com/vitejs/launch-editor/security/advisories/GHSA-587h-7wmj-h5pm",
+        "https://github.com/vitejs/launch-editor/commit/f13cd835d4b8e860b1d4d080ad8a490cc2463679",
+        "https://github.com/vitejs/launch-editor/releases/tag/v2.14.2"
+      ]
+    }
+  ],
+  "limitations": "No claim that upstream Desktop/Office/website or arbitrary DSH profiles are safe. Do not interpret zero production audit as zero full-workspace advisories."
+}

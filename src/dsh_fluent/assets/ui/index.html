@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<meta content="从研究意图、模型条件与先验范围，到可信的 Fluent 实验结果。" name="description"/>
+<title>DSH Fluent · 研究工作台</title>
+<link href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'&gt;&lt;rect width='32' height='32' rx='9' fill='%231a493c'/&gt;&lt;path d='M8 9l8 16 8-16h-5l-3 8-3-8z' fill='white'/&gt;&lt;/svg&gt;" rel="icon"/>
+<link href="/assets/app.css?v=20261006-productization" rel="stylesheet"/>
+</head>
+<body><a class="skip-link" href="#main-content">跳到工作区</a>
+<header class="topbar">
+<a aria-label="DSH Fluent 首页" class="brand" href="/"><span class="brand-mark">D</span><span class="brand-name">DSH <b>Fluent</b></span></a>
+<div class="top-context"><span>当前研究</span><strong id="current-task-label">新的仿真任务</strong></div>
+<div aria-live="polite" class="top-actions"><details class="runtime-status"><summary id="runtime-indicators">Backend ○ · Planning ○ · Fluent ○</summary><dl id="runtime-information"></dl><p class="inline-error" id="runtime-error"></p></details><span class="status-dot muted" id="mcp-dot"></span><span id="mcp-label">检测 Fluent</span><span class="mode-badge" id="control-mode">—</span><button aria-label="返回任务对话" class="icon-button" id="agent-toggle" type="button">任务对话</button></div>
+</header>
+<div class="preview-notice" hidden="" id="preview-notice">预览入口 · 页面连接当前后端服务，执行前请核对模型与任务。</div>
+<div class="app-shell">
+<nav aria-label="实验工作流" class="project-nav">
+<div class="nav-title"><span>实验工作流</span><button aria-label="归档当前任务并新建任务" id="new-task-button" type="button">＋</button></div>
+<section class="project-card"><span class="project-icon">CFD</span><div><strong>当前实验</strong><small id="project-parameter-label">等待模型</small></div></section>
+<button aria-current="page" class="nav-item active" data-view="model" type="button"><span class="nav-index">1</span><span><strong>任务对话</strong><small>想改变什么，达到什么</small></span><i id="model-check">·</i></button>
+<button class="nav-item" data-view="plan" type="button"><span class="nav-index">2</span><span><strong>条件与依据</strong><small>自动整理，确认与纠错</small></span><i>·</i></button><button class="nav-item" data-view="prior" type="button"><span class="nav-index">3</span><span><strong>先验范围</strong><small>建议在哪里探索</small></span><i id="prior-nav-status">·</i></button>
+<button class="nav-item" data-view="monitor" type="button"><span class="nav-index">4</span><span><strong>运行监控</strong><small>计算进度与质量检查</small></span><i id="running-pulse">·</i></button>
+<button class="nav-item" data-view="results" type="button"><span class="nav-index">5</span><span><strong>实验结果</strong><small>实测结论与复算证据</small></span><i id="result-count">0</i></button>
+<div class="nav-note"><span>先理解，再计算</span><p>确认模型条件与先验范围后，审查本次执行配置。</p></div>
+</nav>
+<main class="workbench" id="main-content">
+<section aria-labelledby="model-title" class="view active" id="view-model">
+<header class="view-header"><div><p class="eyebrow">RESEARCH INTENT</p><h1 id="model-title">你想改变什么，达到什么目标？</h1><p>先用自己的话描述。模型中的条件会自动带出，你只需确认和纠错。</p></div></header>
+<section class="surface task-history"><div class="section-heading"><div><h2>最近任务</h2><p id="history-mode">后端保存任务与原始结果。</p></div><button class="secondary-button" id="recent-new-task" type="button">新建任务</button></div><p class="notice warning" id="active-campaign-warning" hidden></p><p class="inline-error" id="history-error" role="alert"></p><div id="recent-task-list"></div><div class="button-row"><button class="secondary-button" id="continue-task" type="button" hidden>继续任务 · 重新检查模型</button><button class="text-button" id="archive-task" type="button" hidden>归档任务</button></div></section>
+
+<details class="surface model-card model-attachment" id="model-settings"><summary class="model-summary"><span class="file-mark">CAS</span><div><strong id="model-name">关联 Fluent 模型</strong><p id="model-path">读取模型条件后，自动整理研究方案</p></div><span class="attachment-action">选择 / 更换</span></summary><div class="model-settings-body">
+
+
+<label class="field"><span>Case 路径</span><input id="model-case-path" placeholder="D:\cases\example.cas.h5" type="text"/></label>
+<label class="field"><span>配对 Data 路径（可选，同名时自动识别）</span><input id="model-data-path" type="text"/></label><div class="field-grid"><label class="field"><span>维度</span><select id="model-dimension"><option value="3">3D</option><option value="2">2D</option></select></label><label class="field"><span>Fluent 版本（可选）</span><input id="model-version" placeholder="例如 26.1.0"/></label></div>
+<label class="form-note"><input id="model-semantic-only" type="checkbox"/> 仅用于模型语义与先验（不建立执行许可）</label><div class="button-row"><button class="primary-button" id="analyze-model" type="button">读取模型条件</button><button class="secondary-button" id="force-analyze" type="button">重新读取</button><span class="state-chip" id="model-scan-status">尚未分析</span></div>
+<details class="quiet-details"><summary>从最近模型选择</summary><select aria-label="选择历史模型" id="model-library"><option value="">请选择</option></select></details>
+<details class="quiet-details"><summary>使用真实归档扫描（仅语义先验）</summary><p>ARCHIVED_SNAPSHOT：只读取已记录的模型定义，不证明当前 Fluent 身份，不授予执行权限。</p><label class="field"><span>归档 model_selection.json 路径</span><input id="archived-selection-path" type="text"/></label><button class="secondary-button" id="select-archived-model" type="button">读取归档模型定义</button><p id="archived-selection-status" role="status"></p></details>
+</div></details><section aria-labelledby="agent-title" class="agent-panel open conversation-workspace" id="agent-panel">
+<header><div class="agent-identity"><span class="agent-avatar">A</span><div><h2 id="agent-title">研究对话</h2><p id="agent-mode">检查模型连接…</p></div></div><div class="agent-header-actions"><button id="clear-conversation" type="button">清空对话</button><button aria-label="查看自动整理的任务条件" id="agent-close" type="button">查看条件 →</button></div></header>
+<div aria-live="polite" aria-relevant="additions" class="agent-thread" id="agent-thread" role="log"><article class="agent-message"><span>A</span><div><p>描述你希望改变的因素，以及想达到的效果。我会结合模型整理现有条件；有不清楚的地方再向你确认。</p><time>开始</time></div></article><article class="agent-message" hidden="" id="agent-result-message"><span>A</span><div><p>正在等待实验状态…</p><button id="accept-suggestion" type="button">查看建议方案</button><time>状态</time></div></article></div>
+<div class="conversation-status" id="conversation-status" role="status"></div><p class="inline-error" id="conversation-error" role="alert"></p><article class="goal-card task-composer" id="goal-composer"><label class="composer-label" for="goal-input">研究意图</label>
+
+<textarea id="goal-input" placeholder="例如：我想调整入口的来流方向，让发热体最高温度更低。热负载、风机和几何保持现状。先帮我看看现有条件支持怎样的探索范围。" rows="6"></textarea>
+<div class="prompt-examples"><span>快速示例</span><button data-prompt="我想调整入口来流方向，让发热体最高温度更低。请从模型带出其他条件，先分析可探索的范围。" type="button">降低温度</button><button data-prompt="我想改变入口速度，降低压降。请先确认模型中可读取的目标和不能改变的条件。" type="button">减小压降</button><button data-prompt="我想研究来流角度对升阻比的影响。请先读取模型条件，再确认当前模型能否实现这个变化。" type="button">提高升阻比</button></div>
+<p class="inline-error" id="goal-error" role="alert"></p>
+<div class="goal-footer"><span>先整理条件，不会启动求解</span><button class="primary-button prominent" id="generate-plan" type="button">整理任务条件 →</button></div>
+</article><form class="agent-input task-composer" hidden="" id="agent-form"><label for="agent-question">补充需求或纠正理解</label><textarea id="agent-question" placeholder="继续补充你的目标、保持不变的条件，或指出系统理解有误的地方。" rows="5"></textarea><div><span>Enter 换行 · Ctrl / ⌘ + Enter 发送</span><button aria-label="发送" id="agent-submit" type="submit">发送补充 →</button></div></form>
+</section></section>
+<form id="run-form" novalidate=""><section aria-labelledby="plan-title" class="view" id="view-plan">
+<header class="view-header"><div><p class="eyebrow">CONDITIONS &amp; EVIDENCE</p><h1 id="plan-title">这些条件，理解对了吗？</h1><p>由模型与对话自动整理。确认已知条件，补充缺项，纠正理解有误的部分。</p></div><span class="review-badge" id="approval-badge">等待方案</span></header>
+<div class="surface empty-state" id="conditions-empty"><h2>尚未生成条件</h2><p>选择 Fluent Case 后，系统会自动读取模型并生成可编辑条件。</p><details><summary>高级设置</summary><p>先选择模型，再使用条件纠错与范围编辑。</p></details></div><section aria-labelledby="agent-v3-title" class="surface agent-v3-card" id="agent-v3-card">
+<div class="section-heading"><div><span class="agent-mark">A</span><div><p class="eyebrow">TASK UNDERSTANDING</p><h2 id="agent-v3-title">任务理解</h2></div></div><div class="planner-status"><small id="agent-progress-label">尚未开始</small><span class="state-chip" id="agent-v3-status">等待任务</span><button class="text-button compact" hidden="" id="agent-attempt-cancel" type="button">取消规划</button><button class="text-button compact" hidden="" id="agent-attempt-retry" type="button">重试</button></div></div>
+<p class="agent-v3-message" id="agent-v3-message">在“任务对话”中提交研究目标后，这里会显示结构化任务、变量分类和映射审查结果。</p>
+<div class="notice warning" hidden="" id="agent-v3-questions"></div>
+<div class="notice danger" hidden="" id="agent-v3-errors"></div>
+<div class="overview-content" id="task-overview"><p>等待 Agent 解析研究目标。</p></div>
+<details class="contract-details"><summary>变量能力与技术详情</summary><div class="overview-grid">
+
+<article><span class="overview-label">变量与能力</span><div class="agent-v3-bindings" id="agent-v3-bindings"><p>尚无变量分类。</p></div></article>
+<article><span class="overview-label">Fluent 映射</span><div class="overview-content" id="mapping-overview"><p>尚无映射验证。</p></div></article>
+</div><div class="contract-grid"><article><h3>SimulationTaskObject</h3><pre id="agent-v3-task">等待自然语言任务</pre></article><article><h3>MappingSpec / Reviewer</h3><pre id="agent-v3-mappings">尚无代理映射</pre></article><article><h3>ResolvedTaskObject</h3><pre id="agent-v3-resolved">审批前将在此显示最终冻结对象</pre></article></div></details>
+</section><section id="generic-semantic-review" class="surface data-card" hidden><h2>确认变量与优化目标</h2><p>选择扫描发现的参数，或描述自定义参数及工程范围。确认后可生成语义先验；实际执行能力会单独显示。</p><div id="generic-semantic-editor"></div><p id="generic-semantic-error" class="inline-error" role="alert"></p></section><section aria-label="模型带出的条件" class="conditions-section"><div class="section-heading"><div><h2>模型带出的条件与依据</h2></div></div><div class="conditions-content" id="conditions-content"><div class="surface empty-state">关联模型后，自动呈现边界、材料、物理场及可用依据。</div></div><p class="inline-error" id="conditions-error" role="alert"></p></section>
+
+<article class="surface plan-section" id="effusion-admission" hidden="" aria-label="Effusion explicit admission approvals"></article>
+<div class="plan-main">
+<div class="mode-note" id="plan-mode-note">生成 V3 方案后，这里会切换为 Agent 审批模式。</div>
+<article class="surface plan-section v3-plan-snapshot" hidden="" id="v3-plan-snapshot">
+<div class="plan-heading v3-plan-heading"><span>🔒</span><div><h2>已整理的任务条件</h2><p>核对变量、范围和固定条件；修改后重新校验。</p></div><button class="secondary-button" id="v3-edit-plan" type="button">纠正条件</button></div>
+<div aria-live="polite" class="v3-snapshot-grid" id="v3-plan-values"></div>
+</article>
+<article class="surface plan-section v3-revision-panel" hidden="" id="v3-revision-panel">
+<div class="plan-heading"><span>✎</span><div><h2>纠正任务条件</h2><p>未修改的条件继续保留；提交后先验与执行审批需要重新确认。</p></div></div>
+<div class="v3-revision-variables" id="v3-revision-variables"></div>
+<div class="v3-revision-budget">
+<label class="field"><span>最大试验数</span><input id="v3-revision-trials" max="100" min="1" step="1" type="number"/></label>
+<label class="field"><span>每次求解迭代</span><input id="v3-revision-iterations" max="1000000" min="1" step="1" type="number"/></label>
+</div>
+<label class="field v3-revision-notes"><span>其他修改要求（可选）</span><textarea id="v3-revision-notes" placeholder="例如：入口角度应为 −20° 到 20°；风机曲线和材料保持模型现状。" rows="3"></textarea></label>
+<p class="inline-error" id="v3-revision-error" role="alert"></p>
+<div class="button-row v3-revision-actions"><button class="primary-button" id="v3-revision-submit" type="button">更新并重新校验</button><button class="text-button" id="v3-revision-cancel" type="button">取消</button></div>
+</article>
+<div id="legacy-plan-editor">
+<article class="surface plan-section"><div class="plan-heading"><span>01</span><div><h2>优化变量</h2><p>支持 1–5 个数值变量，不可重复。</p></div></div><div class="parameter-list" id="parameter-list"></div><div class="button-row"><button class="secondary-button" id="add-parameter" type="button">＋ 添加变量</button><button class="secondary-button" id="save-ranges" type="button">保存范围</button></div></article>
+<article class="surface plan-section"><div class="plan-heading"><span>02</span><div><h2>目标指标</h2><p id="contract-status" role="status">请先分析模型。</p></div></div><div class="objective-row"><label class="field"><span>指标</span><select id="objective-metric" required=""></select></label><label class="field"><span>方向</span><select id="objective-direction"><option value="minimize">最小化</option><option value="maximize">最大化</option></select></label><p id="objective-description">等待模型指标</p></div></article>
+<article class="surface plan-section"><div class="plan-heading"><span>03</span><div><h2>质量门禁</h2><p>异常结果不会进入最优候选。</p></div></div><div class="constraint-list"><label class="gate-choice"><input id="mass-balance-check" type="checkbox"/><span><strong>质量守恒</strong><small>默认相对误差 &lt; 0.1%</small></span></label><div><i>✓</i><span><strong>有限值检查</strong><small>拒绝 NaN / Inf</small></span></div><div><i>○</i><span><strong>收敛检查</strong><small>按求解配置判断</small></span></div></div></article>
+</div>
+
+</div><div class="page-actions"><div><p id="conditions-confirmation-note">确认这些条件后，再分析它们支持的探索范围。</p></div><div class="button-row"><button class="secondary-button" data-view="model" type="button">返回对话纠错</button><button class="primary-button" id="confirm-conditions" type="button">确认条件，分析先验范围 →</button></div></div></section><section aria-labelledby="prior-title" class="view" id="view-prior"><header class="view-header"><div><p class="eyebrow">PRIOR RANGES</p><h1 id="prior-title">这些依据，支持探索多大范围？</h1><p>先看可行边界、建议探索范围与实际搜索范围，再决定怎样计算。</p></div><span class="state-chip" id="prior-status">尚未分析</span></header><section class="surface prior-intro"><div><h2 id="prior-summary">等待确认任务条件</h2><p>依据不足时保留完整可行范围，并说明还缺什么信息。</p></div><div class="button-row"><button class="primary-button" id="generate-prior" type="button">分析先验范围</button><button class="secondary-button" hidden="" id="prior-refresh" type="button">重新分析</button></div></section><p class="inline-error" id="prior-error" role="alert"></p><div aria-live="polite" class="prior-content" id="prior-content"><div class="surface empty-state">完成任务规划并确认模型条件后，在这里查看每个变量的范围。</div></div><div class="prior-evidence" id="prior-evidence"></div><details class="surface"><summary>模型共用 Solver Preset 与 Gate</summary><pre id="model-preset"></pre></details><div class="execution-layout"><details class="surface advanced-settings" id="advanced-settings"><summary>执行配置 <span>计算预算与连接设置</span></summary><div class="advanced-grid"><label class="field"><span>Fluent case 文件</span><input id="case-file" name="case_file" placeholder="D:\cases\example.cas.h5" readonly="" required="" type="text"/></label><label class="field"><span>MCP 地址</span><input id="endpoint" name="endpoint" required="" type="url"/></label><label class="field"><span>目标试验数</span><input id="target-trials" max="1000" min="1" name="target_trials" required="" type="number"/></label><label class="field"><span>每次求解迭代</span><input id="iterations" max="1000000" min="1" name="iterations" required="" type="number"/></label></div></details><aside class="run-summary surface"><p class="eyebrow">COMPUTE BUDGET</p><h2>本次执行</h2><dl><div><dt>候选试验数</dt><dd id="budget-trials">—</dd></div><div><dt>执行方式</dt><dd>逐点计算，独立复算</dd></div></dl><p class="form-note" id="form-note">每个 Trial 会重载受保护的基线模型，并保存可审计产物。</p><div class="inline-error" id="form-error" role="alert"></div><button class="secondary-button" id="approve-prior" type="button" hidden>审批先验与执行配置</button><button class="secondary-button" id="prepare-execution" type="button" hidden>核对执行绑定</button><button class="primary-button approve" id="run-button" type="submit"><span id="run-button-label">批准并开始实验</span><b>→</b></button><button class="text-button" data-view="plan" type="button">返回核对条件</button></aside></div></section></form>
+<section aria-labelledby="monitor-title" class="view" id="view-monitor">
+<header class="view-header"><div><p class="eyebrow">LIVE EXPERIMENT</p><div class="title-line"><h1 id="monitor-title">实验运行监控</h1><span id="lifecycle-status"></span><span class="job-badge idle" id="job-badge"><i></i>待命</span></div><p id="monitor-objective-summary">批准方案后在这里查看进度、目标历史与质量门禁。</p></div><button class="secondary-button" data-view="prior" type="button">查看先验与执行配置</button></header>
+<details class="surface"><summary>试验、Job 与执行状态</summary><pre id="monitor-details"></pre></details><section class="surface progress-card"><div><span>完成进度</span><strong><b id="completed-value">0</b><small id="target-value"> / 0 trials</small></strong></div><div class="progress-main"><div class="progress-track"><div class="progress-bar" id="progress-bar"></div></div><p id="progress-caption">等待实验数据</p></div><div class="best-inline"><span>当前最佳</span><strong><b id="best-temperature">—</b><small id="best-objective-unit"></small></strong><p><span id="best-velocity">—</span> <b id="best-parameter-unit">—</b> · <span id="best-trial">—</span></p></div></section>
+<section class="monitor-grid"><article class="surface data-card"><div class="card-heading"><div><h2>目标函数历史</h2><p id="objective-chart-subtitle">Objective / trial</p></div><span class="quiet-chip" id="objective-trend">—</span></div><div aria-label="目标函数随试验变化曲线" class="chart" id="objective-chart" role="img"><div class="empty-state">完成试验后显示趋势</div></div></article><article class="surface data-card"><div class="card-heading"><div><h2>参数空间</h2><p id="parameter-chart-subtitle">Parameter / objective</p></div><span class="quiet-chip" id="trial-count">0 points</span></div><div aria-label="参数空间散点图" class="chart" id="parameter-chart" role="img"><div class="empty-state">等待有效参数点</div></div></article></section>
+<section aria-labelledby="trial-title" class="surface data-card trials-card"><div class="card-heading"><div><h2 id="trial-title">试验记录</h2><p>失败、约束不满足与发散结果会被隔离。</p></div><div class="gate-legend"><span class="pass">通过</span><span class="warn">约束</span><span class="fail">失败</span></div></div><div class="table-wrap"><table><thead><tr><th>Trial</th><th>State</th><th>采样</th><th id="trial-parameter-header">参数</th><th>目标</th><th>Constraint</th><th>Iterations</th><th>Extensions</th><th>Job</th><th>耗时</th><th>Gate</th></tr></thead><tbody id="trial-table"><tr><td class="table-empty" colspan="11">暂无试验记录</td></tr></tbody></table></div></section>
+</section>
+<section aria-labelledby="results-title" class="view" id="view-results">
+<header class="view-header"><div><p class="eyebrow">FINDINGS &amp; VERIFICATION</p><h1 id="results-title">实际计算，得到了什么？</h1><p>区分最佳观测、独立复算与尚未验证的改善。</p></div></header>
+<section class="surface result-hero"><div><span id="result-objective-label">最佳目标值</span><strong><b id="result-best-temp">—</b><small id="result-objective-unit"></small></strong><p><span id="result-parameter-label">参数</span> <b id="result-best-velocity">—</b> <span id="result-parameter-unit">—</span></p></div><div class="result-verdict"><div><strong id="verification-title">等待有效结果</strong><p id="verification-detail">候选点独立复算后才会标记为已复核。</p></div></div></section>
+<article class="surface next-step-card"><div><h2>结果说明与下一步</h2><p id="result-insight">等待有效结果后生成建议。</p></div><button class="secondary-button" data-view="model" type="button">继续研究对话 →</button></article>
+<article class="surface geometry-recommendation-card" hidden=""><div><p class="eyebrow">GEOMETRY HANDOFF</p><h2>几何修改建议</h2><p>只生成可审查的交接建议，不会自动操作 Workbench。</p><div class="overview-content" id="geometry-overview"><p>等待几何类变量或优化结果。</p></div></div><details><summary>查看完整 GeometryRecommendation</summary><pre id="geometry-recommendation">存在通过独立复算的代理最优解后，将显示 GeometryRecommendation。</pre></details></article>
+<section class="surface result-audit-card"><h2 id="result-status">NOT_AVAILABLE</h2><p id="result-evaluation-details"></p><p id="contour-notice">当前运行未生成云图</p><details><summary>任务与执行追溯</summary><pre id="result-lineage"></pre></details></section><details class="surface direct-run-card"><summary><span><small>专家工具</small><strong id="direct-run-title">单点复算与云图</strong></span><b>展开</b></summary><div class="direct-run-body"><p>使用当前模型中的参数提交独立单点计算。可用报告与图像以实际模型能力为准。</p><form class="direct-run-form" id="direct-run-form"><div id="direct-parameter-list"></div><button class="secondary-button" id="add-direct-parameter" type="button">＋ 添加参数</button><button class="primary-button" id="direct-run-button" type="submit"><span id="direct-run-button-label">计算并生成云图</span><b>→</b></button><p class="inline-error" id="direct-run-error" role="alert"></p></form><div class="direct-run-result" hidden="" id="direct-run-result"><div class="direct-metrics"><div><span id="direct-objective-label">目标指标</span><strong><b id="direct-temperature">—</b> <small id="direct-objective-unit"></small></strong></div><div><span>质量守恒误差</span><strong id="direct-mass-error">—</strong></div><div><span>计算状态</span><strong id="direct-gate">—</strong></div></div><img alt="Fluent 生成的结果云图" hidden="" id="direct-contour"/><p id="direct-caption">等待 Fluent 云图。</p></div></div></details>
+</section>
+</main>
+
+</div>
+<footer class="runtime-bar"><div><span>Trial</span><strong id="footer-trial">—</strong></div><div><i class="status-dot muted" id="footer-fluent-dot"></i><strong id="footer-fluent">Fluent 未连接</strong></div><div><span>Runner</span><strong id="footer-runner">待命</strong></div><div><span>Gate</span><strong id="footer-gate">等待</strong></div><div class="runtime-right">更新于 <strong id="updated-at">—</strong></div></footer>
+<script defer="" src="/assets/app.js?v=20261009-semantic-receipt-2"></script>
+</body>
+</html>

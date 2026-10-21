@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>DSH Simulation Agent · P1 事件入口</title>
+<style>body{font:16px system-ui;max-width:1000px;margin:32px auto;padding:0 20px;color:#18352e;overflow-wrap:anywhere}button,textarea{font:inherit;padding:10px;margin:8px 0}textarea{box-sizing:border-box;width:100%;height:100px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6f3;padding:16px}small{color:#54685f}#task{max-width:100%;width:320px}</style>
+<h1>DSH Simulation Agent · P1</h1><p>独立只读入口：真实 Agent 事件与工具证据。原五页工作台保持原入口。</p>
+<small>不启动 Fluent，不求解。停止请求只阻止后续工具和新输入，不表示模型已中断。</small>
+<p id="runtime"></p><p id="activity">等待任务</p><button id="new">新建 P1 任务</button>
+<input id="task" placeholder="已有 P1 Task ID"><button id="restore">读取已有任务与事件</button>
+<textarea id="text" placeholder="询问当前模型参数、单位、限制与映射含义"></textarea>
+<button id="send">发送</button><button id="stop">请求阻止后续操作</button><pre id="events">尚无任务。</pre>
+<script>
+let task='', cursor=0, stream;
+const view=document.getElementById('events');
+async function api(path,body){const r=await fetch('/api/agent-v1/'+path,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const v=await r.json();if(!r.ok)throw Error(JSON.stringify(v));return v}
+function show(v){view.textContent+=JSON.stringify(v,null,2)+'\n'}
+function eventRow(row){const p=row.payload;let detail='';if(row.kind==='tool.call')detail=p.name;else if(row.kind==='tool.result')detail=p.tool+' · '+(p.ok?'完成':p.error.code);else if(row.kind==='session.status')detail=p.status;else if(row.kind==='session.event'){detail=p.type;if(p.type==='assistant/message')detail+=' · '+(p.data.message?.content||[]).map(b=>b.text||b.name||'').join(' ')}else if(row.kind==='bridge.idle')detail='Agent 已空闲；未运行 Fluent';else if(row.kind==='bridge.ready')detail='simulation-agent · '+p.session_id;else detail=JSON.stringify(p);document.getElementById('activity').textContent=row.kind+' · '+detail;view.textContent+=row.id+' '+row.kind+' '+detail+'\n'}
+async function attach(id){await api('tasks/'+encodeURIComponent(id));task=id;document.getElementById('task').value=id;cursor=0;view.textContent='';if(stream)stream.close();stream=new EventSource('/api/agent-v1/tasks/'+encodeURIComponent(id)+'/stream?after='+cursor);stream.addEventListener('agent',e=>{const next=Number(e.lastEventId);if(next<=cursor)return;cursor=next;eventRow(JSON.parse(e.data))})}
+function action(fn){return async()=>{try{await fn()}catch(e){show({error:e.message})}}}
+document.getElementById('new').onclick=action(async()=>attach((await api('tasks',{})).id));
+document.getElementById('restore').onclick=action(async()=>attach(document.getElementById('task').value.trim()));
+document.getElementById('send').onclick=action(async()=>{if(!task)throw Error('请先创建或读取任务');show(await api('tasks/'+task+'/messages',{text:document.getElementById('text').value}))});
+document.getElementById('stop').onclick=action(async()=>show(await api('tasks/'+task+'/stop',{})));
+api('runtime').then(v=>document.getElementById('runtime').textContent='模型：'+v.route.model+' · 只读：'+v.read_only+' · 模型绑定：'+v.binding+' · 已连接求解器：'+v.solver_contacted).catch(e=>show({error:e.message}));
+</script></html>

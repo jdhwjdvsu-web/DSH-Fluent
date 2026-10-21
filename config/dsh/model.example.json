@@ -1,0 +1,20 @@
+{
+  "provider": "not-configured",
+  "protocol": "openai-completions",
+  "model": "not-configured",
+  "base_url": "https://api.example.invalid/v1",
+  "reasoning_effort": "off",
+  "reasoning_map": {
+    "none": "off",
+    "low": "off",
+    "medium": "off",
+    "high": "off",
+    "xhigh": "off",
+    "max": "off"
+  },
+  "reasoning_levels": false,
+  "compat": {},
+  "max_tokens": 8192,
+  "context_window": 131072,
+  "timeout_seconds": 90
+}

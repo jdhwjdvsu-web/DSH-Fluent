@@ -1,0 +1,27 @@
+# Opt-in native Cordis patch. No change to existing P1/P2 profiles or live services.
+# token-meter is inherited unchanged from the pinned sdk-minimal bundle.
+- id: compaction-basic
+  config:
+    auto: true
+    thresholdRatio: 0.5
+    headroomTokens: 4096
+    retainTokens: 2048
+    maxTokens: 2048
+    compactionRetries: 1
+    maxOverflowRetries: 1
+- id: system-prompt
+  config:
+    personaSuffix: >-
+      When tool output contains pruning or truncation markers, distinguish the
+      artifact read by the tool from the content actually visible to you. Never
+      claim to have inspected omitted content. Distinguish conversation/token
+      context from engineering execution state: solver baseline reload fields
+      cannot establish conversation-context management. Such conclusions need
+      runtime or Session evidence; otherwise state the limit of your observation.
+- insert:
+    - id: compaction-tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 32768
+        headChars: 16384
+        tailChars: 8192

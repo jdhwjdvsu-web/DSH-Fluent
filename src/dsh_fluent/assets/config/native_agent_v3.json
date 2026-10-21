@@ -1,0 +1,27 @@
+{
+  "task_name": "NativeAgentV3Template",
+  "connection": {
+    "endpoint": "http://127.0.0.1:18000/mcp",
+    "job_endpoint": "http://127.0.0.1:18002/mcp",
+    "connect_kwargs": {"precision": "double", "processor_count": 2, "dimension": 3, "ui_mode": "no_gui", "product_version": "26.1", "cleanup_on_exit": true, "start_timeout": 180},
+    "client_timeout_seconds": 1200,
+    "tool_timeout_seconds": 60,
+    "connect_timeout_seconds": 300,
+    "solve_timeout_seconds": 7200,
+    "reuse_existing_session": false,
+    "disconnect_on_exit": true
+  },
+  "parameters": [{"name": "template_placeholder", "collection_path": "template.parameters", "object_name": "placeholder", "property_path": "value", "minimum": 0, "maximum": 1}],
+  "design_points": [{"name": "template", "values": {"template_placeholder": 0}}],
+  "reports": [{"name": "template-placeholder-report", "kind": "flux", "locations": ["template-placeholder"]}],
+  "objective": {"report": "template-placeholder-report", "direction": "maximize"},
+  "constraints": [],
+  "solver": {"initialization": "hybrid", "iterations": 100, "residual_thresholds": {}},
+  "optimization": {
+    "study_name": "native_agent_v3", "target_trials": 6, "n_startup_trials": 2,
+    "sampler_seed": 42, "enable_legacy_mass_balance": false,
+    "max_attempts_per_trial": 1, "heartbeat_seconds": 2,
+    "trial_timeout_seconds": 7500, "verify_invalid_parameter_gate": true,
+    "maximum_failed_trials": 1
+  }
+}

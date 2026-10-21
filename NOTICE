@@ -1,0 +1,20 @@
+DSH-Fluent — component attribution
+
+Project additions: Copyright (c) 2026 DSH-Fluent contributors, MIT.
+Based on DeepSeek Harness, copyright (c) 2026 DeepSeek, MIT.
+This project is independently maintained and is not an official DeepSeek product.
+The complete fixed DSH source is bundled under vendor/deepseek-harness at
+687f282e8625c6b8d11ff58211a90524be2e4317.
+The two dependency metadata files carry the release-01b security overlay.
+Native Agent Loop, Session, Plugin, Profile and context code remain unchanged.
+Upstream native/system, packages/boot/hmr and vendored packages retain their
+own license texts and copyright; see the preserved THIRD_PARTY_NOTICES.md.
+
+Migrated Fluent domain/Worker portions:
+Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
+Apache License 2.0; original license retained under third_party/licenses/.
+Modified files carry DSH-Fluent namespace/integration modification notices.
+No copyright ownership transfer is claimed.
+
+No commercial Ansys program, license, real scientific Case/Data, private
+Session, task database, user chat or effective execution approval is distributed.

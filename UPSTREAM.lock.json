@@ -1,0 +1,58 @@
+{
+  "release": "v0.5.0-preview.github01.1",
+  "upstream_url": "https://github.com/deepseek-ai/deepseek-harness.git",
+  "dsh_commit": "687f282e8625c6b8d11ff58211a90524be2e4317",
+  "dsh_version": "0.2.1-rc.2",
+  "node": "24.16.0",
+  "npm": "11.13.0",
+  "pnpm": "11.28.5",
+  "python": "3.13.13",
+  "accepted_native_patch_sha256": "82fc08c8eeb5fd5a257ec1dd380878e7d045512ff6cd4a9aefdf8080ad08a85f",
+  "base_patch_sha256": "f3c652ccde65a2015ee4ef896e5dae489e676fc629119092df632fc8ee70b38c",
+  "verified_fluent_version": "2026 R1 / 26.1",
+  "verified_pyfluent": "0.42.1",
+  "verified_pyfluent_mcp": "0.5.0",
+  "profile": "simulation-agent-ui-v05",
+  "production": "NOT_SWITCHED",
+  "P26": "NOT_RELEASED_EVIDENCE_EXCEPTION",
+  "preview_fastmcp": "3.2.0",
+  "preview_dependency_security_review": "ORIGINAL_PRODUCTION_PATHS_PATCHED_REMAINING_FULL_ROWS_SCOPED_AND_DOCUMENTED",
+  "stage_status": "PUBLIC_SOURCE_READY_AWAITING_FINAL_PUBLICATION_APPROVAL",
+  "dsh_artifacts": {
+    "apps/cli/lib/bin.js": "80112efe368efb1a39720c7ada0af00442e5131fb2744edaaff8a3e8bb499e6f",
+    "packages/sdk/client/lib/index.js": "0d6af62fb2486af56d341a18d203092d5d594cf60996d80f627bfb12a9ea4ffc",
+    "packages/sdk/server/lib/index.js": "55412923f9f7c279f7e0b2a1e2853eaf238f390b3d84046cb9c94dc5f22a1e4a",
+    "packages/mcp/mcp-client/lib/index.js": "758d8fc473b700b5d351158d06ce9f9e92c16e8b25497b08bb7bd2122a87f5dd",
+    "pnpm-lock.yaml": "254c07508213e9cec3a83d7197832a2cefd55ef6c898c3ce8bbe6a9ca8f703e8",
+    "pnpm-workspace.yaml": "78462de44b2a733088956313c3d68601cb16886b264149d2ed3fc07aa236d3a3"
+  },
+  "release_ui_code_identity": "RECOMPUTED_PER_WORKSPACE_FROM_CURRENT_SOURCE",
+  "release_native_patch_sha256": "de3e76f7f75d14770ba24bf627101369e165328428d519cbc226f12036f64dbd",
+  "backend_and_plugins_manifest_sha256": "56cb8aafce3364033eebafe6b8170b568bbbfb24a1842c14d02bf10d384a3aa2",
+  "dependency_locks": {
+    "requirements/windows-py313.lock.txt": "8e764165ff2c6aa89872560aa10c5ed99181ea8b162be5eec9323d43074b7b3f",
+    "apps/web/package-lock.json": "323afa9fb226be87a94ca6913757ab44ea3a830b5f8e3b8017f56b75e5406504",
+    "tools/package-lock.json": "d5196253f8ca4de8b1af8a3d02e575a636f37dc9dbe894c3c52c7e4e53443a35"
+  },
+  "model_configuration": "UNCONFIGURED_EXAMPLE_ONLY",
+  "registered_engineering_tools": 8,
+  "base_release": "v0.5.0-preview",
+  "security_result": "SECURITY_REMEDIATION_PASS",
+  "security_scope": "Read-only Python loopback Web + simulation-agent-ui-v05/sdk-minimal + OpenAI-compatible route only",
+  "dependency_security_id": "release-01b-security-1",
+  "dependency_security_manifest_sha256": "3105d9ae1e983b59105b95c21179bb1b452fe57a72d7620f75d9300266166631",
+  "production_audit": {
+    "high": 0,
+    "moderate": 0,
+    "low": 0
+  },
+  "full_audit": {
+    "high": 5,
+    "moderate": 7,
+    "low": 1
+  },
+  "latest_complete_real_model_restore": "GITHUB01_REAL_MODEL_PASS",
+  "project_license_and_ownership": "OWNER_CONFIRMED_COMPONENT_LICENSES_RETAINED",
+  "source_distribution": "COMPLETE_BUNDLED_FIXED_TREE_NO_UPSTREAM_FETCH",
+  "runtime_source_manifest_sha256": "104ee2ff7f6c503202ca4a57465b76b339352adc1add74dcd010965dac134173"
+}
