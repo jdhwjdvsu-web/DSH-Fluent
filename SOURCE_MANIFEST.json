@@ -11,7 +11,7 @@
   },
   "files": {
     ".gitattributes": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
-    ".github/workflows/offline-ci.yml": "130b264fa1abd413f24647ebc285268984b2d003ab40b783811df2b293156899",
+    ".github/workflows/offline-ci.yml": "b43f2bcb71e946a944411951cb980d61eb2885259c96b8f4bc484c8950405f41",
     ".gitignore": "1ea974cc5fe1deee68f452cb2763c47bedf68adab52ec0369456a48705413812",
     ".node-version": "2722b61f414f07f08be7f1f1316012813818f26f1c40d6a24a748686cec7d2ff",
     ".python-version": "56c16a411e41fec3219e828087f312d9891641e3b29093c69d08a05ec1e5d693",

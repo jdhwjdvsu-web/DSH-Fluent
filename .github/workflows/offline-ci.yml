@@ -38,5 +38,8 @@ jobs:
           npm run build
       - name: Isolated backend and local security contracts
         shell: pwsh
-        run: |\n          python -m pytest tests -q\n          python scripts/audit_export.py\n          python scripts/check_environment.py
+        run: |
+          python -m pytest tests -q
+          python scripts/audit_export.py
+          python scripts/check_environment.py
 # No secrets, online model, Fluent, publication or Release job.
