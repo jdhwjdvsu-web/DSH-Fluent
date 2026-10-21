@@ -49,11 +49,16 @@ def test_schema_error_exposes_field_not_raw_input(env):
 @pytest.mark.parametrize('code,category', [('TRANSPORT','PROVIDER_TRANSPORT'), ('TIMEOUT','PROVIDER_TIMEOUT'),
     ('AUTH','PROVIDER_REJECTION'), ('RATE_LIMIT','PROVIDER_REJECTION'), ('SERVER','PROVIDER_REJECTION'),
     ('CONTEXT_WINDOW_EXCEEDED','CONTEXT_LIMIT')])
-def test_native_failure_preserves_code_and_never_idle(env, monkeypatch, code, category):
+def test_native_failure_preserves_code_and_never_idle(env, monkeypatch, tmp_path, code, category):
     app, client = env
     headers, _ = authorize(app, client)
     t, _ = task(app, client, headers)
     monkeypatch.setenv('DSH_FLUENT_API_KEY', 'OFFLINE_DUMMY_NOT_A_CREDENTIAL')
+    # This test injects an in-process Fault, not a built native SDK or a model.
+    # Scope the presence receipt to this test; never forge a real build receipt.
+    receipt = tmp_path / 'OFFLINE_FAULT_INJECTION_ONLY.json'
+    receipt.write_text(json.dumps({'fixture': 'OFFLINE_FAULT_INJECTION_ONLY'}), encoding='utf-8')
+    monkeypatch.setattr(app.state.tools, 'preview_runtime_manifest', receipt)
     class Fault:
         proc = SimpleNamespace(returncode=None)
         async def run(self, *args): raise NativeTurnError(code)
@@ -72,6 +77,27 @@ def test_native_failure_preserves_code_and_never_idle(env, monkeypatch, code, ca
     assert result['error']==code and result['category']==category
     assert result['origin']=='NATIVE_TURN_END' and result['automatic_retry'] is False
     assert result['root_cause']=='NOT_AVAILABLE_FROM_UPSTREAM'
+
+
+def test_unbuilt_runtime_rejects_before_injected_bridge(env, monkeypatch, tmp_path):
+    app, client = env
+    headers, _ = authorize(app, client)
+    t, _ = task(app, client, headers)
+    monkeypatch.setenv('DSH_FLUENT_API_KEY', 'OFFLINE_DUMMY_NOT_A_CREDENTIAL')
+    monkeypatch.setattr(app.state.tools, 'preview_runtime_manifest', tmp_path / 'absent.json')
+    calls = []
+    class NeverCalled:
+        proc = SimpleNamespace(returncode=None)
+        async def run(self, *args):
+            calls.append(args)
+            raise AssertionError('Missing runtime must reject before bridge execution')
+        async def close(self): pass
+    app.state.bridges[t['id']] = NeverCalled()
+    response = client.post('/api/agent-v1/tasks/'+t['id']+'/messages', headers=headers,
+        json={'message_id': 'p1-message-' + uuid4().hex, 'text': 'Explicit missing-runtime test'})
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'DSH_RUNTIME_NOT_INSTALLED'
+    assert calls == []
 
 @pytest.fixture(autouse=True)
 def explicit_offline_route(monkeypatch):

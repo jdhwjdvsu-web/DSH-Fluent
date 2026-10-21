@@ -26,20 +26,30 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --require-hashes -r requirements/windows-py313.lock.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps --no-build-isolation .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Frontend offline unit tests, types and production build
         shell: pwsh
         working-directory: apps/web
         run: |
           npm install --global npm@11.13.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Isolated backend and local security contracts
         shell: pwsh
         run: |
           python -m pytest tests -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/audit_export.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check_environment.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # No secrets, online model, Fluent, publication or Release job.
