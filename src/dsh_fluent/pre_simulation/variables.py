@@ -87,7 +87,7 @@ class MappingRegistry:
         return item
 
 
-def build_registered_mapping_spec(mapping_id: str, parameter_ids: list[str], parameters: dict) -> MappingSpec:
+def build_registered_mapping_spec(mapping_id: str, parameter_ids: list[str], parameters: dict, *, variable_id="inlet_angle") -> MappingSpec:
     """Construct the only V1 mapped execution formula from server-owned code."""
     mapping = MappingRegistry().require(mapping_id)
     if mapping.mapping_id != "inlet_direction_angle_xy.v1":
@@ -115,7 +115,7 @@ def build_registered_mapping_spec(mapping_id: str, parameter_ids: list[str], par
             z: {"value": 0.0},
         })
         output_units.update({x: "dimensionless", y: "dimensionless", z: "dimensionless"})
-    return MappingSpec.model_validate({
+    document = {
         "mapping_id": mapping.mapping_id,
         "mapping_version": mapping.version,
         "source_variables": ["inlet_angle"],
@@ -134,7 +134,13 @@ def build_registered_mapping_spec(mapping_id: str, parameter_ids: list[str], par
         "verification_route": "NONE",
         "confidence": 1.0,
         "automatic_geometry_execution": False,
-    })
+    }
+    if variable_id != "inlet_angle":
+        import json,re
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}",variable_id):raise ValueError("INVALID_ANGLE_VARIABLE_ID")
+        document=json.loads(json.dumps(document).replace("inlet_angle_proxy",variable_id+"_proxy").replace("\"inlet_angle\"","\""+variable_id+"\""))
+        document["mapping_id"]="inlet_direction_angle_xy."+variable_id+".v1"
+    return MappingSpec.model_validate(document)
 
 
 _VARIABLES = {

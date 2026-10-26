@@ -69,7 +69,7 @@ class Controller:
         return {**model,'connection':native['connection'],'loaded':loaded,'native':native,
                 'native_evidence':native.get('native_scan','NOT_RUN'),
                 'case_load_status':'LOADED' if loaded else 'NOT_LOADED',
-                'data_load_status':'NOT_LOADED','input_application_status':'NOT_APPLIED',
+                'data_load_status':'LOADED' if loaded and model.get('data_file') else 'NOT_LOADED','input_application_status':'NOT_APPLIED',
                 'resource_state':'IMPORTED_INDEPENDENT_COPY'}
 
     def model_state(self,model_id):
@@ -91,7 +91,7 @@ class Controller:
                 'ordinary_tools':'AUTONOMOUS_PROFILE_CAPABILITIES',
                 'native_mapping':'UNKNOWN_UNTIL_CURRENT_READBACK','solver':'PLAN_QUALIFICATION_REQUIRED',
                 'execution_plans':self.execution.list(task),
-                'execution_runs':[r for r in self.execution.runs.values() if r['task']==task],
+                'execution_runs':[self.execution.status(task,r['plan']) for r in self.execution.runs.values() if r['task']==task],
                 'production':'NOT_SWITCHED','P26':'NOT_RELEASED_EVIDENCE_EXCEPTION'}
 
 

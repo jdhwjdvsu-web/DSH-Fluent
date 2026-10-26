@@ -30,6 +30,10 @@ class Catalog:
         self.root, self.workspace = Path(root), Path(workspace)
         self.profiles = ProfileStore(self.workspace / 'catalog')
         self.scans = {}
+        for model in self.profiles.list():
+            path=model.get('snapshot')
+            if path and Path(path).is_file() and sha(path)==model.get('snapshot_sha256'):
+                self.scans[model['model_id']]=Tools(path)
 
     def add(self, case, data=None, name=None, kind='imported', snapshot=None, scope='local', *, input_file=None, resource_names=None, combustion_table=None):
         identity = {'case_sha256': sha(case), 'data_sha256': sha(data) if data else None}

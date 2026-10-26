@@ -20,6 +20,7 @@ def provision(root, task_directory, task_id):
     if not destination.is_relative_to(boundary) or destination == boundary:
         raise RuntimeError('NATIVE_WORKSPACE_BOUNDARY')
     if not destination.exists():
+        boundary.mkdir(parents=True,exist_ok=True)
         from .p3.sandbox import create_work
         create_work(destination)
         protect_directory(destination)  # Newly owned directory; full control needed by native ACL runner.

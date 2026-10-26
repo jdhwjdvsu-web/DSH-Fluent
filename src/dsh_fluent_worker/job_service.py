@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from collections import Counter
 from pathlib import Path
 from typing import Any, Protocol
@@ -39,6 +40,20 @@ class SingleWorkerJobService:
 
     async def submit_job(self, raw_spec: dict[str, Any]) -> dict[str, Any]:
         spec = JobSpec.from_dict(raw_spec)
+        budget=(spec.experiment_spec.get('execution_contract') or {}).get('compute_budget')
+        if budget is not None:
+            if (not isinstance(budget,dict) or set(budget)!={'evaluations','seconds'}
+                    or type(budget['evaluations']) is not int or not 1<=budget['evaluations']<=101
+                    or type(budget['seconds']) is not int or not 1<=budget['seconds']<=14400):
+                raise ValueError('INVALID_PLAN_COMPUTE_BUDGET')
+            # Count durable reservations, including failed/uncertain work after restart.
+            peers=[json.loads(p.read_text(encoding='utf-8')) for p in self.store.jobs_root.glob('*/job.json')]
+            peers=[d for d in peers if d['job_spec']['campaign_id']==spec.campaign_id]
+            if any((d['job_spec']['experiment_spec'].get('execution_contract') or {}).get('compute_budget')!=budget for d in peers):
+                raise ValueError('CAMPAIGN_BUDGET_CHANGED')
+            if not self.store.job_dir(spec.job_id).exists() and len(peers)>=budget['evaluations']:
+                raise ValueError('PLAN_EVALUATION_BUDGET_EXHAUSTED')
+            if spec.timeout>budget['seconds']:raise ValueError('JOB_TIMEOUT_EXCEEDS_PLAN_BUDGET')
         document, created = self.store.create_or_get(spec)
         state = JobState(document["state"])
         if created:

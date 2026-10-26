@@ -1,0 +1,258 @@
+{
+  "source": "Existing tested thermal continuation contract; configuration only, no result reuse",
+  "spec": {
+    "connection": {
+      "allow_remote_endpoint": false,
+      "baseline_sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8",
+      "client_timeout_seconds": 1200,
+      "connect_kwargs": {
+        "case_file_name": "D:\\dsh-fluent\\cases\\100w-p2\\zero_pseudo_final.cas.h5",
+        "cleanup_on_exit": true,
+        "dimension": 3,
+        "precision": "double",
+        "processor_count": 2,
+        "product_version": "26.1.0",
+        "start_timeout": 180,
+        "ui_mode": "no_gui",
+        "cwd": "D:\\dsh-fluent\\cases\\100w-p2"
+      },
+      "connect_timeout_seconds": 300,
+      "disconnect_on_exit": true,
+      "endpoint": "http://127.0.0.1:18010/mcp",
+      "job_endpoint": "http://127.0.0.1:18002/mcp",
+      "reuse_existing_session": false,
+      "solve_timeout_seconds": 1800,
+      "tool_timeout_seconds": 60
+    },
+    "constraints": [],
+    "design_points": [
+      {
+        "name": "baseline",
+        "values": {
+          "ambient_inlet_minus_flow_direction_x_748fca00f3": 1.0,
+          "ambient_inlet_minus_flow_direction_y_3c20951100": 0.0,
+          "ambient_inlet_minus_flow_direction_z_a64cff7f6e": 0.0,
+          "ambient_inlet_plus_flow_direction_x_6459b3fea6": 1.0,
+          "ambient_inlet_plus_flow_direction_y_d2c19e821f": 0.0,
+          "ambient_inlet_plus_flow_direction_z_add7a9cff1": 0.0
+        }
+      }
+    ],
+    "execution_contract": {
+      "execution_context_mode": "FRESH_CONTROLLED",
+      "p2_mapping_version": "direct-native-binding.v1"
+    },
+    "objective": {
+      "direction": "minimize",
+      "report": "vp-volume-solid-heater-temperature-max-0cd0ed0c53"
+    },
+    "optimization": {
+      "conservation_checks": [],
+      "enable_legacy_mass_balance": true,
+      "heartbeat_seconds": 2.0,
+      "mass_balance_epsilon": 1e-12,
+      "mass_balance_relative_tolerance": 0.001,
+      "mass_flow_in_report": "vp-flux-ambient-inlet-minus-ambient-inlet-plus-mass-in-375b60540c",
+      "mass_flow_out_report": "vp-flux-pressure-outlet-01-pressure-outlet-02-pressure-outlet--mass-out-427cb01650",
+      "max_attempts_per_trial": 1,
+      "max_wall_time_seconds": 3600,
+      "maximum_failed_trials": 1,
+      "n_startup_trials": 1,
+      "no_improvement_trials": null,
+      "numerical_monitors": [],
+      "sampler_seed": 42,
+      "study_name": "ui_100w_smoke",
+      "target_objective": null,
+      "target_trials": 1,
+      "trial_timeout_seconds": 3600.0,
+      "verify_invalid_parameter_gate": true
+    },
+    "parameter_constraints": [],
+    "parameters": [
+      {
+        "collection_path": "setup.boundary_conditions.pressure_inlet",
+        "log": false,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "ambient_inlet_minus_flow_direction_x_748fca00f3",
+        "object_name": "ambient_inlet_minus",
+        "property_path": "momentum.flow_direction_x",
+        "step": null,
+        "unit": "dimensionless"
+      },
+      {
+        "collection_path": "setup.boundary_conditions.pressure_inlet",
+        "log": false,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "ambient_inlet_minus_flow_direction_y_3c20951100",
+        "object_name": "ambient_inlet_minus",
+        "property_path": "momentum.flow_direction_y",
+        "step": null,
+        "unit": "dimensionless"
+      },
+      {
+        "collection_path": "setup.boundary_conditions.pressure_inlet",
+        "log": false,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "ambient_inlet_minus_flow_direction_z_a64cff7f6e",
+        "object_name": "ambient_inlet_minus",
+        "property_path": "momentum.flow_direction_z",
+        "step": null,
+        "unit": "dimensionless"
+      },
+      {
+        "collection_path": "setup.boundary_conditions.pressure_inlet",
+        "log": false,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "ambient_inlet_plus_flow_direction_x_6459b3fea6",
+        "object_name": "ambient_inlet_plus",
+        "property_path": "momentum.flow_direction_x",
+        "step": null,
+        "unit": "dimensionless"
+      },
+      {
+        "collection_path": "setup.boundary_conditions.pressure_inlet",
+        "log": false,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "ambient_inlet_plus_flow_direction_y_d2c19e821f",
+        "object_name": "ambient_inlet_plus",
+        "property_path": "momentum.flow_direction_y",
+        "step": null,
+        "unit": "dimensionless"
+      },
+      {
+        "collection_path": "setup.boundary_conditions.pressure_inlet",
+        "log": false,
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "name": "ambient_inlet_plus_flow_direction_z_add7a9cff1",
+        "object_name": "ambient_inlet_plus",
+        "property_path": "momentum.flow_direction_z",
+        "step": null,
+        "unit": "dimensionless"
+      }
+    ],
+    "reports": [
+      {
+        "denominator_report": null,
+        "epsilon": 1e-12,
+        "field_name": null,
+        "kind": "flux",
+        "locations": [
+          "ambient_inlet_minus",
+          "ambient_inlet_plus"
+        ],
+        "name": "vp-flux-ambient-inlet-minus-ambient-inlet-plus-mass-in-375b60540c",
+        "numerator_report": null,
+        "report_type": null,
+        "unit": "kg/s"
+      },
+      {
+        "denominator_report": null,
+        "epsilon": 1e-12,
+        "field_name": null,
+        "kind": "flux",
+        "locations": [
+          "pressure_outlet_01",
+          "pressure_outlet_02",
+          "pressure_outlet_03",
+          "pressure_outlet_04",
+          "pressure_outlet_05",
+          "pressure_outlet_06",
+          "pressure_outlet_07"
+        ],
+        "name": "vp-flux-pressure-outlet-01-pressure-outlet-02-pressure-outlet--mass-out-427cb01650",
+        "numerator_report": null,
+        "report_type": null,
+        "unit": "kg/s"
+      },
+      {
+        "denominator_report": null,
+        "epsilon": 1e-12,
+        "field_name": "temperature",
+        "kind": "volume",
+        "locations": [
+          "solid_heater"
+        ],
+        "name": "vp-volume-solid-heater-temperature-max-0cd0ed0c53",
+        "numerator_report": null,
+        "report_type": "volume-max",
+        "unit": "K"
+      }
+    ],
+    "schema_version": 1,
+    "solver": {
+      "initialization": "none",
+      "iteration_extension_policy": {
+        "assumptions": [
+          "Base budget comes from the approved model-wide SolverPresetPlanner policy",
+          "No stop before base; extension only for finite thermal/residual non-convergence",
+          "Conservation failure has no approved recovery rule; formal Gate remains authoritative"
+        ],
+        "base_iterations": 1000,
+        "confidence": 0.25,
+        "digest": "6aff11428fdcc9fd4e2a4702bb67fad2c241a9cea6b7a0a1d50bfa92a4c6c87f",
+        "energy_balance_threshold": 0.01,
+        "extension_iterations": 250,
+        "mass_balance_threshold": 0.001,
+        "maximum_iterations": 2500,
+        "policy_version": 1,
+        "preset_basis": [
+          {
+            "fact": "Configured deterministic iteration and convergence limits, not a predicted optimum",
+            "profile_version": null,
+            "source_id": "100W-user-approved-base-plus-extension-20261004",
+            "source_type": "policy",
+            "verification": "VERIFIED"
+          }
+        ],
+        "residual_thresholds": {
+          "continuity": 0.001,
+          "energy": 1e-06,
+          "k": 0.001,
+          "omega": 0.001,
+          "x-velocity": 0.001,
+          "y-velocity": 0.001,
+          "z-velocity": 0.001
+        },
+        "temperature_stability_thresholds": {
+          "heater_avg_temperature": 0.1,
+          "heater_max_temperature": 0.1
+        },
+        "thermal_window_size": 201
+      },
+      "iterations": 1000,
+      "residual_thresholds": {
+        "continuity": 0.001,
+        "energy": 1e-06,
+        "k": 0.001,
+        "omega": 0.001,
+        "x-velocity": 0.001,
+        "y-velocity": 0.001,
+        "z-velocity": 0.001
+      },
+      "thermal_guard": {
+        "data_file": "D:\\dsh-fluent\\cases\\100w-p2\\zero_pseudo_final.dat.h5",
+        "data_sha256": "9406eb6db44f427357952656ffb64a2d72203a86ad8cb6ed2ddafa0aae26794b",
+        "heat_net_report": "diag_heat_net",
+        "heat_relative_tolerance": 0.01,
+        "heat_source_W": 100.0,
+        "mass_in_report": "diag_mass_in",
+        "mass_out_report": "diag_mass_out",
+        "mass_relative_tolerance": 0.001,
+        "pseudo_courant": 1.0,
+        "temperature_reports": [
+          "heater_max_temperature",
+          "heater_avg_temperature"
+        ],
+        "temperature_span_K": 0.1,
+        "window": 201
+      }
+    },
+    "task_name": "DSH-P2-100W-single-point"
+  }
+}

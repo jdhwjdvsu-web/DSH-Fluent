@@ -244,12 +244,14 @@ def validate_mapping_spec(
     registry: CapabilityRegistry,
 ) -> list[str]:
     errors: list[str] = []
-    if spec.mapping_id == "inlet_direction_angle_xy.v1":
+    registered_angle = spec.mapping_id == "inlet_direction_angle_xy.v1" or spec.mapping_id.startswith("inlet_direction_angle_xy.")
+    if registered_angle:
         from .pre_simulation.variables import build_registered_mapping_spec
 
         try:
             canonical = build_registered_mapping_spec(
-                spec.mapping_id, spec.selected_fluent_parameter_ids, registry.parameters,
+                "inlet_direction_angle_xy.v1", spec.selected_fluent_parameter_ids, registry.parameters,
+                variable_id=spec.source_variables[0],
             )
         except ValueError as exc:
             return [f"Registered mapping is not available: {exc}"]
@@ -266,7 +268,7 @@ def validate_mapping_spec(
     if capability is None:
         return [*errors, f"capability_id 不属于服务端 Registry：{spec.selected_capability_id}"]
     errors.extend(registry.validate_parameter_ids(spec.selected_capability_id, spec.selected_fluent_parameter_ids))
-    if spec.verification_route == VerificationRoute.NONE and spec.mapping_id != "inlet_direction_angle_xy.v1":
+    if spec.verification_route == VerificationRoute.NONE and not registered_angle:
         errors.append("MAPPED_PROXY 必须声明几何验证路线")
     if spec.automatic_geometry_execution:
         errors.append("V3 禁止自动执行几何修改")

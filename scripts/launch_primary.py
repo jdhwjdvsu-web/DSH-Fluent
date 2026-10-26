@@ -18,10 +18,10 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT.parent
-WORK = ROOT / 'workspace/ui-v05/primary-autonomous-20261026-v3'
+WORK = ROOT / 'workspace/ui-v05/primary-universal-20261026'
 PORT = 18838
-EVIDENCE = RUN / 'evidence/primary-autonomous-20261026-v3'
-EVIDENCE.mkdir(exist_ok=True)
+EVIDENCE = RUN / 'evidence/primary-universal-20261026'
+EVIDENCE.mkdir(parents=True,exist_ok=True)
 sys.path.insert(0, str(ROOT / 'src'))
 from dsh_simulation_agent.lease import WorkspaceLease
 from dsh_simulation_agent.ui_v05.source_changes import trusted_child_environment

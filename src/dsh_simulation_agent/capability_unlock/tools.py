@@ -40,6 +40,26 @@ EXTRA=[
  ('fluent_optimization_start','Run a qualified plan through the existing bounded Runner, Gate and independent verification.',obj({'plan':STRING},['plan'])),
  ('fluent_execution_prepare','Compile a bounded execution plan from current qualified native evidence. Gate and independent verification remain active.',obj({'plan':STRING,'snapshot_id':STRING,'proposal':{'type':'object'},'candidate':{'type':'object','additionalProperties':{'type':'number'}},'seconds':{'type':'integer','minimum':1,'maximum':14400}},['seconds'])),
 ]
+# Structured plan objects are accepted only here; every other execution tool takes a plan_id.
+from .model_execution import PlanObject
+EXTRA += [
+ ('simulation_scan','Read the current connected independent Case with the existing strict read-only scanner. Registers actual parameters, metrics, inlet-angle conventions and solver/Gate defaults from matching scientific configuration. Never initializes or solves. Use fluent_connect first. Query capability_operations for the complete proposal_schema before preparing a plan.',obj()),
+ ('simulation_prepare','Compile a structured plan_object against a current snapshot_id. proposal is SimulationTaskObject; bindings map each variable ID to direct parameter_id or inlet_direction_angle_xy object_name. Modes fixed_points (baseline first) or optimization. Plan budgets include optional independent verification. Returns plan_id; never submits a Job.',obj({'snapshot_id':STRING,'plan_object':PlanObject.model_json_schema()},['snapshot_id','plan_object'])),
+ ('simulation_submit','Submit a prepared plan_id through the existing Worker, Runner and Gate. Includes the budgeted independent best verification. Idempotent; never pass prose or a plan object as plan_id.',obj({'plan_id':{'type':'string','pattern':'^execution-[a-f0-9]{32}$'}},['plan_id'])),
+ ('simulation_status','Read this Task plan/campaign status and persistent Job IDs. Agent idle is not Job completion.',obj({'plan_id':STRING},['plan_id'])),
+ ('simulation_results','Read available results and Gate evidence for this Task plan_id. Never creates a Job or substitutes historical results.',obj({'plan_id':STRING},['plan_id'])),
+ ('simulation_verify','Read the independent verification included in this plan budget. Submit runs it once after qualified results; this tool never adds an unbudgeted recomputation.',obj({'plan_id':STRING},['plan_id'])),
+]
+
+# Keep the actual proposal contract discoverable in the registered tool schema.
+from dsh_fluent.task_schema import SimulationTaskObject
+_proposal_schema=SimulationTaskObject.model_json_schema()
+_proposal_defs=_proposal_schema.pop('$defs',{})
+_proposal_defs['SimulationTaskObject']=_proposal_schema
+_prepare_schema=next(schema for name,_,schema in EXTRA if name=='simulation_prepare')
+_prepare_schema['$defs']=_proposal_defs
+_prepare_schema['properties']['plan_object']['properties']['proposal']={'$ref':'#/$defs/SimulationTaskObject'}
+
 
 
 class Development(P3Tools):
@@ -141,7 +161,7 @@ class UnlockTools(WorkbenchTools):
             except (ValueError,ValidationError,OSError) as exc:
                 result['error']={'code':'SOURCE_CHANGE_REJECTED','message':str(exc)[:500],'recoverable':True}
             return result
-        if getattr(self.controller,'offline_native',False) and name.startswith('fluent_') and name not in {'fluent_tools'}:
+        if getattr(self.controller,'offline_native',False) and name.startswith(('fluent_','simulation_')) and name not in {'fluent_tools','simulation_status','simulation_results','simulation_verify'}:
             return {'ok':False,'tool':name,'task_id':task_id,'session_id':session_id,'call_id':call_id,
                     'error':{'code':'OFFLINE_NATIVE_INSTANCE_FLUENT_DISABLED','recoverable':False},'source':{'solver_contacted':False}}
         development_tool=name.startswith(('development_','extension_')) or name in {'research_read','mapping_analyze','capabilities_report_gap'}
@@ -192,7 +212,14 @@ class UnlockTools(WorkbenchTools):
             c=self.controller; native=c.native
             if name=='capability_status': data=c.status(task_id)
             elif name=='capability_operations':
-                data={'tools':self.schemas(),'adapter_client':{'read':'client.request(installed_mcp_read_tool, arguments)','write':'client.request(platform_tool_name, arguments)','allowed_write_tools':['fluent_hole_axis_apply','fluent_objective','fluent_save_reload']}}
+                data={'tools':self.schemas(),'adapter_client':{'read':'client.request(installed_mcp_read_tool, arguments)','write':'client.request(platform_tool_name, arguments)','allowed_write_tools':['fluent_hole_axis_apply','fluent_objective','fluent_save_reload']},'proposal_schema':__import__('dsh_fluent.task_schema',fromlist=['SimulationTaskObject']).SimulationTaskObject.model_json_schema(),'plan_object_schema':PlanObject.model_json_schema()}
+            elif name=='simulation_prepare':
+                data=c.execution.compile(task_id,session_id,arguments['snapshot_id'],arguments['plan_object'])
+                data['plan_id']=data['id']
+            elif name=='simulation_submit':data=c.execution.start(task_id,session_id,arguments['plan_id'])
+            elif name=='simulation_status':data=c.execution.status(task_id,arguments['plan_id'])
+            elif name=='simulation_results':data=c.execution.results(task_id,arguments['plan_id'])
+            elif name=='simulation_verify':data=c.execution.verification(task_id,arguments['plan_id'])
             elif name=='fluent_execution_prepare':
                 if set(arguments)=={'seconds','snapshot_id','proposal','candidate'}:
                     plan=c.execution.compile_basic(task_id,session_id,arguments['snapshot_id'],arguments['proposal'],arguments['candidate'],arguments['seconds'])
@@ -214,7 +241,38 @@ class UnlockTools(WorkbenchTools):
                     data.update(installed_mcp_schemas={n:s for n,s in gateway.schemas.items() if n in READ_TOOLS},native_schema_status='CURRENT_CONNECTED_SCHEMA')
             else:
                 bound=c.resources(task_id)
-                if name=='fluent_connect':
+                if name=='simulation_scan':
+                    from .model_execution import collect_snapshot, preset_for
+                    operation='research'
+                    def action():
+                        value=collect_snapshot(native,resources=bound,code_identity=c.code_identity())
+                        model=self.catalog.get(self.reviews.binding(task_id)['model_id'])
+                        from ..tools import Tools
+                        self.catalog.scans[model['model_id']]=Tools(Path(value['snapshot_path']))
+                        model.update(snapshot=value['snapshot_path'],snapshot_sha256=sha(value['snapshot_path']),native_evidence='CURRENT_NATIVE_SCAN')
+                        self.catalog.profiles.save(model)
+                        native.status['native_scan']='CURRENT_NATIVE_MODEL_SCAN'
+                        matched=preset_for(c.root,bound)
+                        if matched:
+                            value['scientific_defaults']={'solver_requirements':{k:v for k,v in matched['spec']['solver'].items() if k in {'iterations','initialization','residual_thresholds','iteration_extension_policy','thermal_guard'}},
+                                'objective':matched['spec']['objective'],'reports':matched['spec']['reports'],
+                                'mass_balance_relative_tolerance':matched['spec']['optimization']['mass_balance_relative_tolerance'],
+                                'source':matched['path'],'source_sha256':matched['sha256'],'contains_historical_results':False}
+                            if value['scientific_defaults']['solver_requirements'].get('thermal_guard'):
+                                value['scientific_defaults']['solver_requirements']['thermal_guard']['data_file']='paired-case-data'
+                        profile=value.pop('profile')
+                        from .position_execution import inspect_if_supported
+                        position=inspect_if_supported(native,profile,bound,c.code_identity())
+                        if position is not None:
+                            value['model_adapter']=position
+                            if position.get('snapshot_id'):
+                                value['model_snapshot_id']=value['snapshot_id']
+                                value['snapshot_id']=position['snapshot_id']
+                        value.update(parameters=profile['parameter_candidates'],metrics=profile['metric_candidates'],
+                            case_sha256=profile['case_sha256'],native_summary={k:profile['signature'].get(k) for k in ('solver_type','time_regime','physics','solver_readbacks','heat_sources')},
+                            full_snapshot_sha256=sha(value['snapshot_path']))
+                        return value
+                elif name=='fluent_connect':
                     operation='connect'
                     def action():
                         table_kwargs={'combustion_table':bound['combustion_table']} if bound.get('combustion_table') else {}
@@ -274,7 +332,7 @@ class UnlockTools(WorkbenchTools):
                         source=safe_path(checkout,checkout/arguments['project'])
                         if not source.is_dir() or not (source/'adapter.py').is_file():raise ValueError('NATIVE_ADAPTER_DIRECTORY_WITH_ADAPTER_PY_REQUIRED')
                         no_reparse_tree(source)
-                        adapter_runtime=c.root.parent/'execution-runtime'
+                        adapter_runtime=Path(json.loads((c.root.parent/'runtime-assets.json').read_text(encoding='utf-8'))['execution_runtime'])
                         adapter_workspace=c.root.parent/'adapter-runs';adapter_workspace.mkdir(exist_ok=True)
                         adapter_evidence=c.evidence
                     else:
@@ -310,7 +368,7 @@ class UnlockTools(WorkbenchTools):
                 result['source']['live_solver_contacted']=(bool(data.get('transcript')) if name=='fluent_adapter_test' else True)
             # Repeated compiled specs are projected to bound model context size.
             # Exact bytes remain in the persisted execution plan artifact.
-            if name in {'capability_status','fluent_execution_prepare'}:
+            if name in {'capability_status','fluent_execution_prepare','simulation_prepare'}:
                 data=json.loads(json.dumps(data))
                 def project(value):
                     if isinstance(value,dict):

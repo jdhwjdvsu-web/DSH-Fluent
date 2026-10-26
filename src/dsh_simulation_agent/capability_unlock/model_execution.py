@@ -1,0 +1,228 @@
+"""Model-derived plans over the existing compiler, mapping engine and broker.
+
+No model name, surface name or Case identity selects an execution route here.
+Scientific presets are data, matched to immutable input identities.
+"""
+import json
+import math
+import time
+from dataclasses import replace, asdict
+from pathlib import Path
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+from dsh_fluent.capability_registry import CapabilityRegistry
+from dsh_fluent.parameter_rules import resolve_parameters
+from dsh_fluent.metric_catalog import resolve_metrics
+from dsh_fluent.mapping_schema import ResolvedTaskObject, ResolvedVariable, VariableBinding
+from dsh_fluent.mapping_runtime import validate_mapping_spec, apply_mapping
+from dsh_fluent.task_schema import SimulationTaskObject
+from dsh_fluent.experiment_orchestrator import compile_resolved_experiment
+from dsh_fluent.pre_simulation.variables import build_registered_mapping_spec
+from .resources import sha, digest, safe_path
+
+
+class PlanObject(BaseModel):
+    model_config = ConfigDict(extra='forbid',strict=True)
+    proposal: dict
+    bindings: dict[str, dict] = Field(default_factory=dict)
+    mode: str = Field(default='optimization', pattern='^(optimization|fixed_points)$')
+    points: list[dict[str, float]] | None = None
+    verify_best: bool = True
+    seconds: int = Field(ge=1, le=14400)
+    prior: str = Field(default='NONE', pattern='^NONE$')
+
+
+def generation(native):
+    gateway = native.require(native.task, native.session)
+    return list((gateway.owned_mutation or {}).get('generation', gateway.generation))
+
+
+def registry(profile):
+    return CapabilityRegistry(profile, {p.key:p for p in resolve_parameters(profile['signature'])},
+                              {m.key:m for m in resolve_metrics(profile['signature'])})
+
+
+def angle_groups(parameters):
+    groups = {}
+    for p in parameters.values():
+        if p.rule_id in {'flow_direction_x','flow_direction_y','flow_direction_z'}:
+            groups.setdefault((p.collection_path,p.object_name), {})[p.rule_id[-1]] = p
+    return groups
+
+
+def angle_initial(group):
+    if set(group) != set('xyz'):
+        raise ValueError('COMPLETE_READABLE_XYZ_REQUIRED')
+    x,y,z = (group[k].default_value for k in 'xyz')
+    if abs(z)>1e-9 or not math.isclose(x*x+y*y,1,abs_tol=1e-6):
+        raise ValueError('ACTIVE_UNIT_XY_DIRECTION_REQUIRED')
+    return math.degrees(math.atan2(y,x))
+
+
+def preset_for(root, resources):
+    for path in sorted((root/'config/fluent/scientific-presets').glob('*.json')):
+        item=json.loads(path.read_text(encoding='utf-8')); spec=item['spec']
+        if spec['connection']['baseline_sha256'] != sha(resources['case']):continue
+        guard=spec['solver'].get('thermal_guard')
+        if guard and (not resources.get('data') or sha(resources['data'])!=guard['data_sha256']):continue
+        return {'path':str(path),'sha256':sha(path),'spec':spec}
+    return None
+
+
+def collect_snapshot(native, *, resources, code_identity):
+    from dsh_fluent.model_introspection import build_introspection_code, MARKER
+    from dsh_fluent.model_profile import PROFILE_SCHEMA
+    code=build_introspection_code(strict_read_only=True).replace(repr(MARKER),repr('UNLOCK_RESULT='))
+    # Observe display-unit scaling rather than inferring Kelvin from energy being enabled.
+    units="try:\n    __vp_model['native_temperature_unit']=solver.settings.setup.general.units_settings.units['temperature'].get_state()\nexcept Exception as error:\n    __vp_model['warnings'].append('temperature units: '+str(error)[:160])\n"
+    code=code.replace("print('UNLOCK_RESULT='",units+"print('UNLOCK_RESULT='")
+    receipt=native.host(code)
+    signature=receipt['value']
+    if not isinstance(signature,dict) or not signature.get('dimension') or not signature.get('fluent_version'):
+        raise ValueError('INCOMPLETE_NATIVE_MODEL_SCAN')
+    profile={'schema_version':PROFILE_SCHEMA,'model_id':'scan-'+uuid4().hex,
+        'case_file':resources['case'],'case_sha256':sha(resources['case']),
+        'dimension':signature['dimension'],'fluent_version':signature['fluent_version'],
+        'product_version':signature.get('product_version'),'signature':signature,
+        'signature_sha256':digest(signature)}
+    reg=registry(profile)
+    profile['parameter_candidates']=[asdict(p) for p in reg.parameters.values()]
+    profile['metric_candidates']=[asdict(m) for m in reg.metrics.values()]
+    folder=native.workspace/'native-scans'/uuid4().hex;folder.mkdir(parents=True)
+    record={'profile':profile,'task':native.task,'session':native.session,'code':code_identity,
+        'generation':generation(native),'resources':{k:sha(p) for k,p in resources.items()},
+        'observed_at':time.time(),'raw_path':receipt['evidence'],'raw_sha256':receipt['sha256']}
+    path=folder/'snapshot.json';path.write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding='utf-8')
+    identifier=sha(path)
+    if not hasattr(native,'scan_records'):native.scan_records={}
+    native.scan_records[identifier]={'path':str(path),'sha256':identifier}
+    return {'snapshot_id':identifier,'profile':profile,'snapshot_path':str(path),
+        'angle_controls':[{'collection':key[0],'object_name':key[1],'initial_angle_deg':angle_initial(g),
+            'coordinate_convention':'XY Cartesian; +X zero; counter-clockwise positive; Z=0',
+            'native_parameter_ids':[g[a].key for a in 'xyz']} for key,g in angle_groups(reg.parameters).items()
+            if set(g)==set('xyz') and abs(g['z'].default_value)<1e-9]}
+
+
+def current_snapshot(controller, task, session, identifier):
+    native=controller.native
+    entry=getattr(native,'scan_records',{}).get(identifier)
+    if not entry:raise ValueError('CURRENT_NATIVE_SNAPSHOT_REQUIRED_CALL_SIMULATION_SCAN')
+    path=safe_path(controller.workspace,entry['path'],exists=True)
+    if sha(path)!=entry['sha256']:raise ValueError('NATIVE_SNAPSHOT_CHANGED')
+    item=json.loads(path.read_text(encoding='utf-8'))
+    if (item['task']!=task or item['session']!=session or item['code']!=controller.code_identity()
+            or item['generation']!=generation(native) or time.time()-item['observed_at']>1800
+            or item['resources']!={k:sha(p) for k,p in controller.resources(task).items()}
+            or sha(safe_path(controller.evidence,item['raw_path'],exists=True))!=item['raw_sha256']):
+        raise ValueError('NATIVE_SNAPSHOT_STALE_RESCAN')
+    return item,path
+
+
+def compile_plan(broker, task, session, snapshot_id, plan_object):
+    plan=PlanObject.model_validate(plan_object);c=broker.controller
+    snapshot,path=current_snapshot(c,task,session,snapshot_id)
+    profile=snapshot['profile'];reg=registry(profile)
+    if plan.mode=='optimization' and not plan.verify_best:raise ValueError('OPTIMIZATION_REQUIRES_BUDGETED_INDEPENDENT_VERIFICATION')
+    intent=SimulationTaskObject.model_validate(plan.proposal)
+    if (not intent.solver_requirements.residual_thresholds or intent.needs_information
+            or intent.termination.max_wall_time_seconds is None or intent.termination.max_wall_time_seconds>plan.seconds):
+        raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
+    if set(plan.bindings)!=set(v.id for v in intent.variables):raise ValueError('EXACT_VARIABLE_BINDINGS_REQUIRED')
+    variables=[];mappings=[];selected=set()
+    for v in intent.variables:
+        b=plan.bindings[v.id]
+        if b.get('kind')=='inlet_direction_angle_xy':
+            if set(b)-{'kind','object_name','collection'}:raise ValueError('UNKNOWN_ANGLE_BINDING_FIELD')
+            groups=[g for (collection,name),g in angle_groups(reg.parameters).items()
+                    if name==b['object_name'] and (not b.get('collection') or collection==b['collection'])]
+            if len(groups)!=1:raise ValueError('UNAMBIGUOUS_NATIVE_INLET_REQUIRED')
+            group=groups[0];initial=angle_initial(group)
+            if v.unit!='deg' or v.initial_value is None or not math.isclose(v.initial_value,initial,abs_tol=1e-7):
+                raise ValueError('ANGLE_ZERO_OR_INITIAL_VALUE_DIFFERS_FROM_NATIVE')
+            if v.minimum is None or v.maximum is None or not -180<=v.minimum<=initial<=v.maximum<=180:
+                raise ValueError('ANGLE_DOMAIN_OUTSIDE_REGISTERED_XY_MAPPING')
+            ids=[group[a].key for a in 'xyz']
+            mapping=build_registered_mapping_spec('inlet_direction_angle_xy.v1',ids,reg.parameters,variable_id=v.id)
+            errors=validate_mapping_spec(mapping,intent,reg)
+            if errors:raise ValueError('; '.join(errors))
+            mappings.append(mapping);kind='MAPPED_PROXY';mapping_id=mapping.mapping_id
+        elif b.get('kind')=='direct':
+            if set(b)!={'kind','parameter_id'}:raise ValueError('EXACT_DIRECT_BINDING_REQUIRED')
+            p=reg.parameters[b['parameter_id']];ids=[p.key];kind='DIRECT';mapping_id=None
+            if v.unit!=p.unit or v.initial_value!=p.default_value:raise ValueError('DIRECT_UNIT_OR_INITIAL_VALUE_MISMATCH')
+            p.validate_display_value(v.minimum,v.id);p.validate_display_value(v.maximum,v.id)
+        else:raise ValueError('REGISTERED_MODEL_ADAPTER_REQUIRED')
+        if selected.intersection(ids):raise ValueError('INDEPENDENT_VARIABLES_CANNOT_WRITE_THE_SAME_NATIVE_PARAMETER')
+        selected.update(ids)
+        variables.append(ResolvedVariable(intent=v,mapping_id=mapping_id,executable=True,
+            binding=VariableBinding(variable_id=v.id,classification=kind,classification_reason='Current native scan and canonical model adapter',
+                selected_capability_id='mapped.fan_incidence_2d.v1' if kind=='MAPPED_PROXY' else None,
+                candidate_parameter_ids=ids,confidence=1)))
+    resolved=ResolvedTaskObject(task=intent,variables=variables,mappings=mappings,executable=True,capability_registry_version=reg.version)
+    target=reg.metrics[intent.objective.metric_key]
+    if target.unit=='K':
+        unit=profile['signature'].get('native_temperature_unit',{})
+        if unit.get('unit_name')!='K' or unit.get('scale_factor')!=1 or unit.get('offset')!=0:
+            raise ValueError('CURRENT_NATIVE_KELVIN_UNIT_REQUIRED')
+    resources=c.resources(task);preset=preset_for(c.root,resources)
+    # A matched scientific reference preserves its validated solver/Gate contract.
+    if preset:
+        expected=preset['spec']['solver'];actual=intent.solver_requirements.model_dump(mode='json')
+        for key in ('initialization','iterations','residual_thresholds','iteration_extension_policy'):
+            if actual.get(key)!=expected.get(key):raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:'+key)
+        numerical=preset['spec']['optimization']
+        if (actual['mass_balance_required']!=numerical['enable_legacy_mass_balance']
+                or actual['mass_balance_relative_tolerance']!=numerical['mass_balance_relative_tolerance']):
+            raise ValueError('SCIENTIFIC_PRESET_MASS_GATE_CHANGED')
+        guard=actual.get('thermal_guard');old=expected.get('thermal_guard')
+        if old and (not guard or guard!={**old,'data_file':'paired-case-data'}):
+            raise ValueError('SCIENTIFIC_PRESET_THERMAL_GATE_CHANGED')
+    evaluations=intent.termination.max_trials+int(plan.verify_best)
+    template={'connection':{'job_endpoint':broker._worker_endpoint(),
+        'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
+        'solve_timeout_seconds':plan.seconds,'connect_timeout_seconds':240,'client_timeout_seconds':60,'tool_timeout_seconds':120},
+        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds/evaluations,'heartbeat_seconds':2}}
+    experiment=compile_resolved_experiment(template,profile,resolved,reg,c.native.require(task,session).endpoint,task_id=task)
+    def bind(spec):
+        if preset:
+            from dsh_fluent.spec import ExperimentSpec
+            raw=spec.to_dict()
+            reports={r['name']:r for r in raw['reports']}
+            for report in preset['spec']['reports']:
+                if report['name'] in reports and reports[report['name']]!=report:
+                    # Parse defaults through the same Spec contract before comparing.
+                    old_report=next(r for r in ExperimentSpec.from_dict(preset['spec']).reports if r.name==report['name'])
+                    current_report=next(r for r in spec.reports if r.name==report['name'])
+                    if old_report!=replace(current_report,unit=old_report.unit,flux_component=old_report.flux_component,locations=tuple(sorted(current_report.locations))):raise ValueError('SCIENTIFIC_REPORT_DEFINITION_CHANGED:'+report['name']+':'+str({k:(v,asdict(current_report)[k]) for k,v in asdict(old_report).items() if v!=asdict(current_report)[k]}))
+                reports[report['name']]=report
+            raw['reports']=list(reports.values())
+            reference=ExperimentSpec.from_dict(preset['spec']).to_dict()['optimization']
+            for key in ('enable_legacy_mass_balance','mass_flow_in_report','mass_flow_out_report',
+                        'mass_balance_relative_tolerance','mass_balance_epsilon','native_mass_balance_report',
+                        'conservation_checks','numerical_monitors'):
+                raw['optimization'][key]=reference.get(key)
+            spec=ExperimentSpec.from_dict(raw)
+        return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
+            execution_contract={**spec.execution_contract,'execution_context_mode':'FRESH_CONTROLLED',
+                'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
+    experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
+    def evidence(*unused):
+        item,_=current_snapshot(c,task,session,snapshot_id)
+        if preset and sha(preset['path'])!=preset['sha256']:raise ValueError('SCIENTIFIC_PRESET_CHANGED')
+        return {'mapping':str(path),'objective':str(path),'numerics':item['raw_path'],**({'scientific_preset':preset['path']} if preset else {})}
+    # Preset files are trusted configuration outside the experiment output tree.
+    checked=None
+    if plan.mode=='fixed_points':
+        points=plan.points or [{v.id:v.initial_value for v in intent.variables}]
+        if len(points)!=intent.termination.max_trials:raise ValueError('POINT_COUNT_MUST_MATCH_PLAN_TRIAL_BUDGET')
+        checked=broker.checked_points(experiment,points)
+    elif plan.points is not None:raise ValueError('OPTIMIZATION_USES_THE_EXISTING_OPTUNA_SAMPLER')
+    result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best)
+    if checked:
+        result['payload']['fixed_points']=checked
+        result['execution_kind']='FIXED_POINTS'
+        result['sha256']=digest(result['payload'])
+    result['snapshot_id']=snapshot_id
+    broker.prepare(task,result['id'],plan.seconds)
+    return broker.public_plan(result)

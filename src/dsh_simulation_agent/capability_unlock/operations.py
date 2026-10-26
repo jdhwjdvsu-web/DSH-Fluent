@@ -36,7 +36,10 @@ class Operations:
                     raise ValueError('ADAPTER_PARENT_RESERVATION_REQUIRED')
                 if any(r['key']!=parent_key or r['operation']!='adapter_test' for r in active):
                     raise ValueError('PREVIOUS_OPERATION_UNCERTAIN_STOP')
-                used=db.execute('SELECT COALESCE(SUM(iterations),0) FROM operations WHERE task=?',(task,)).fetchone()[0]
+                if operation.startswith('campaign:'):
+                    used=db.execute('SELECT COALESCE(SUM(iterations),0) FROM operations WHERE task=? AND operation=?',(task,operation)).fetchone()[0]
+                else:
+                    used=db.execute('SELECT COALESCE(SUM(iterations),0) FROM operations WHERE task=?',(task,)).fetchone()[0]
                 if used+iterations>iteration_limit:raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
                 db.execute("INSERT INTO operations VALUES(?,?,?,?,?,'RUNNING',NULL)",(task,key,request_sha,operation,iterations))
             try:

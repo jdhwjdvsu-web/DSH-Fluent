@@ -23,6 +23,7 @@ class ExecutionBroker:
     def __init__(self, controller):
         self.controller = controller
         self.plans = {}
+        self.admissions = {}
         self.lock = threading.RLock()
         self.runs = {}
         self.run_file = controller.workspace/'development-executions.json'
@@ -59,86 +60,8 @@ class ExecutionBroker:
         return raw['endpoint']
 
     def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
-        """Closed trusted producer into the existing compiler and stage_qualified."""
-        from dsh_fluent.position_qualification import admit_basic
-        from dsh_fluent.perforated_wall_position import FIELDS, transform
-        from dsh_fluent.parameter_rules import resolve_parameters
-        from dsh_fluent.metric_catalog import resolve_metrics
-        from dsh_fluent.capability_registry import CapabilityRegistry
-        from dsh_fluent.task_schema import SimulationTaskObject
-        from dsh_fluent.mapping_schema import ResolvedTaskObject, ResolvedVariable, VariableBinding
-        from dsh_fluent.experiment_orchestrator import compile_resolved_experiment
-        c=self.controller;gateway=c.native.require(task,session)
-        entry=getattr(c.native,'basic_records',{}).get(snapshot_id)
-        if not entry:raise ValueError('CURRENT_SERVER_NATIVE_BASIC_SNAPSHOT_REQUIRED')
-        def admit(*unused):
-            value=admit_basic(entry['folder'],allowed_root=c.workspace,task_id=task,session_id=session,
-                code_sha256=c.code_identity(),generation=gateway.generation,trusted_receipts=entry['hashes'])
-            binding=value['adapter']['native_evidence_binding']
-            resources=c.resources(task)
-            if (binding['resource_sha256']!=digest({k:sha(p) for k,p in resources.items() if p})
-                    or time.time()-json.loads((Path(entry['folder'])/'native-basic.json').read_text())['observed_at']>1800):
-                raise ValueError('NATIVE_BASIC_RESOURCE_OR_FRESHNESS_CHANGED_RECOLLECT')
-            return value
-        admitted=admit();profile=admitted['profile'];sig=profile['signature']
-        params={p.key:p for p in resolve_parameters(sig)};metrics={m.key:m for m in resolve_metrics(sig)}
-        registry=CapabilityRegistry(profile,params,metrics)
-        # The generic registry's strict polygon text must not misrepresent this
-        # explicitly selected native-basic branch. No registration/admit rules change.
-        registry._capabilities={k:(replace(v,required_model_capabilities=('native_basic_35_point_point','four_linked_position_components'),
-            assumptions=('Fluent native tagging is required; enhanced per-hole mapping is NOT_VERIFIED',))
-            if any(params[i].native_control and params[i].native_control.get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1'
-                   for i in v.available_parameter_ids) else v) for k,v in registry._capabilities.items()}
-        intent=SimulationTaskObject.model_validate(proposal)
-        if (intent.termination.max_trials!=2 or intent.termination.max_wall_time_seconds>seconds
-                or intent.solver_requirements.iteration_extension_policy
-                or intent.solver_requirements.initialization=='none' or len(intent.variables)!=4
-                or intent.solver_requirements.thermal_guard or not intent.solver_requirements.residual_thresholds
-                or not intent.solver_requirements.mass_balance_required):
-            raise ValueError('TWO_POINT_FRESH_INITIALIZATION_RESIDUAL_MASS_AND_TIME_BUDGET_REQUIRED')
-        target=metrics.get(intent.objective.metric_key)
-        if (target is None or target.report_type!='surface-areaavg' or target.field_name!='temperature'
-                or target.locations!=('wall-liner',) or target.unit!='K' or intent.objective.unit!='K'
-                or intent.objective.direction!='minimize'):
-            raise ValueError('EXACT_WALL_LINER_MEAN_STATIC_TEMPERATURE_K_REQUIRED')
-        if not any(m.key in intent.diagnostic_metric_keys and m.report_type=='surface-facetmax'
-                   and m.field_name=='temperature' and m.locations==('wall-liner',) and m.unit=='K' for m in metrics.values()):
-            raise ValueError('WALL_LINER_MAX_STATIC_TEMPERATURE_DIAGNOSTIC_REQUIRED')
-        position={p.native_control['field']:p for p in params.values() if p.native_control
-                  and p.native_control.get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1'}
-        if set(position)!=set(FIELDS) or {v.id for v in intent.variables}!=set(FIELDS):
-            raise ValueError('USE_EXACT_FOUR_POSITION_COMPONENT_IDS')
-        resolved=[]
-        for v in intent.variables:
-            p=position[v.id]
-            if v.unit!=p.unit or v.initial_value!=p.default_value or v.minimum is None or v.maximum is None:
-                raise ValueError('POSITION_UNIT_OR_CURRENT_INITIAL_VALUE_MISMATCH')
-            p.validate_display_value(v.minimum,v.id);p.validate_display_value(v.maximum,v.id)
-            resolved.append(ResolvedVariable(intent=v,executable=True,binding=VariableBinding(variable_id=v.id,
-                classification='DIRECT',classification_reason='Current native-basic source receipt; enhanced mapping NOT_VERIFIED',
-                candidate_parameter_ids=[p.key],confidence=1)))
-        rt=ResolvedTaskObject(task=intent,variables=resolved,executable=True,capability_registry_version=registry.version)
-        point0={v.id:v.initial_value for v in intent.variables}
-        # Pure coordinate validation only; no import, native tagging or candidate PASS.
-        transform(admitted['adapter'],candidate)
-        template={'connection':{'job_endpoint':self._worker_endpoint(),
-            'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
-            'connect_timeout_seconds':240,'solve_timeout_seconds':seconds,'client_timeout_seconds':60,'tool_timeout_seconds':120},
-            'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':seconds/2,'heartbeat_seconds':2}}
-        experiment=compile_resolved_experiment(template,profile,rt,registry,gateway.endpoint,task_id=task)
-        pair=self.fixed_pair(experiment,[point0,candidate])
-        output=c.workspace/'execution-artifacts'/uuid4().hex;output.mkdir(parents=True)
-        artifact_paths={p['name']:str(output/(p['name']+'.cas.h5')) for p in pair}
-        def bind(spec):
-            contract={**spec.execution_contract,'execution_context_mode':'FRESH_CONTROLLED','native_basic_artifacts':artifact_paths,
-                'native_basic_fixed_points':{p['name']:{position[k].key:v for k,v in p['parameters'].items()} for p in pair}}
-            return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),execution_contract=contract)
-        experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
-        def evidence(*unused):
-            value=admit();a=value['artifacts']
-            return {'mapping':a['position-adapter.json'],'objective':a['profile.json'],'numerics':a['native-raw.json'],
-                    'model_ready':a['native-basic.json'],'native_marking':a['native-raw.json']}
-        return self.stage_qualified(task,experiment,registry,independent_admission=evidence,fixed_points=[point0,candidate])
+        from .position_execution import compile_basic
+        return compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds)
 
     def start(self, task, session, plan_id):
         with self.lock:
@@ -147,7 +70,8 @@ class ExecutionBroker:
             if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
             if 'seconds' not in plan:raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
             if plan_id in self.runs:return dict(self.runs[plan_id])
-            run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING'}
+            run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING',
+                 'output':str(c.task_output(task,'campaign-'+plan_id)/'campaign')}
             self.runs[plan_id]=run;self._save()
             def worker():
                 try:
@@ -192,7 +116,7 @@ class ExecutionBroker:
             raise ValueError('NONZERO_FIXED_CANDIDATE_REQUIRED')
         return result
 
-    def stage_qualified(self, task, experiment, registry, *, independent_admission, fixed_points=None):
+    def stage_qualified(self, task, experiment, registry, *, independent_admission, fixed_points=None, verification=None):
         """Trusted Python integration hook, not a remotely callable qualification API.
 
         independent_admission must re-read the current domain evidence and raise on
@@ -208,17 +132,14 @@ class ExecutionBroker:
         case = safe_path(c.workspace, spec.connection.connect_kwargs['case_file_name'], exists=True)
         if case != Path(resources['case']).resolve() or sha(case) != spec.connection.baseline_sha256:
             raise ValueError('EXECUTION_MODEL_BINDING_MISMATCH')
-        basic=bool(spec.parameters) and all((p.native_control or {}).get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1' for p in spec.parameters)
-        if spec.connection.job_endpoint and (not basic or spec.connection.job_endpoint!=self._worker_endpoint()):
+        if spec.connection.job_endpoint and spec.connection.job_endpoint!=self._worker_endpoint():
             raise ValueError('DEDICATED_SOURCE_BOUND_WORKER_REQUIRED')
-        if (spec.solver.iteration_extension_policy or (spec.solver.combustion_preset and not (basic and fixed_points)) or
-                (spec.optimization and spec.optimization.max_attempts_per_trial != 1)
-                or (fixed_points is None and not spec.optimization)):
-            raise ValueError('FIXED_ITERATIONS_AND_NO_RETRY_REQUIRED_FOR_DEVELOPMENT_LEASE')
+        if spec.optimization and spec.optimization.max_attempts_per_trial != 1:
+            raise ValueError('NO_AUTOMATIC_RETRY_REQUIRED')
         if not spec.connection.disconnect_on_exit or not spec.connection.reuse_existing_session:
             raise ValueError('EXPLICIT_OWNED_SESSION_AND_CLEANUP_REQUIRED')
         kwargs = spec.connection.connect_kwargs
-        if kwargs.get('processor_count') != 2 or kwargs.get('product_version') != '26.1':
+        if type(kwargs.get('processor_count')) is not int or not 1<=kwargs['processor_count']<=64 or not kwargs.get('product_version'):
             raise ValueError('QUALIFIED_DEVELOPMENT_RESOURCE_CLASS_REQUIRED')
         # A compiler may not widen launch scope through arbitrary kwargs, remote server
         # information, or a journal, even when the numerical spec itself is valid.
@@ -233,16 +154,14 @@ class ExecutionBroker:
         if not isinstance(evidence, dict) or not {'mapping','objective','numerics'} <= evidence.keys():
             raise ValueError('INDEPENDENT_MAPPING_OBJECTIVE_NUMERICS_EVIDENCE_REQUIRED')
         pair=self.fixed_pair(experiment,fixed_points) if fixed_points is not None else None
-        if pair and not {'model_ready','native_marking'}<=evidence.keys():
-            raise ValueError('CURRENT_MODEL_READY_AND_NATIVE_MARKING_EVIDENCE_REQUIRED')
         files = {p:sha(p) for p in resources.values() if p}
         for path in evidence.values():
             if not isinstance(path,(str,Path)):
                 raise ValueError('QUALIFICATION_ARTIFACT_PATH_REQUIRED_NOT_PASS_FLAG')
-            path = str(safe_path(c.workspace, path, exists=True))
+            path = str(self._evidence_path(path))
             files[path] = sha(path)
         trials = experiment.resolved_task.task.termination.max_trials
-        if not experiment.resolved_task.variables or not 1 <= trials <= 100:
+        if not 1 <= trials <= 100:
             raise ValueError('BOUNDED_VARIABLE_OPTIMIZATION_REQUIRED')
         if pair and trials!=2:
             raise ValueError('FIXED_PAIR_TASK_BUDGET_MUST_BE_TWO')
@@ -250,21 +169,110 @@ class ExecutionBroker:
             raise ValueError('TRIAL_BUDGET_MISMATCH')
         payload = execution_payload(experiment, registry)
         if pair:payload['fixed_points']=pair
-        if basic:
-            for p in (spec.execution_contract or {}).get('native_basic_artifacts',{}).values():
-                candidate=safe_path(c.workspace,p)
-                if candidate.exists() or Path(str(candidate)[:-7]+'.dat.h5').exists():
-                    raise ValueError('NATIVE_BASIC_OUTPUT_MUST_BE_NEW')
+        verify = (0 if pair else 1) if verification is None else int(verification)
+        maximum_iterations=(spec.solver.iteration_extension_policy or {}).get('maximum_iterations',spec.solver.iterations)
         identifier = 'execution-' + uuid4().hex
         plan = {'id':identifier,'task':task,'session':current['session_id'],
                 'payload':payload,'sha256':digest(payload),'files':files,
-                'evaluations':2 if pair else trials+1,'trial_limit':2 if pair else trials,'verification_limit':0 if pair else 1,
-                'iterations':(2 if pair else trials+1)*spec.solver.iterations,
+                'evaluations':trials+verify,'trial_limit':trials,'verification_limit':verify,
+                'iterations':(trials+verify)*maximum_iterations,
                 'execution_kind':'FIXED_BASELINE_CANDIDATE' if pair else 'OPTIMIZATION_WITH_VERIFICATION',
                 'code':c.code_identity(),'status':'QUALIFIED'}
         self.plans[identifier] = (plan, experiment, registry)
+        self.admissions[identifier] = independent_admission
         c.app.state.store.event(task,'ui.execution.qualified',plan)
         return plan
+
+    def _evidence_path(self,path):
+        c=self.controller
+        path=Path(path)
+        if not path.is_absolute():raise ValueError('QUALIFICATION_ARTIFACT_PATH_REQUIRED_NOT_PASS_FLAG')
+        if path.is_relative_to(c.workspace):return safe_path(c.workspace,path,exists=True)
+        if path.is_relative_to(c.root/'config/fluent/scientific-presets'):
+            return safe_path(c.root/'config/fluent/scientific-presets',path,exists=True)
+        return safe_path(c.workspace,path,exists=True)
+
+    def compile(self,task,session,snapshot_id,plan_object):
+        from .model_execution import compile_plan
+        if snapshot_id in getattr(self.controller.native,'basic_records',{}):
+            from .model_execution import PlanObject
+            value=PlanObject.model_validate(plan_object)
+            if value.mode!='fixed_points' or value.verify_best or not value.points or len(value.points)!=2:
+                raise ValueError('POSITION_ADAPTER_CURRENT_FIXED_PAIR_CONTRACT_REQUIRED')
+            if value.points[0]!={v['id']:v['initial_value'] for v in value.proposal.get('variables',[])}:
+                raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
+            plan=self.compile_basic(task,session,snapshot_id,value.proposal,value.points[1],value.seconds)
+            self.prepare(task,plan['id'],value.seconds)
+            return self.public_plan(plan)
+        return compile_plan(self,task,session,snapshot_id,plan_object)
+
+    @staticmethod
+    def checked_points(experiment,points):
+        from dsh_fluent.validity import validate_parameter_values
+        if not points:raise ValueError('AT_LEAST_ONE_POINT_REQUIRED')
+        output=[]
+        for i,values in enumerate(points):
+            normalized,gate=validate_parameter_values(experiment.semantic_spec,values)
+            if not gate.passed:raise ValueError('FIXED_POINT_OUTSIDE_QUALIFIED_DOMAIN')
+            if i==0 and normalized!=experiment.semantic_spec.design_points[0].values:
+                raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
+            output.append({'name':'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i),'parameters':normalized})
+        return output
+
+    def status(self,task,plan_id):
+        run=self.runs.get(plan_id)
+        if run and run['task']!=task:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
+        if not run:
+            plan,_,_=self._current(task,plan_id)
+            return {'plan_id':plan_id,'status':'PREPARED','budget':{k:plan[k] for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
+        value=dict(run)
+        output=Path(value.get('output',''))
+        value['jobs']=[]
+        if output.is_dir() and output.is_relative_to(self.controller.workspace):
+            for path in sorted(output.rglob('trial_ledger/*/*.json'))[:101]:
+                row=json.loads(path.read_text(encoding='utf-8'))
+                value['jobs'].append({k:row.get(k) for k in ('campaign_id','trial_id','job_id','state','gate')})
+        return value
+
+    def results(self,task,plan_id):
+        value=self.status(task,plan_id)
+        if value['status'] not in {'FINISHED','FAILED_REQUIRES_REVIEW','RECOVERY_REQUIRED_NO_AUTOMATIC_RETRY'}:
+            return {'plan_id':plan_id,'status':value['status'],'results_available':False}
+        return value
+
+    def verification(self,task,plan_id):
+        result=self.results(task,plan_id)
+        summary=result.get('result',{}).get('summary',{})
+        from dsh_fluent.verification import verification_is_trusted
+        proof=summary.get('verification',{'status':'NOT_RUN','verified':False})
+        valid=verification_is_trusted(proof,summary.get('best_params',{}),summary.get('best_value'))
+        return {'plan_id':plan_id,'campaign_status':result['status'],
+                'verification':proof,'receipt_valid':valid,'additional_job_submitted':False}
+
+    @staticmethod
+    async def _run_points(experiment,output,registry,plan,factory):
+        from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
+        from dsh_fluent.validity import evaluate_result_gate
+        from dsh_fluent.verification import run_independent_verification,verification_is_trusted
+        from dsh_fluent.history import atomic_json
+        def mapped(spec,path):
+            return MappingRunnerAdapter(spec,path,native_spec=experiment.native_spec,
+                resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
+        rows=await ExecutionBroker._point_records(experiment,output,registry,plan['payload']['fixed_points'],factory)
+        valid=[r for r in rows if r['gate']['passed']]
+        summary={'points':rows,'solved_points':len(rows),'best_status':'NO_QUALIFIED_RESULT'}
+        if valid:
+            best=(min if experiment.semantic_spec.objective.direction=='minimize' else max)(valid,key=lambda r:r['objective_value'])
+            summary.update(best_params=best['parameters'],best_value=best['objective_value'],best_status='BEST_OBSERVED')
+            if plan['verification_limit'] and len(valid)==len(plan['payload']['fixed_points']):
+                req=experiment.resolved_task.task.solver_requirements
+                proof=await run_independent_verification(experiment.semantic_spec,output,best['parameters'],best['objective_value'],
+                    relative_tolerance=req.verification_relative_tolerance,absolute_tolerance=req.verification_absolute_tolerance,
+                    tolerance_mode=req.verification_tolerance_mode,reference_scale=req.verification_reference_scale,
+                    policy_basis=req.verification_policy_basis,runner_factory=mapped)
+                summary['verification']=proof
+                if verification_is_trusted(proof,best['parameters'],best['objective_value']):summary['best_status']='BEST_VERIFIED'
+        return summary
 
     def list(self, task):
         return [self.public_plan(p) for p,_,_ in self.plans.values() if p['task']==task]
@@ -278,7 +286,7 @@ class ExecutionBroker:
         return {k:v for k,v in plan.items() if k!='payload'}|{'full_plan_artifact':str(path),
             'full_plan_file_sha256':sha(path),'fixed_points':plan['payload'].get('fixed_points'),
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
-            'enhanced_geometry_analysis':'UNKNOWN','per_hole_mapping_verification':'NOT_VERIFIED'}
+            'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
 
     def _current(self, task, identifier):
         if identifier not in self.plans:
@@ -291,12 +299,15 @@ class ExecutionBroker:
         payload=execution_payload(experiment,registry)
         if plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
             payload['fixed_points']=self.fixed_pair(experiment,[p['parameters'] for p in plan['payload']['fixed_points']])
+        elif plan['execution_kind']=='FIXED_POINTS':
+            payload['fixed_points']=self.checked_points(experiment,[p['parameters'] for p in plan['payload']['fixed_points']])
         if (plan['code'] != c.code_identity() or digest(payload) != plan['sha256']
                 or digest(plan['payload']) != plan['sha256']):
             raise ValueError('EXECUTION_CODE_OR_PAYLOAD_CHANGED')
         for path, expected in plan['files'].items():
-            safe_path(c.workspace,path,exists=True)
+            self._evidence_path(path)
             if sha(path) != expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
+        self.admissions[identifier](experiment,registry)
         gateway = c.native.require(task,plan['session'])
         if experiment.native_spec.connection.endpoint != gateway.endpoint:
             raise ValueError('OWNED_MCP_ENDPOINT_CHANGED')
@@ -372,22 +383,24 @@ class ExecutionBroker:
                     def __getattr__(self,name):return getattr(inner,name)
                 return BudgetedRunner()
             try:
-                if plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
+                if plan['execution_kind']=='FIXED_POINTS':
+                    result=asyncio.run(self._run_points(experiment,output,registry,plan,factory))
+                elif plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
                     result=asyncio.run(self._run_fixed_pair(experiment,output,registry,plan['payload']['fixed_points'],factory))
                 else:
                     result=asyncio.run(run_resolved_optimization(experiment,output,registry,native_runner_factory=factory))
                 (output/'development-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
                 c.app.state.store.event(task,'ui.execution.finished',{'plan':plan_id,'output':str(output),
-                    'best_status':result.get('best_status'),'solver_completed':True})
+                    'best_status':result.get('best_status'),'solver_completed':bool(result.get('solved_points',result.get('solved_trials',0)))})
                 # The complete native arrays remain in the persistent Job/results,
                 # not in the model's context window or the event projection.
-                summary={k:v for k,v in result.items() if k!='points'}
+                summary={k:v for k,v in result.items() if k not in {'points','trials','best_trial'}}
                 summary['points']=[{k:v for k,v in row.items() if k in {'name','objective_value','reports','diagnostic_reports',
                     'parameters','gate','status','saved_case_data','solver_diagnostics','elapsed_seconds'}} for row in result.get('points',[])]
                 return {'output':str(output),'summary':summary}
             finally:c.native.close()
         # Reserve the whole campaign including independent verification before any solve.
-        return c.operations.execute(task,call_id,'trial',{'plan':plan['sha256']},action,
+        return c.operations.execute(task,call_id,'campaign:'+plan_id,{'plan':plan['sha256']},action,
             iterations=plan['iterations'],iteration_limit=plan['iterations'])
 
     @staticmethod
@@ -405,6 +418,19 @@ class ExecutionBroker:
         checked=ExecutionBroker.fixed_pair(experiment,[p['parameters'] for p in points])
         if points!=checked:raise ValueError('FIXED_POINT_IDENTITIES_CHANGED')
         atomic_json(output/'fixed-points.json',points)
+        records=await ExecutionBroker._point_records(experiment,output,registry,points,factory)
+        passed=len(records)==2 and all(row['gate']['passed'] for row in records)
+        return {'execution_kind':'FIXED_BASELINE_CANDIDATE','optuna_executed':False,
+            'solved_points':len(records),'points':records,'pair_gate_passed':passed,
+            'independent_verification':'NOT_RUN_NOT_IN_THIS_BUDGET','best_status':'NOT_INDEPENDENTLY_VERIFIED'}
+
+
+    @staticmethod
+    async def _point_records(experiment,output,registry,points,factory):
+        """Shared fixed-design evaluation using the original adapter and Gate."""
+        from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
+        from dsh_fluent.validity import evaluate_result_gate
+        from dsh_fluent.history import atomic_json
         runner=MappingRunnerAdapter(experiment.semantic_spec,output,native_spec=experiment.native_spec,
             resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         records=[]
@@ -419,7 +445,4 @@ class ExecutionBroker:
                 if not gate.passed:break
         finally:
             await runner.close_session()
-        passed=len(records)==2 and all(row['gate']['passed'] for row in records)
-        return {'execution_kind':'FIXED_BASELINE_CANDIDATE','optuna_executed':False,
-            'solved_points':len(records),'points':records,'pair_gate_passed':passed,
-            'independent_verification':'NOT_RUN_NOT_IN_THIS_BUDGET','best_status':'NOT_INDEPENDENTLY_VERIFIED'}
+        return records
