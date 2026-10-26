@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Frozen numerical-sensitivity protocol and offline analysis; no solver/optimizer.
 
 This experiment utility does not change planning, execution, Mapping or Gate.

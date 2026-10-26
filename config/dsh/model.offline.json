@@ -1,0 +1,20 @@
+{
+  "provider": "deepseek-official",
+  "protocol": "deepseek-messages",
+  "model": "deepseek-v4-pro",
+  "base_url": "http://127.0.0.1:1",
+  "reasoning_effort": "off",
+  "reasoning_map": {
+    "none": "off",
+    "low": "off",
+    "medium": "off",
+    "high": "off",
+    "xhigh": "off",
+    "max": "off"
+  },
+  "reasoning_levels": false,
+  "compat": {},
+  "max_tokens": 8192,
+  "context_window": 131072,
+  "timeout_seconds": 90
+}

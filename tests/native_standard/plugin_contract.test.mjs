@@ -1,0 +1,7 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {apply} from '../../plugins/simulation-agent/plugin.mjs';
+function mount(nativeStandard){let guard;const registered=[];apply({tools:{guard:g=>{guard=g},register:t=>registered.push(t)}},{nativeStandard,sessionId:'owned-session',tools:[{name:'fluent_tools',description:'test',parameters:{type:'object'}}],endpoint:'http://127.0.0.1:1',timeoutMs:1000});return{guard,registered}}
+test('legacy P1 remains restrictive while Standard native tools are not intercepted',()=>{assert.equal(mount(false).guard({name:'read'}),'P1_READ_ONLY_TOOLSET');assert.equal(mount(true).guard({name:'read'}),undefined);assert.equal(mount(true).guard({name:'pwsh'}),undefined)});
+test('engineering tool cannot cross the owned native Session',()=>{const {guard}=mount(true);assert.equal(guard({name:'fluent_tools',agent:{id:'other-session'}}),'ENGINEERING_SESSION_IDENTITY_REJECTED');assert.equal(guard({name:'fluent_tools',agent:{id:'owned-session'}}),undefined)});
+test('platform failure is a native failure only in the new Standard profile',async()=>{const prior=globalThis.fetch;globalThis.fetch=async()=>new Response(JSON.stringify({ok:false,error:{code:'TEST_ERROR',recoverable:true}}),{status:200});try{const exec={agent:{id:'owned-session'},callId:'offline-only',signal:new AbortController().signal};await assert.rejects(()=>mount(true).registered[0].execute({},exec),/PLATFORM_TOOL_FAILURE/);assert.equal((await mount(false).registered[0].execute({},exec)).ok,false)}finally{globalThis.fetch=prior}});

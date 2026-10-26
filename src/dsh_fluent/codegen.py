@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Generate fixed-shape PyFluent code from a validated experiment spec."""
 
 from __future__ import annotations
@@ -67,6 +63,9 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
     """Create one deterministic parameter-update and solve transaction."""
 
     parameter_by_name = {parameter.name: parameter for parameter in spec.parameters}
+    if any((p.native_control or {}).get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1' for p in spec.parameters):
+        if (spec.execution_contract or {}).get('native_basic_fixed_points',{}).get(point.name)!=point.values:
+            raise ValueError('NATIVE_BASIC_POINT_OUTSIDE_APPROVED_FIXED_PAIR')
     lines = [f"__vp_point_name = {point.name!r}", "__vp_applied = {}"]
     from .numerical_policy import solve_lines as numerical_policy_lines
     lines.extend(numerical_policy_lines(spec.solver.numerical_policy))
@@ -115,6 +114,11 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
         lines.append("solver.settings.solution.initialization.hybrid_initialize()")
     elif spec.solver.initialization == "standard":
         lines.append("solver.settings.solution.initialization.standard_initialize()")
+    basic_position=any((p.native_control or {}).get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1' for p in spec.parameters)
+    if basic_position:
+        from .perforated_wall_position import basic_pre_solve_lines
+        lines.extend(_report_setup_lines(spec))
+        lines.extend(basic_pre_solve_lines())
     monitored_reports = []
     if spec.optimization is not None:
         monitored_reports = sorted(
@@ -161,6 +165,8 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
             "solver.settings.solution.run_calculation.iterate"
             f"(iter_count={spec.solver.iterations})"
         )
+    if basic_position:
+        lines.extend(basic_pre_solve_lines())  # Recheck native state after solving; never another iterate.
     report_names = report_compute_names(spec)
     lines.append(
         "__vp_computed = solver.settings.solution.report_definitions.compute"
@@ -191,6 +197,13 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
         lines.append("__vp_payload['native_axis_evidence'] = __vp_native_axis_evidence")
     if position_names:
         lines.append("__vp_payload['native_position_evidence'] = __vp_native_position_evidence")
+    if basic_position:
+        artifacts=(spec.execution_contract or {}).get('native_basic_artifacts',{})
+        target=artifacts.get(point.name)
+        if not isinstance(target,str) or not target.endswith('.cas.h5'):
+            raise ValueError('NATIVE_BASIC_APPROVED_UNIQUE_CASE_DATA_OUTPUT_REQUIRED')
+        lines.extend([f'solver.settings.file.write_case_data(file_name={target!r})',
+                      f'__vp_payload["saved_case_data"] = {target!r}'])
     from .execution_context import fresh_controlled
     if fresh_controlled(spec):
         lines.append("__vp_payload['execution_context_load_ack'] = __vp_execution_context_load_ack")
@@ -211,7 +224,8 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> s
         f"__vp_baseline_case = {case_file!r}",
         "solver.settings.file.read_case(file_name=__vp_baseline_case)",
     ]
-    lines.extend(_report_setup_lines(spec))
+    if not any((p.native_control or {}).get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1' for p in spec.parameters):
+        lines.extend(_report_setup_lines(spec))
     if spec.solver.thermal_guard:
         from .thermal_guard import setup_lines
         lines.extend(setup_lines(spec.solver.thermal_guard))

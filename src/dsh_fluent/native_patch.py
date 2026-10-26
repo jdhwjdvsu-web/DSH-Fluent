@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Fixed-shape scalar patch with whole-zone native min/max readback.
 
 No zone-name inference or Case parsing: callers bind a reviewed native zone and

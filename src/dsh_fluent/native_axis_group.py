@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Native perforated-wall axis groups of arbitrary size; no Case-specific geometry.
 
 Inclination is measured from the local injection-wall tangent plane. Anchor,

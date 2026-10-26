@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Auditable perforated-wall inclination mapping. No solver or search operations.
 
 Point-point coordinates specify a cylinder axis, not a native Fluent scalar

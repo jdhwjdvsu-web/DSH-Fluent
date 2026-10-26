@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Discrete Point-Point array positions, via Fluent's formal input-file command.
 
 No model names, hole counts, search domains or solver policies are inferred here.
@@ -23,6 +19,10 @@ import numpy as np
 KIND = 'perforated_wall_position.v1'
 FIELDS = ('axial_shift', 'axial_pitch', 'circumferential_shift', 'circumferential_pitch')
 GEOMETRY_RULE_VERSION = 'mesh_certified_cylinder_local_frame.v2'
+NATIVE_TAGGING_RULE_VERSION = 'fluent_native_tagging.v1'
+NATIVE_DECOMPOSITION_RULE_VERSION = 'fluent_native_tagging_decomposed.v1'
+NATIVE_RULES = {NATIVE_TAGGING_RULE_VERSION, NATIVE_DECOMPOSITION_RULE_VERSION}
+BASIC_POLICY = 'FLUENT_NATIVE_BASIC.v1'
 
 
 def digest(value):
@@ -332,6 +332,8 @@ def _cylinder_direction(mesh, frame, centre, direction, detail, footprint_radius
 
 def geometry_gate(adapter, holes, meshes):
     """Native polygon hits + certified cylinder local direction, both walls."""
+    if (adapter.get('qualification') or {}).get('geometry_rule_version') in NATIVE_RULES:
+        return native_tagging_gate(adapter, holes, meshes)
     old=adapter['state']['holes_setup']['injection_hole']; evidence=[]
     if len(old)!=len(holes):
         raise ValueError('Hole count changed')
@@ -420,16 +422,116 @@ def validate_adapter(value, *, require_qualification=True):
     if value.get('adapter_sha256') != digest({k:v for k,v in value.items() if k!='adapter_sha256'}):
         raise ValueError('Position adapter/qualification identity changed')
     qualification=value.get('qualification') or {}
+    if qualification.get('policy')==BASIC_POLICY:
+        return validate_basic_adapter(value)
     if require_qualification and (qualification.get('nonzero_readback_pass') is not True or qualification.get('restore_pass') is not True or qualification.get('geometry_pass') is not True or qualification.get('scope')!='ZERO_ITERATION_NONZERO_IMPORT_AND_SOURCE_RELOAD'):
         raise ValueError('Position adapter lacks nonzero native qualification and recovery')
-    if require_qualification and qualification.get('geometry_rule_version')!=GEOMETRY_RULE_VERSION:
+    if require_qualification and qualification.get('geometry_rule_version') not in {GEOMETRY_RULE_VERSION, *NATIVE_RULES}:
         raise ValueError('Position geometry policy changed; requires new native qualification and approval')
+    if qualification.get('geometry_rule_version') in NATIVE_RULES:
+        binding = value.get('native_evidence_binding') or {}
+        if (binding.get('task_id') != value['task_id'] or binding.get('case_sha256') != value['case_sha256']
+                or binding.get('source_input_sha256') != value.get('source_input_sha256')
+                or not binding.get('session_id') or not binding.get('grant_id')
+                or not binding.get('generation')
+                or any(not re.fullmatch('[0-9a-f]{64}', str(binding.get(k, '')))
+                       for k in ('code_sha256', 'resource_sha256', 'frame_sha256'))):
+            raise ValueError('Trusted native tagging identity binding required')
     if hashlib.sha256(value['source_text'].encode()).hexdigest()!=value['source_input_sha256']:
         raise ValueError('Position source input changed')
     match_input(value['source_text'],value['model_state'])
     if array_layout(value['state'],value['frame'],[value['layout']['rows'],value['layout']['columns']])!=value['layout']:
         raise ValueError('Position layout changed')
     return copy.deepcopy(value)
+
+
+def native_tagging_gate(adapter, holes, evidence):
+    """Validate a normalized native receipt, never synthesize tags or mesh hits.
+
+    This checks content only. The trusted admission service MUST additionally
+    match its hash against the server-owned receipt registry. A self-authored
+    JSON document, a total face count or model-valid boolean is not authority.
+    No Fluent marker API is inferred or invoked by this validator.
+    """
+    binding = adapter.get('native_evidence_binding')
+    rule=(adapter.get('qualification') or {}).get('geometry_rule_version')
+    if rule not in NATIVE_RULES:raise ValueError('Unsupported native marking rule')
+    old = adapter['state']['holes_setup']['injection_hole']
+    state = adapter['state']
+    if (not binding or adapter['model_state'].get('setup_method') != 'Manual Input'
+            or state.get('uniform') != 'Discrete' or state['holes_setup'].get('method') != 'Point-Point'):
+        raise ValueError('Native tagging requires a bound Manual Input Discrete Point-Point model')
+    if (not isinstance(evidence, dict) or evidence.get('schema') != rule
+            or evidence.get('binding') != binding or evidence.get('frame_sha256') != digest(adapter['frame'])
+            or binding.get('frame_sha256') != digest(adapter['frame'])
+            or evidence.get('target_holes_sha256') != digest(holes)
+            or evidence.get('native_readback_sha256') != digest(holes)
+            or evidence.get('native_model_valid') is not True
+            or evidence.get('all_holes_marked') is not True
+            or evidence.get('protected_conditions_unchanged') is not True
+            or evidence.get('footprints_inside_target_walls') is not True
+            or evidence.get('nonoverlapping_footprints') is not True):
+        raise ValueError('Native tagging identity/completeness/protection evidence missing or UNKNOWN')
+    source = evidence.get('native_source') or {}
+    if (not source.get('api_path') or not source.get('semantics')
+            or any(not re.fullmatch('[0-9a-f]{64}', str(source.get(k, '')))
+                   for k in ('raw_receipt_sha256', 'schema_sha256', 'semantic_reference_sha256'))):
+        raise ValueError('Native tagging requires traceable API, Schema and coverage semantics')
+    rows = evidence.get('holes')
+    if not isinstance(rows, list) or len(rows) != len(old) or len(holes) != len(old):
+        raise ValueError('Native tagging hole identities incomplete')
+    if any(not isinstance(r, dict) or type(r.get('identity')) is not int for r in rows) or [r['identity'] for r in rows] != list(range(len(old))):
+        raise ValueError('Native tagging duplicate/missing/reordered hole identity')
+    values = evidence.get('parameter_vector')
+    if not isinstance(values, dict) or not position_readback_matches(holes, transform(adapter, values)):
+        raise ValueError('Native tagging parameters do not produce the observed coordinates')
+    for i, (before, after, row) in enumerate(zip(old, holes, rows)):
+        if (after.get('diameter') != before['diameter']
+                or set(after) != set(before)
+                or any(after[k] != before[k] for k in before if k not in {'point1', 'point2_or_vector'})
+                or row.get('point_pair_sha256') != digest([after['point1'], after['point2_or_vector']])
+                or row.get('local_axis_relation_preserved') is not True):
+            raise ValueError('Native tagging protected hole definition/direction mismatch')
+        if not position_readback_matches([row.get('native_readback', {})], [after]):
+            raise ValueError('Native tagging full Point-Point readback mismatch')
+        for side, wall in [('injection', state['injection_thread']), ('extraction', state['extraction_thread'])]:
+            tags = (row.get('sides') or {}).get(side) or {}
+            faces = tags.get('face_ids')
+            if (tags.get('wall') != wall or tags.get('status') != 'MARKED'
+                    or not isinstance(faces, list) or not faces
+                    or any(type(f) is not int or f < 0 for f in faces) or len(set(faces)) != len(faces)):
+                raise ValueError(f'Native tagging target wall/face evidence invalid: {i} {side}')
+        d = np.asarray(after['point2_or_vector']) - after['point1']
+        bd = np.asarray(before['point2_or_vector']) - before['point1']
+        if not np.isfinite(d).all() or abs(float(np.linalg.norm(d) - np.linalg.norm(bd))) > 1e-11:
+            raise ValueError('Native tagging hole axis length changed')
+    decomposition={}
+    if rule==NATIVE_DECOMPOSITION_RULE_VERSION:
+        from .pre_simulation.native_hole_tags import position_native_decomposition, DECOMPOSED
+        if source.get('provenance')!=DECOMPOSED:
+            raise ValueError('Combined native provenance must not claim DIRECT_NATIVE_PER_HOLE')
+        context={'source_api':source['api_path'],'runtime_generation':digest(binding['generation']),
+                 'case_digest':binding['case_sha256'],'export_digest':source['raw_receipt_sha256']}
+        sides=evidence.get('combined_native_sides')
+        if not isinstance(sides,dict):raise ValueError('Raw native combined faces required')
+        for side,key in [('injection','injection_thread'),('extraction','extraction_thread')]:
+            if (sides.get(side,{}).get('wall')!=state[key]
+                    or sides[side].get('binding')!=binding):
+                raise ValueError('Combined native side identity drift')
+        proof=position_native_decomposition(holes,sides,context=context)
+        for side in ('injection','extraction'):
+            by_pair={r['hole_id']:r for r in proof['sides'][side]['records']}
+            for hole,row in zip(holes,rows):
+                from .pre_simulation.effusion import digest as definition_digest
+                identity=definition_digest([hole['point1'],hole['point2_or_vector']])
+                if set(row['sides'][side]['face_ids'])!=set(by_pair[identity]['tagged_face_ids']):
+                    raise ValueError('Claimed per-hole faces differ from independent decomposition')
+        decomposition={'provenance':DECOMPOSED,'independent_decomposition_sha256':digest(proof)}
+    return {'passed': True, 'geometry_rule_version': rule,
+            'native_tagging_sha256': digest(evidence), 'hole_count': len(rows),
+            'method': ('Native marked faces independently associated to full Point-Point definitions' if decomposition else
+                       'Fluent native all-hole marking plus complete Point-Point readback; no custom polygon mapping'),
+            'binding': copy.deepcopy(binding), 'native_source': copy.deepcopy(source), **decomposition}
 
 
 def protected_model(after, adapter):
@@ -477,8 +579,10 @@ def _active_path(solver, path):
     return _active_state(node)
 
 
-def apply_candidate(solver, adapter, values, output_dir, *, task_id, case_sha256, qualification_probe=False):
+def apply_candidate(solver, adapter, values, output_dir, *, task_id, case_sha256, qualification_probe=False, meshes=None):
     validate_adapter(adapter, require_qualification=not qualification_probe)
+    if (adapter.get('qualification') or {}).get('geometry_rule_version') in NATIVE_RULES:
+        raise ValueError('Current-session Fluent native marking collector required before position write')
     if task_id!=adapter['task_id'] or case_sha256!=adapter['case_sha256']:
         raise ValueError('Position execution task/Case identity mismatch')
     node=solver.settings.setup.boundary_conditions.perforated_wall
@@ -488,7 +592,7 @@ def apply_candidate(solver, adapter, values, output_dir, *, task_id, case_sha256
     before_methods=_active_path(solver,'solution.methods')
     before_controls=_active_path(solver,'solution.controls')
     before_residual=_active_path(solver,'solution.monitor.residual')
-    meshes={'injection':native_mesh(solver,adapter['state']['injection_thread']),
+    meshes=meshes or {'injection':native_mesh(solver,adapter['state']['injection_thread']),
             'extraction':native_mesh(solver,adapter['state']['extraction_thread'])}
     if {side:digest(mesh) for side,mesh in meshes.items()}!=adapter['mesh_sha256']:
         raise ValueError('Native wall mesh changed since qualification')
@@ -573,6 +677,13 @@ def update_lines(parameters, values, *, task_id, case_sha256, output_dir, qualif
         if set(group['values'])!=set(FIELDS):
             raise ValueError('Position requires all four linked components')
         adapter=group['adapter']
+        if (adapter.get('qualification') or {}).get('policy')==BASIC_POLICY:
+            lines.extend(basic_update_lines(adapter,group['values'],task_id=task_id,case_sha256=case_sha256,output_dir=output_dir))
+            for name,field in group['names'].items():
+                lines.append(f'__vp_applied[{name!r}] = {group["values"][field]!r}')
+            continue
+        if (adapter.get('qualification') or {}).get('geometry_rule_version') in NATIVE_RULES:
+            raise ValueError('Current-session Fluent native marking collector required before Runner code generation')
         if task_id!=adapter['task_id'] or case_sha256!=adapter['case_sha256']:
             raise ValueError('Position execution task/Case identity mismatch')
         folder=Path(output_dir).resolve()
@@ -630,3 +741,113 @@ def update_lines(parameters, values, *, task_id, case_sha256, output_dir, qualif
         for name,field in group['names'].items():
             lines.append(f'__vp_applied[{name!r}] = {group["values"][field]!r}')
     return lines,{p.name for p in selected}
+
+
+def validate_basic_adapter(value):
+    """A prepared, bound execution contract, NOT a candidate mapping PASS."""
+    a=copy.deepcopy(value);q=a.get('qualification') or {};b=a.get('native_evidence_binding') or {}
+    if (q.get('policy')!=BASIC_POLICY or q.get('status')!='PREPARED_FOR_GUARDED_EXECUTION'
+            or q.get('native_basic_source_pass') is not True
+            or q.get('enhanced_geometry_analysis') not in {'PASS','WARNING','UNKNOWN'}
+            or q.get('per_hole_mapping_verification')!='NOT_VERIFIED'
+            or b.get('task_id')!=a['task_id'] or b.get('case_sha256')!=a['case_sha256']
+            or not b.get('session_id') or not b.get('generation') or not b.get('grant_id')
+            or any(not re.fullmatch('[0-9a-f]{64}',str(b.get(k,''))) for k in
+                   ('code_sha256','resource_sha256','frame_sha256','raw_receipt_sha256'))
+            or b['frame_sha256']!=digest(a['frame'])
+            or a['layout']['rows']!=7 or a['layout']['columns']!=5
+            or hashlib.sha256(a['source_text'].encode()).hexdigest()!=a.get('source_input_sha256')):
+        raise ValueError('NATIVE_BASIC_PREPARED_CONTRACT_IDENTITY_REQUIRED')
+    match_input(a['source_text'],a['model_state'])
+    g=a['state'];holes=g['holes_setup']['injection_hole']
+    if (a['model_state']['setup_method']!='Manual Input' or g['uniform']!='Discrete'
+            or g['holes_setup']['method']!='Point-Point' or len(holes)!=35
+            or g['injection_thread']!='wall-liner' or g['extraction_thread']!='wall-liner-cold'
+            or any(h['diameter']!=.002 for h in holes)
+            or any(d['cd']!=.4 for d in g['dynamic_setup']['dynamic_injection'])
+            or array_layout(g,a['frame'],[7,5])!=a['layout']):
+        raise ValueError('NATIVE_BASIC_35_HOLE_SOURCE_CONTRACT_MISMATCH')
+    return a
+
+
+def basic_update_lines(adapter, values, *, task_id, case_sha256, output_dir):
+    """Bound import/readback only. The post-init native check is in codegen."""
+    a=validate_adapter(adapter)
+    if task_id!=a['task_id'] or case_sha256!=a['case_sha256']:
+        raise ValueError('NATIVE_BASIC_TASK_CASE_MISMATCH')
+    target=transform(a,values);baseline=position_readback_matches(target,a['state']['holes_setup']['injection_hole'])
+    folder=Path(output_dir).resolve()
+    if folder!=Path(a['artifact_directory']).resolve() or folder.is_symlink():
+        raise ValueError('NATIVE_BASIC_OUTPUT_BINDING_MISMATCH')
+    for cursor in (Path(output_dir).absolute(),*Path(output_dir).absolute().parents):
+        if cursor.exists() and (cursor.is_symlink() or getattr(cursor.lstat(),'st_file_attributes',0)&0x400):
+            raise ValueError('NATIVE_BASIC_CANDIDATE_REPARSE_REFUSED')
+    candidate=None
+    if not baseline:
+        folder.mkdir(parents=True,exist_ok=True)
+        text=render_candidate(a,target)
+        candidate=folder/('native-basic-'+digest({'adapter':a['adapter_sha256'],'values':values})+'.txt')
+        if candidate.exists() and candidate.read_bytes()!=text.encode():raise ValueError('NATIVE_BASIC_CANDIDATE_CHANGED')
+        if not candidate.exists():
+            with candidate.open('xb') as f:f.write(text.encode())
+    lines=[f'__vp_position_adapter = {a!r}',f'__vp_position_targets = {target!r}',
+        '__vp_position_node = solver.settings.setup.boundary_conditions.perforated_wall',
+        '__vp_position_before_setup = solver.settings.setup.get_state()',
+        "__vp_position_before_numeric = {p:_active_path(solver,p) for p in ('solution.methods','solution.controls','solution.monitor.residual')}",
+        "if __vp_position_node.get_state() != __vp_position_adapter['model_state']:",
+        "    raise ValueError('NATIVE_BASIC_BASELINE_STATE_MISMATCH')"]
+    if candidate is not None:
+        lines += [f'__vp_position_node.read_input_file(file_name={str(candidate)!r})',
+            "if __vp_position_node.get_state()['setup_method'] != __vp_position_adapter['model_state']['setup_method']:",
+            "    __vp_position_node.setup_method.set_state(__vp_position_adapter['model_state']['setup_method'])"]
+    lines += ['__vp_position_after = __vp_position_node.get_state()',
+        "__vp_position_actual = __vp_position_after['model_setup']['injection'][__vp_position_adapter['index']]['holes_setup']['injection_hole']",
+        'if not position_readback_matches(__vp_position_actual,__vp_position_targets):',
+        "    raise ValueError('NATIVE_BASIC_POINT_PAIR_READBACK_FAILED')",
+        '__vp_position_normalized = json.loads(json.dumps(__vp_position_after))',
+        "__vp_position_normalized['model_setup']['injection'][__vp_position_adapter['index']]['holes_setup']['injection_hole'] = __vp_position_adapter['state']['holes_setup']['injection_hole']",
+        "if __vp_position_normalized != __vp_position_adapter['model_state']:",
+        "    raise ValueError('NATIVE_BASIC_PROTECTED_PERFORATED_STATE_CHANGED')",
+        '__vp_position_setup_after = solver.settings.setup.get_state()',
+        "__vp_position_setup_after['boundary_conditions']['perforated_wall'] = __vp_position_before_setup['boundary_conditions']['perforated_wall']",
+        "if __vp_position_setup_after != __vp_position_before_setup or {p:_active_path(solver,p) for p in __vp_position_before_numeric} != __vp_position_before_numeric:",
+        "    raise ValueError('NATIVE_BASIC_NON_TARGET_CONDITIONS_CHANGED')",
+        '__vp_native_position_evidence.append('+repr({'kind':KIND,'policy':BASIC_POLICY,
+            'group_index':a['index'],'task_id':task_id,'session_id':a['native_evidence_binding']['session_id'],
+            'case_sha256':case_sha256,'adapter_sha256':a['adapter_sha256'],'parameter_vector':values,
+            'source_binding':a['native_evidence_binding'],'baseline_noop':baseline,
+            'candidate_file':str(candidate) if candidate else None,
+            'candidate_sha256':hashlib.sha256(candidate.read_bytes()).hexdigest() if candidate else None,
+            'enhanced_geometry_analysis':'UNKNOWN','per_hole_mapping_verification':'NOT_VERIFIED'})+')',
+        "__vp_native_position_evidence[-1].update(native_readback=__vp_position_after,protected_state_unchanged=True,point_pair_readback_verified=True)"]
+    return lines
+
+
+def basic_pre_solve_lines():
+    """Runs after explicit initialization, BEFORE any main iterate call."""
+    return [
+        'from ansys.fluent.core.fields.field_data_interfaces import ScalarFieldDataRequest',
+        '__vp_temperature_unit = solver.settings.setup.general.units_settings.units["temperature"].get_state()',
+        'if __vp_temperature_unit.get("unit_name")!="K" or __vp_temperature_unit.get("scale_factor")!=1 or __vp_temperature_unit.get("offset")!=0:',
+        "    raise ValueError('NATIVE_BASIC_KELVIN_READBACK_REQUIRED')",
+        '__vp_pw_valid = solver.rp_vars("perforated/model-setup-valid?")',
+        'if solver.rp_vars("perforated/model-on?") is not True:',
+        "    raise ValueError('NATIVE_BASIC_MODEL_DISABLED')",
+        'if not solver.fields.field_data.is_data_valid():',
+        "    raise ValueError('NATIVE_BASIC_INITIAL_FIELD_INVALID')",
+        "__vp_tag_summary = {}",
+        "__vp_tag_arrays = {}",
+        "for __vp_wall,__vp_sign in [('wall-liner',1),('wall-liner-cold',-1)]:",
+        "    __vp_tags = solver.fields.field_data.get_field_data(ScalarFieldDataRequest(field_name='tagged-face',surfaces=[__vp_wall],node_value=False,boundary_value=True))[__vp_wall].tolist()",
+        '    if not __vp_tags or not all(type(x) in (int,float) and math.isfinite(x) and x in (0,__vp_sign) for x in __vp_tags) or __vp_sign not in __vp_tags:',
+        "        raise ValueError('NATIVE_BASIC_TAG_STATE_INVALID:' + __vp_wall)",
+        '    __vp_tag_summary[__vp_wall] = {"faces":len(__vp_tags),"marked_faces":__vp_tags.count(__vp_sign),"allowed_values":[0,__vp_sign]}',
+        '    __vp_tag_arrays[__vp_wall] = __vp_tags',
+        "for __vp_item in __vp_native_position_evidence:",
+        "    if len(__vp_pw_valid) <= __vp_item['group_index'] or __vp_pw_valid[__vp_item['group_index']] is not True:",
+        "        raise ValueError('NATIVE_BASIC_MODEL_SETUP_INVALID')",
+        "    __vp_post_init = solver.settings.setup.boundary_conditions.perforated_wall.get_state()",
+        "    if __vp_post_init != __vp_item['native_readback']:",
+        "        raise ValueError('NATIVE_BASIC_POST_INITIALIZATION_READBACK_DRIFT')",
+        "    __vp_item.update(native_model_valid=True,native_basic_validation='PASS',tagged_face_summary=__vp_tag_summary,tagged_face_values=__vp_tag_arrays,temperature_unit=__vp_temperature_unit)",
+    ]

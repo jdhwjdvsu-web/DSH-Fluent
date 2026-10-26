@@ -71,16 +71,20 @@ class ReviewedP2(P2Service):
         return value
 
 
-def create_app(root, workspace, evidence, port=8797):
+def create_app(root, workspace, evidence, port=8797, *, development=False, native_standard=False, offline_fixture=False):
     root, workspace, evidence = Path(root).resolve(), Path(workspace).resolve(), Path(evidence).resolve()
     if not workspace.is_relative_to(root / 'workspace/ui-v05') or not evidence.is_relative_to(root / 'evidence/ui-v05'):
         raise ValueError('UI_OWNED_WORKSPACE_REQUIRED')
     workspace.mkdir(parents=True, exist_ok=True)
     evidence.mkdir(parents=True, exist_ok=True)
-    paths = [p for folder in ('src/dsh_simulation_agent/ui_v05', 'plugins/simulation-agent-ui-v05')
+    paths = [p for folder in ('src/dsh_simulation_agent/ui_v05', 'plugins/simulation-agent-ui-v05', *(['src/dsh_simulation_agent/capability_unlock', 'src/dsh_simulation_agent/p3', 'src/dsh_simulation_agent/p4', 'plugins/simulation-agent-development'] if development else []))
              for p in (root / folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts]
     paths += [root / p for p in ('src/dsh_simulation_agent/p3/app.py', 'services/dsh-bridge/agent.mjs',
               'services/dsh-bridge/runtime.mjs', 'services/dsh-bridge/network.mjs', 'plugins/simulation-agent/p25-context.patch.yml')]
+    if native_standard:
+        paths += [p for p in (root/'src').rglob('*.py') if '__pycache__' not in p.parts]
+        paths += [p for folder in ('plugins/simulation-agent-standard','services/dsh-bridge') for p in (root/folder).rglob('*') if p.is_file()]
+        paths += [root/p for p in ('src/dsh_simulation_agent/native_standard.py','src/dsh_simulation_agent/bridge.py','src/dsh_simulation_agent/api.py','plugins/simulation-agent/plugin.mjs')]
     manifest = {str(p.relative_to(root)): sha(p) for p in paths}
     code = fingerprint(manifest)
     code_file = workspace / 'runtime-identity.json'
@@ -88,25 +92,36 @@ def create_app(root, workspace, evidence, port=8797):
         previous = read(code_file)
         if previous['code_sha256'] != code:
             raise ValueError('UI_CODE_CHANGED_USE_NEW_WORKSPACE')
-        runtime = workspace / 'runtime-source'
-        if sha(runtime / 'services/dsh-bridge/agent.mjs') != previous['bridge_sha256']:
+        runtime = root if native_standard else workspace / 'runtime-source'
+        if sha(runtime / ('services/dsh-bridge/native-standard.mjs' if native_standard else 'services/dsh-bridge/agent.mjs')) != previous['bridge_sha256']:
             raise ValueError('STAGED_BRIDGE_CHANGED')
     else:
-        runtime = staged_runtime(root, workspace, 'simulation-agent-ui-v05')
+        runtime = root if native_standard else staged_runtime(root, workspace, 'simulation-agent-development' if development else 'simulation-agent-ui-v05')
         code_file.write_text(json.dumps({'files': manifest, 'code_sha256': code,
-            'bridge_sha256': sha(runtime / 'services/dsh-bridge/agent.mjs'),
-            'native_patch_sha256': sha(runtime / 'p5-native-context.patch.json'),
+            'bridge_sha256': sha(runtime / ('services/dsh-bridge/native-standard.mjs' if native_standard else 'services/dsh-bridge/agent.mjs')),
+            'native_patch_sha256': sha(root/'plugins/simulation-agent/p25-context.patch.yml') if native_standard else sha(runtime / 'p5-native-context.patch.json'),
             'native_loop_unchanged': True}, indent=2), encoding='utf-8')
     catalog = Catalog(root, workspace)
-    tools = WorkbenchTools(catalog)
+    controller = None
+    if development:
+        from ..capability_unlock.app import Controller
+        from ..capability_unlock.tools import UnlockTools
+        controller = Controller(root, workspace, evidence)
+        tools = UnlockTools(catalog, controller)
+    else:
+        tools = WorkbenchTools(catalog)
     tools.preview_runtime_manifest = root / 'config/dsh/build-manifest.json'
     tools.dependency_security_manifest = root / 'config/dsh/security/release-01b/manifest.json'
     app = platform_app(root=runtime, workspace=workspace / 'agent', snapshot=tools.path,
-                       connection_file=(root / 'config/dsh/model.json') if (root / 'config/dsh/model.json').exists() else root / 'config/dsh/model.example.json', port=port, tool_set=tools, tool_timeout=20)
+                       connection_file=root/'config/dsh/model.offline.json' if offline_fixture else (root / 'config/dsh/model.json') if (root / 'config/dsh/model.json').exists() else root / 'config/dsh/model.example.json', port=port, tool_set=tools, tool_timeout=360 if development else 20)
     app.title = 'DSH-Fluent v0.5.0-preview'
-    app.state.route.update(effective_profile='simulation-agent-ui-v05', ui_code_sha256=code,
+    app.state.route.update(effective_profile='simulation-agent-development' if development else 'simulation-agent-ui-v05', ui_code_sha256=code,
                            dependency_security_sha256=sha(tools.dependency_security_manifest),
-                           permissions='READ_ONLY_ENGINEERING_AND_ADVISORY_DRAFTS', P26='NOT_RELEASED_EVIDENCE_EXCEPTION')
+                           permissions='SCOPED_DEVELOPMENT_R_D_E' if development else 'READ_ONLY_ENGINEERING_AND_ADVISORY_DRAFTS', P26='NOT_RELEASED_EVIDENCE_EXCEPTION')
+    if native_standard:
+        app.state.route.update(native_standard=True,offline_fixture=offline_fixture,effective_profile='simulation-agent-native-development-v1',permissions='NATIVE_WORKSPACE_WRITE_WITH_SEPARATE_ENGINEERING_GATES')
+        app.state.native_offline=offline_fixture
+        if controller:controller.offline_native=offline_fixture
     reviews = Reviews(app.state.store, catalog)
     tools.reviews = reviews
     app.state.catalog, app.state.reviews = catalog, reviews
@@ -135,6 +150,10 @@ def create_app(root, workspace, evidence, port=8797):
             raise HTTPException(409, 'TASK_ROUTE_CHANGED_NEW_TASK_REQUIRED')
         return task
 
+    if native_standard:
+        from ..native_standard import install
+        install(app,control,owned)
+
     @app.exception_handler(P2Error)
     async def p2_error(request, exc):
         return JSONResponse({'code': str(exc)}, status_code=409)
@@ -147,10 +166,10 @@ def create_app(root, workspace, evidence, port=8797):
     async def bootstrap(request: Request):
         return {'human_control': security.csrf(request), 'route': app.state.route,
                 'credential_available': bool(os.environ.get('DSH_FLUENT_API_KEY')),
-                'production': 'NOT_SWITCHED', 'execution_enabled': False,
+                'production': 'NOT_SWITCHED', 'execution_enabled': False, 'development': development,
                 'context_capacity': 'PROVIDER_NOT_VERIFIED', 'output_meter': 'NOT_VERIFIED',
                 'native_compaction': 'P25_NATIVE_PATCH_REUSED', 'P5': 'NOT_VERIFIED',
-                'P26': 'NOT_RELEASED_EVIDENCE_EXCEPTION'}
+                'P26': 'NOT_RELEASED_EVIDENCE_EXCEPTION','native_standard':native_standard,'offline_fixture':offline_fixture}
 
     class Ticket(Strict):
         ticket: str = Field(min_length=20, max_length=100)
@@ -163,7 +182,11 @@ def create_app(root, workspace, evidence, port=8797):
     async def issue_ticket(request: Request):
         if not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + security.admin):
             raise HTTPException(403, 'LOCAL_LAUNCHER_REQUIRED')
-        return {'ticket': security.issue()}
+        body = await request.json() if request.headers.get('content-type','').startswith('application/json') else {}
+        owner=body.get('owner')
+        if owner is not None and not __import__('re').fullmatch('[a-f0-9]{32}',owner):
+            raise ValueError('INVALID_OWNER')
+        return {'ticket': security.issue(owner=owner)}
 
     @app.post('/internal/ui-shutdown')
     async def shutdown(request: Request):
@@ -179,50 +202,16 @@ def create_app(root, workspace, evidence, port=8797):
         owner = security.owner(request)
         with app.state.store.db() as db:
             ids = {r[0] for r in db.execute('SELECT model_id FROM ui_model_owners WHERE owner_id=?', (owner,))}
-        return {'models': [m for m in catalog.list() if m['model_id'] in ids], 'live_fluent_connected': False}
+        items = [m for m in catalog.list() if m['model_id'] in ids]
+        if controller:items = [controller.project_model(m) for m in items]
+        return {'models':items, 'live_fluent_connected':any(m.get('loaded') for m in items)}
 
     @app.post('/api/ui/import')
-    async def import_case(request: Request, filename: str, model_id: str | None = None):
+    async def import_case(request: Request, filename: str, model_id: str | None = None, kind: str | None = None):
         control(request)
-        suffix = filename.lower()
-        if Path(filename).name != filename or '/' in filename or '\\' in filename or ':' in filename or len(filename) > 150:
-            raise HTTPException(422, 'INVALID_FILENAME')
-        is_data = suffix.endswith('.dat.h5')
-        if not (suffix.endswith('.cas.h5') or is_data) or (is_data and not model_id):
-            raise HTTPException(422, 'CASE_OR_BOUND_DATA_H5_REQUIRED')
-        owner = security.owner(request)
-        if model_id:
-            security.owns_model(owner, model_id)
-        bound = catalog.get(model_id) if model_id else None
-        if bound and not is_data:
-            raise HTTPException(422, 'DATA_ATTACHMENT_ONLY')
-        folder = workspace / 'imports' / uuid4().hex
-        if not folder.resolve().is_relative_to(workspace):
-            raise HTTPException(403, 'IMPORT_PATH_OUTSIDE_OWNED_WORKSPACE')
-        folder.mkdir(parents=True, exist_ok=False)
-        target = folder / ('model.dat.h5' if is_data else 'model.cas.h5')
-        length, digest, head = 0, __import__('hashlib').sha256(), b''
-        try:
-            with target.open('xb') as stream:
-                async for chunk in request.stream():
-                    length += len(chunk)
-                    if length > 512 * 1024 * 1024:
-                        raise HTTPException(413, 'IMPORT_SIZE_LIMIT_512_MIB')
-                    if len(head) < 8:
-                        head += chunk[:8-len(head)]
-                    digest.update(chunk)
-                    stream.write(chunk)
-            if head != b'\x89HDF\r\n\x1a\n':
-                raise HTTPException(422, 'HDF5_SIGNATURE_REQUIRED')
-            model = catalog.add(bound['case_file'] if bound else target, target if bound else None,
-                                bound['name'] if bound else filename, scope=owner)
-            with app.state.store.db() as db:
-                db.execute('INSERT OR IGNORE INTO ui_model_owners VALUES(?,?)', (model['model_id'], owner))
-            return {'model': catalog.public(model), 'uploaded_sha256': digest.hexdigest(),
-                    'status': 'FILE_IMPORTED_NOT_FLUENT_LOADED', 'native_scan': 'NOT_RUN'}
-        except BaseException:
-            target.unlink(missing_ok=True)
-            raise
+        from .uploads import import_resource
+        return await import_resource(request,filename=filename,model_id=model_id,kind=kind,
+            catalog=catalog,security=security,store=app.state.store,workspace=workspace,development=development)
 
     @app.get('/api/ui/tasks')
     async def tasks(request: Request):
@@ -257,12 +246,19 @@ def create_app(root, workspace, evidence, port=8797):
             except (P2Error, ValueError, OSError):
                 current = False
             plans.append({**item, 'payload': plan['payload'], 'current': current, 'execution_enabled': False})
+        if controller:
+            state['model_resources'] = controller.model_state(state['binding']['model_id'])
+            state['capability'] = controller.status(task_id)
         return {'task': app.state.store.task(task_id), **state, 'plans': plans}
 
     @app.post('/api/ui/tasks/{task_id}/reviews')
     async def review(task_id: str, body: Review, request: Request):
         control(request)
         owned(task_id)
+        if controller:
+            result=app.state.human_approvals.review_button(task_id, security.owner(request), body)
+            await app.state.continue_approval(task_id,result)
+            return result
         return reviews.review(task_id, body.review_id, body.stage, body.draft_sha, body.decision, body.feedback)
 
     @app.post('/api/ui/tasks/{task_id}/plans')
@@ -306,6 +302,14 @@ def create_app(root, workspace, evidence, port=8797):
                 message = p.get('data', {}).get('message', {})
                 row['payload'] = {'type': kind, 'data': {'message': {'role': 'assistant',
                     'content': [{'type': 'text', 'text': b.get('text', '')} for b in message.get('content', []) if b.get('type') == 'text']}}}
+            elif kind in {'tool/call','tool/result','approval/asked','approval/decided','permission/preset','sandbox/mode','approval/policy','compaction/prune'}:
+                data=p.get('data',{})
+                if kind=='tool/call':
+                    data={k:data[k] for k in ('turn','step','callId','name','arguments') if k in data}
+                elif kind=='tool/result':
+                    message=data.get('message',{})
+                    data={'message':{k:message[k] for k in ('id','toolCallId','isError','content') if k in message},'meta':data.get('meta'),'error':data.get('error')}
+                row['payload']={k:p[k] for k in ('type','seq','time') if k in p}|{'data':data}
             elif kind in {'turn/start', 'turn/end', 'tool/start', 'tool/end', 'compaction/start', 'compaction/end', 'llm/start', 'llm/end'}:
                 reason = p.get('data', {}).get('reason', {})
                 code = reason.get('error', {}).get('code')
@@ -316,7 +320,7 @@ def create_app(root, workspace, evidence, port=8797):
             else:
                 row.update(kind='ui.event_omitted', payload={})
         elif row['kind'] not in {'task.created', 'user.message', 'tool.call', 'tool.result', 'message.failed',
-              'RUNTIME_LOST', 'RUNTIME_CLOSED', 'STOP_REQUESTED', 'bridge.idle', 'bridge.ready', 'plan.proposed'} and not row['kind'].startswith('ui.'):
+              'RUNTIME_LOST', 'RUNTIME_CLOSED', 'STOP_REQUESTED', 'bridge.idle', 'bridge.ready', 'bridge.native.approval_pending','bridge.native.approval_closed','bridge.native.question_pending','bridge.native.question_closed', 'plan.proposed'} and not row['kind'].startswith('ui.'):
             row.update(kind='ui.event_omitted', payload={})
         return row
 
@@ -366,4 +370,10 @@ def create_app(root, workspace, evidence, port=8797):
         return (dist / 'index.html').read_text(encoding='utf-8')
 
     app.mount('/assets', StaticFiles(directory=dist / 'assets'), name='ui-v05-assets')
+    if controller:
+        app.state.capability = controller
+        controller.mount(app)
+        if native_standard and (root.parent/'runtime-assets.json').is_file():
+            from .source_changes import install
+            install(app,root,workspace,port,control,owned)
     return app

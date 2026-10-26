@@ -8,8 +8,8 @@ version = "0.5.0.dev2"
 description = "Experimental DSH-controlled Fluent Web source preview"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
-license = "MIT AND Apache-2.0"
-license-files = ["LICENSE", "LICENSE.md", "NOTICE", "third_party/licenses/*"]
+license = "LicenseRef-Project-License-Pending"
+license-files = ["LICENSE.md", "third_party/licenses/*"]
 dependencies = ["fastapi==0.148.0", "pydantic==2.14.1", "fastmcp==3.2.0", "uvicorn==0.54.0", "langgraph==1.2.16", "langgraph-checkpoint-sqlite==3.1.2", "optuna==4.9.0", "numpy==2.5.4", "psutil==7.2.2", "PyYAML==6.0.3", "jsonschema==4.26.0", "pywin32==312; sys_platform == 'win32'"]
 
 [tool.setuptools.packages.find]
@@ -17,7 +17,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[tool.setuptools.package-data]
-dsh_fluent = ["assets/LICENSE", "assets/config/*.json", "assets/ui/*"]
-dsh_simulation_agent = ["monitor.html", "p2_assets/*.js"]
+pythonpath = [".", "src"]

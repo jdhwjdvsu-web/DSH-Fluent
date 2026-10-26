@@ -5,7 +5,12 @@ export const inject = ['tools'];
 export function apply(ctx, config) {
   const allowed = new Set(config.tools.map(tool => tool.name));
   // Monotonic guard: a future accidental producer cannot expand the P1 tool set.
-  ctx.tools.guard(exec => allowed.has(exec.name) ? undefined : 'P1_READ_ONLY_TOOLSET');
+  ctx.tools.guard(exec => {
+    if (allowed.has(exec.name)) {
+      return config.nativeStandard && exec.agent?.id !== config.sessionId ? 'ENGINEERING_SESSION_IDENTITY_REJECTED' : undefined;
+    }
+    return config.nativeStandard ? undefined : 'P1_READ_ONLY_TOOLSET';
+  });
   for (const definition of config.tools) {
     ctx.tools.register({
       name: definition.name,
@@ -25,7 +30,12 @@ export function apply(ctx, config) {
           signal: AbortSignal.any([exec.signal, AbortSignal.timeout(config.timeoutMs)]),
         });
         if (!response.ok) throw new Error(`PLATFORM_TOOL_HTTP_${response.status}`);
-        return await response.json();
+        const result = await response.json();
+        if (config.nativeStandard && result?.ok === false) {
+          throw new Error(JSON.stringify({code: 'PLATFORM_TOOL_FAILURE', tool: definition.name,
+            error: result.error, session_id: result.session_id, call_id: result.call_id}));
+        }
+        return result;
       },
     });
   }

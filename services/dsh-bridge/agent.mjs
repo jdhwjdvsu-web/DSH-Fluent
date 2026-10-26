@@ -48,8 +48,7 @@ export function buildProfile(taskRoot, input, runtime) {
     if (existsSync(homePatch) && !readFileSync(homePatch).equals(contextPatch)) throw new Error('CONTEXT_PATCH_DRIFT');
   }
   const pluginHash = createHash('sha256').update(readFileSync(plugin)).update(JSON.stringify(spec)).digest('hex');
-  const identity = { commit: runtime.manifest.commit,
-    runtime_source_sha256: runtime.manifest.source_manifest_sha256, profile: effectiveName,
+  const identity = { commit: runtime.manifest.commit, profile: effectiveName,
     dependency_security_id: runtime.manifest.security_id,
     dependency_security_sha256: runtime.manifest.security_manifest_sha256,
     connection_sha256: connectionHash, plugin_sha256: pluginHash,

@@ -79,7 +79,7 @@ class Store:
         self.event(task_id, "STOP_REQUESTED", {"future_tools_blocked": True,
                    "model_interrupted": False, "solver_stopped": False})
 
-    def message(self, task_id, message_id, text):
+    def message(self, task_id, message_id, text, *, source='human'):
         self.task(task_id)
         with self.db() as db:
             existing = db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
@@ -88,7 +88,8 @@ class Store:
                     raise ValueError("IDEMPOTENCY_CONFLICT")
                 return dict(existing), False
             db.execute("INSERT INTO messages VALUES (?,?,?,'queued',NULL,NULL)", (message_id, task_id, text))
-        self.event(task_id, "user.message", {"message_id": message_id, "text": text})
+        self.event(task_id, "user.message" if source=='human' else 'ui.approval_notification',
+                   {"message_id": message_id, "text": text, "source": source})
         return self.get_message(message_id), True
 
     def get_message(self, message_id):

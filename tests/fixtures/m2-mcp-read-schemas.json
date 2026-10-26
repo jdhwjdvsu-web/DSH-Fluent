@@ -1,0 +1,218 @@
+{
+  "get_help": {
+    "name": "get_help",
+    "title": null,
+    "description": "Return docstring + child names + allowed values for a specific Fluent settings path. Use this to confirm semantics of an ambiguous parameter (e.g. 'turbulent_intensity' vs 'intensity') before emitting code.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Filesystem path or API path to process."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "icons": null,
+    "annotations": null,
+    "meta": {
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "execution": null
+  },
+  "get_state": {
+    "name": "get_state",
+    "title": null,
+    "description": "Return the current state of the requested settings paths. If `paths` is omitted, returns the global Fluids state summary. FAST PATH: pass `key` together with a single collection path in `paths` (e.g. paths=['setup.boundary_conditions.wall'], key='outer-wall') to fetch JUST that one named-object slice without dumping every sibling — saves substantial prompt tokens on big cases.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fluent object paths supplied to the operation."
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Key used to look up or store the associated value."
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "icons": null,
+    "annotations": null,
+    "meta": {
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "execution": null
+  },
+  "probe_path": {
+    "name": "probe_path",
+    "title": null,
+    "description": "Batch pre-flight probe for one or more Fluent settings paths. Returns ``{path: {exists, is_active, is_user_creatable, kind}}`` in a single round-trip. Use BEFORE writing to a path to verify (a) the path is a real schema node, (b) it is ACTIVE in the current solver mode (paths gated by other model toggles return ``is_active=false``), and (c) you may ``.create()`` under a NamedObject collection (``is_user_creatable``). Inactive paths are silently ignored by Fluent or raise ``InactiveObjectError`` at apply — this tool catches both cases up front. Requires a live session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "icons": null,
+    "annotations": null,
+    "meta": {
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "execution": null
+  },
+  "get_active_status": {
+    "name": "get_active_status",
+    "title": null,
+    "description": "Batch active-status probe for one or more Fluent settings paths. Returns ``{path: bool}``. Inactive paths cannot be written — Fluent either silently ignores the write or raises ``InactiveObjectError`` at apply. Use this tool to gate URF / discretization / model-sub-knob writes whose activity depends on a sibling model toggle (e.g. ``setup.models.viscous.k_omega_model`` is inactive unless ``viscous.model='k-omega'``, ``solution.controls.p_v_controls.explicit_*`` is inactive under SIMPLE / SIMPLEC / PISO). Requires a live session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "icons": null,
+    "annotations": null,
+    "meta": {
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "execution": null
+  },
+  "describe_path": {
+    "name": "describe_path",
+    "title": null,
+    "description": "Batch unified descriptor for one or more Fluent settings paths. Composes the ``probe_path`` + ``get_allowed_values`` (+ ``describe_named_object_template`` / ``get_command_arguments`` when the path is a NamedObject collection or a Command) probes into a single ``PathDescriptor`` per path — one round-trip on the wire, one shape on the wire, ready to feed the recipe / validator grounder without stitching four different envelopes together. Every field defaults to ``null`` (meaning 'unknown / unavailable'); an empty ``allowed_values`` list carries 'the backend explicitly reports no allowed values', which is different from ``null`` (probe skipped or failed). Requires a live session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include_template": {
+          "default": true,
+          "type": "boolean"
+        },
+        "include_command_arguments": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "icons": null,
+    "annotations": null,
+    "meta": {
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "execution": null
+  },
+  "get_allowed_values": {
+    "name": "get_allowed_values",
+    "title": null,
+    "description": "Batch allowed-values probe for one or more Fluent enum / menu-style settings paths. Returns ``{path: [allowed_values]}``; paths with no allowed-values constraint return an empty list. Use BEFORE writing to an enum field (``viscous.model``, ``wall.thermal.thermal_condition``, ``spatial_discretization.discretization_scheme['mom']``, ...) so the chosen value is guaranteed to be accepted by Fluent. Requires a live session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "icons": null,
+    "annotations": null,
+    "meta": {
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "execution": null
+  }
+}

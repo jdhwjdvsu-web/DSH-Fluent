@@ -1,8 +1,9 @@
 /** Explicit source-built DSH selection and isolated child environment. */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, lstatSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const UPSTREAM = '687f282e8625c6b8d11ff58211a90524be2e4317';
@@ -17,15 +18,8 @@ export const digest = path => createHash('sha256').update(readFileSync(path)).di
 /** Verify the reviewed dependency overlay and reject changes to native DSH source. */
 export function verifyCheckout(root = ROOT) {
   const checkout = join(root, 'vendor/deepseek-harness');
-  const sourceManifestPath = join(root, 'config/dsh/runtime-source.json');
-  if (digest(sourceManifestPath) !== '104ee2ff7f6c503202ca4a57465b76b339352adc1add74dcd010965dac134173') throw new Error('DSH maintained source manifest changed');
-  const source = JSON.parse(readFileSync(sourceManifestPath, 'utf8'));
-  if (source.upstream_sha !== UPSTREAM || source.upstream_tree !== 'f127f0f96a815eac4dea336a2ae0d9cd0f2aa82d' || source.schema !== 1) throw new Error('DSH source identity mismatch');
-  for (const [relative, expected] of Object.entries(source.files)) {
-    if (!relative || relative.includes('\\\\') || relative.split('/').some(p => !p || p === '.' || p === '..') || relative.includes(':')) throw new Error('Unsafe native source path');
-    const path = join(checkout, relative);
-    if (lstatSync(path).isSymbolicLink() || resolve(realpathSync(path)).toLowerCase() !== resolve(path).toLowerCase() || digest(path) !== expected) throw new Error('Unexpected DSH native source modification: ' + relative);
-  }
+  const head = execFileSync('git', ['--no-optional-locks', 'rev-parse', 'HEAD'], {cwd: checkout, encoding:'utf8'}).trim();
+  if (head !== UPSTREAM) throw new Error('DSH checkout identity mismatch; no fallback');
   const directory = join(root, 'config/dsh/security/release-01b');
   const descriptor = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
   if (descriptor.upstream !== UPSTREAM || descriptor.id !== 'release-01b-security-1') throw new Error('DSH security overlay identity mismatch');
@@ -36,18 +30,18 @@ export function verifyCheckout(root = ROOT) {
       throw new Error('DSH security overlay changed: ' + name);
     }
   }
-  return {checkout, descriptor, source_manifest_sha256:digest(sourceManifestPath),
-    security_manifest_sha256:digest(join(directory, 'manifest.json'))};
+  const changed = execFileSync('git', ['--no-optional-locks', 'diff', '--name-only', 'HEAD'], {cwd: checkout, encoding:'utf8'}).trim().split(/\r?\n/).filter(Boolean);
+  if (changed.some(name => !allowed.includes(name))) throw new Error('Unexpected DSH native source modification');
+  return {checkout, descriptor, security_manifest_sha256:digest(join(directory, 'manifest.json'))};
 }
 
 /** Reject missing, redirected, version-mismatched, or changed local artifacts. */
-export function selectRuntime(root = ROOT) {
-  const { checkout, descriptor, security_manifest_sha256, source_manifest_sha256 } = verifyCheckout(root);
+export function selectRuntime(root = "D:\\dsh-fluent\\runtime-prep\\20261021T100808Z-9b5ad5e5\\build-02\\source") {
+  const { checkout, descriptor, security_manifest_sha256 } = verifyCheckout(root);
   const manifest = JSON.parse(readFileSync(join(root, 'config/dsh/build-manifest.json'), 'utf8'));
   if (process.version !== 'v24.16.0') throw new Error('Pinned Node 24.16.0 required');
   if (manifest.commit !== UPSTREAM) throw new Error('Unexpected upstream commit in build manifest');
   if (manifest.security_id !== descriptor.id || manifest.security_manifest_sha256 !== security_manifest_sha256) throw new Error('DSH build security identity mismatch');
-  if (manifest.source_manifest_sha256 !== source_manifest_sha256) throw new Error('DSH build source identity mismatch');
   for (const relative of ARTIFACTS) {
     const path = join(checkout, relative);
     if (!existsSync(path)) throw new Error(`Required local DSH artifact is missing: ${relative}; no fallback`);

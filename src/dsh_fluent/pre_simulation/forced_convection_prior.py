@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Opt-in, no-solve forced-convection builder and definition evidence boundary.
 
 Does not replace P0 Reasoner/Fusion/Validator or install physics relations.

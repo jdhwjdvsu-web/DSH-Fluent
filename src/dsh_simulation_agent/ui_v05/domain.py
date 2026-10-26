@@ -31,12 +31,23 @@ class Catalog:
         self.profiles = ProfileStore(self.workspace / 'catalog')
         self.scans = {}
 
-    def add(self, case, data=None, name=None, kind='imported', snapshot=None, scope='local'):
+    def add(self, case, data=None, name=None, kind='imported', snapshot=None, scope='local', *, input_file=None, resource_names=None, combustion_table=None):
         identity = {'case_sha256': sha(case), 'data_sha256': sha(data) if data else None}
+        if input_file:
+            identity['input_sha256'] = sha(input_file)
+        if combustion_table:
+            from ..capability_unlock.combustion_resources import validate_bundle
+            table_identity = validate_bundle(case, combustion_table)
+            identity['combustion_table_sha256'] = table_identity['sha256']
         mid = 'model-' + fingerprint({**identity, 'scope': scope})[:24]
         existing = self.profiles.get(mid)
         model = {**identity, 'model_id': mid, 'name': name or Path(case).name, 'kind': kind,
                  'case_file': str(Path(case).resolve()), 'data_file': str(Path(data).resolve()) if data else None,
+                 'input_file': str(Path(input_file).resolve()) if input_file else None,
+                 'input_sha256': identity.get('input_sha256'),
+                 'combustion_table_file': str(Path(combustion_table).resolve()) if combustion_table else None,
+                 'combustion_table_sha256': identity.get('combustion_table_sha256'),
+                 'resource_names': resource_names or {},
                  'snapshot': str(snapshot) if snapshot else None, 'updated_at': now(),
                  'connection': 'NOT_CONNECTED', 'loaded': False,
                  'native_evidence': 'RECORDED_NATIVE_SCAN' if snapshot else 'NO_NATIVE_SCAN',
@@ -62,10 +73,26 @@ class Catalog:
             raise ValueError('MODEL_IDENTITY_CHANGED_NEW_TASK_REQUIRED')
         if verify and model.get('snapshot') and sha(model['snapshot']) != model['snapshot_sha256']:
             raise ValueError('MODEL_SNAPSHOT_CHANGED')
+        if verify and model.get('input_file') and sha(model['input_file']) != model.get('input_sha256'):
+            raise ValueError('MODEL_INPUT_IDENTITY_CHANGED_NEW_TASK_REQUIRED')
+        if verify and model.get('combustion_table_file'):
+            from ..capability_unlock.combustion_resources import validate_bundle
+            if validate_bundle(model['case_file'], model['combustion_table_file'])['sha256'] != model.get('combustion_table_sha256'):
+                raise ValueError('MODEL_TABLE_IDENTITY_CHANGED_NEW_TASK_REQUIRED')
         return model
 
     def public(self, model):
-        return {k: v for k, v in model.items() if k not in {'snapshot'}}
+        result = {k: v for k, v in model.items() if k not in {'snapshot'}}
+        result['resources'] = {}
+        for kind in ('case', 'data', 'input', 'combustion_table'):
+            path = model.get(kind+'_file')
+            if path:
+                result['resources'][kind] = {'path':path, 'sha256':model[kind+'_sha256'],
+                    'name':model.get('resource_names',{}).get(kind) or (model['name'] if kind=='case' else Path(path).name),
+                    'size_bytes':Path(path).stat().st_size if Path(path).is_file() else None,
+                    'status':'COPIED_NOT_NATIVE_VERIFIED'}
+        result['association_status'] = 'FILES_ASSOCIATED_COMPATIBILITY_NOT_VERIFIED'
+        return result
 
     def list(self):
         result = []

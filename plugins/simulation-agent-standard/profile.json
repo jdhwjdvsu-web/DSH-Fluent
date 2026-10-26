@@ -1,0 +1,8 @@
+{
+  "name": "simulation-agent-native-development-v1",
+  "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-sdk-app"],
+  "preset": "standard",
+  "default_permission": "workspace-write",
+  "unconfined_escalation": "DISABLED",
+  "description": "Native Standard tools and Host SessionController with existing engineering plugin; v0.5 UI transport."
+}

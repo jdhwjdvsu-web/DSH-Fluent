@@ -59,14 +59,14 @@ def digest(path):
 
 
 class P3Tools:
-    def __init__(self, root, workspace, evidence, *, security_receipt, namespace='p3'):
+    def __init__(self, root, workspace, evidence, *, security_receipt, namespace='p3', snapshot=None):
         self.root, self.workspace, self.evidence = map(lambda p: Path(p).resolve(strict=True), (root, workspace, evidence))
         if namespace not in {'p3', 'p4', 'p5'} or not self.workspace.is_relative_to(self.root / 'workspace' / namespace) or not self.evidence.is_relative_to(self.root / 'evidence' / namespace):
             raise ValueError('P3_EXPERIMENT_WORKSPACE_REQUIRED')
         self.security_receipt = Path(security_receipt)
         if json.loads(self.security_receipt.read_text(encoding='utf-8'))['status'] != 'PASS':
             raise ValueError('SECURITY_NOT_VERIFIED')
-        self.base = Tools(self.root / 'evidence/p2/preflight-initial/model-snapshot.json')
+        self.base = Tools(snapshot or self.root / 'evidence/p2/preflight-initial/model-snapshot.json')
         self.digest = hashlib.sha256((self.base.digest + digest(self.security_receipt) + digest(__file__)).encode()).hexdigest()
         self.directory = self.workspace / 'development'; self.directory.mkdir(exist_ok=True)
         self.db = sqlite3.connect(self.workspace / 'development.sqlite', check_same_thread=False)
@@ -130,8 +130,8 @@ class P3Tools:
                 if stopped: raise ValueError('FUTURE_OPERATIONS_BLOCKED')
                 task = self.db.execute('SELECT * FROM tasks WHERE task=?', (task_id,)).fetchone()
                 if task is None: raise ValueError('EXPERIMENT_TASK_NOT_AUTHORIZED')
-                if task['calls'] >= 90 or time.time() - task['started'] > 1800:
-                    raise ValueError('TASK_BUDGET_EXHAUSTED')
+                self.check_budget(task)
+                task = self.db.execute('SELECT * FROM tasks WHERE task=?', (task_id,)).fetchone()
                 self.db.execute('UPDATE tasks SET calls=calls+1 WHERE task=?', (task_id,)); self.db.commit()
                 if len(json.dumps(arguments)) > 56000: raise ValueError('INPUT_LIMIT')
                 schema = next((s['parameters'] for s in self.schemas() if s['name'] == name), None)
@@ -167,6 +167,10 @@ class P3Tools:
                             ('COMPLETED', json.dumps(result, ensure_ascii=False), task_id, call_id)); self.db.commit()
             save_new(self.evidence / 'tool-operations' / (uuid4().hex + '.json'), {'task': task_id, 'call_id': call_id, 'name': name, 'arguments': arguments, 'result': result})
             return result
+
+    def check_budget(self, task):
+        if task['calls'] >= 90 or time.time() - task['started'] > 1800:
+            raise ValueError('TASK_BUDGET_EXHAUSTED')
 
     @staticmethod
     def error(name, code):

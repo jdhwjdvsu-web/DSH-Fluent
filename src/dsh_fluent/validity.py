@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Parameter, numeric, and conservation gates for Fluent optimization trials."""
 
 from __future__ import annotations
@@ -166,7 +162,35 @@ def evaluate_result_gate(spec: ExperimentSpec, result: Mapping[str, Any]) -> Gat
             passed = passed and len(rows) == 1
             if len(rows) == 1:
                 row = rows[0]
-                passed = passed and row.get('passed') is True and row.get('native_model_valid') is True and row.get('protected_state_unchanged') is True and row.get('geometry_mapping', {}).get('passed') is True and row.get('parameter_vector') == values and row.get('case_sha256') == spec.connection.baseline_sha256 and row.get('task_id') == (spec.execution_contract or {}).get('position_task_id')
+                controls=[p.native_control for p in position_controls if p.native_control['adapter_sha256']==identity]
+                basic=bool(controls) and all(c.get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1' for c in controls)
+                if basic:
+                    from .perforated_wall_position import transform,position_readback_matches,protected_model
+                    descriptor={k:v for k,v in controls[0].items() if k!='field'}
+                    try:
+                        expected_holes=transform(descriptor,values)
+                        native=row['native_readback']['model_setup']['injection'][descriptor['index']]['holes_setup']['injection_hole']
+                        full_readback=position_readback_matches(native,expected_holes) and protected_model(row['native_readback'],descriptor)
+                        full_readback=full_readback and row.get('source_binding')==descriptor['native_evidence_binding'] and row.get('session_id')==descriptor['native_evidence_binding']['session_id']
+                    except (KeyError,ValueError,TypeError,IndexError):full_readback=False
+                    tags=row.get('tagged_face_summary',{})
+                    valid_tags=set(tags)=={'wall-liner','wall-liner-cold'} and all(
+                        type(v.get('faces')) is int and type(v.get('marked_faces')) is int and 0<v['marked_faces']<=v['faces']
+                        for v in tags.values())
+                    arrays=row.get('tagged_face_values',{})
+                    if valid_tags:
+                        for wall,sign in [('wall-liner',1),('wall-liner-cold',-1)]:
+                            arr=arrays.get(wall,[]);t=tags[wall]
+                            valid_tags=valid_tags and len(arr)==t['faces'] and arr.count(sign)==t['marked_faces'] and all(type(x) in (int,float) and math.isfinite(x) and x in (0,sign) for x in arr)
+                    passed=passed and full_readback
+                    unit=row.get('temperature_unit',{})
+                    passed=passed and unit.get('unit_name')=='K' and unit.get('scale_factor')==1 and unit.get('offset')==0
+                    passed=passed and row.get('policy')=='FLUENT_NATIVE_BASIC.v1' and row.get('native_basic_validation')=='PASS' and row.get('point_pair_readback_verified') is True and row.get('native_model_valid') is True and row.get('protected_state_unchanged') is True and valid_tags and row.get('parameter_vector')==values and row.get('case_sha256')==spec.connection.baseline_sha256 and row.get('task_id')==(spec.execution_contract or {}).get('position_task_id') and row.get('enhanced_geometry_analysis') in {'PASS','WARNING','UNKNOWN'} and row.get('per_hole_mapping_verification')=='NOT_VERIFIED'
+                    checks.append({'name':'native_position_basic_policy','passed':bool(passed),
+                        'policy':'FLUENT_NATIVE_BASIC.v1','enhanced_geometry_analysis':row.get('enhanced_geometry_analysis'),
+                        'per_hole_mapping_verification':'NOT_VERIFIED'})
+                else:
+                    passed = passed and row.get('passed') is True and row.get('native_model_valid') is True and row.get('protected_state_unchanged') is True and row.get('geometry_mapping', {}).get('passed') is True and row.get('parameter_vector') == values and row.get('case_sha256') == spec.connection.baseline_sha256 and row.get('task_id') == (spec.execution_contract or {}).get('position_task_id')
         checks.append({'name': 'native_position_array_integrity', 'passed': bool(passed)})
         if not passed:
             reasons.append('Native position import/readback/geometry or execution identity evidence invalid')

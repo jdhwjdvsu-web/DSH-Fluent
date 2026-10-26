@@ -49,6 +49,7 @@ class LocalAccess:
         self.epoch = secrets.token_hex(16)
         self.admin = secrets.token_urlsafe(32)
         self.tickets = {}
+        self.ticket_owners = {}
         self.cookie = 'dsh_preview_' + str(port)
         self.device_cookie = self.cookie + '_identity'
         self.active_owners = {}
@@ -62,10 +63,13 @@ class LocalAccess:
             ''')
         (self.workspace / '.local-launch.json').write_text(json.dumps({'port': port, 'admin': self.admin}), encoding='utf-8')
 
-    def issue(self):
+    def issue(self, *, owner=None):
         self.tickets = {k: v for k, v in self.tickets.items() if v > time.time()}
         ticket = secrets.token_urlsafe(32)
         self.tickets[hashlib.sha256(ticket.encode()).hexdigest()] = time.time() + 120
+        self.ticket_owners = {k:v for k,v in self.ticket_owners.items() if k in self.tickets}
+        if owner is not None:
+            self.ticket_owners[hashlib.sha256(ticket.encode()).hexdigest()]=owner
         return ticket
 
     def sign(self, owner, *, identity=False):
@@ -89,6 +93,7 @@ class LocalAccess:
             raise HTTPException(403, 'LOCAL_AUTH_REQUIRED') from None
 
     def authorize(self, request, ticket):
+        bound_owner = self.ticket_owners.pop(hashlib.sha256(ticket.encode()).hexdigest(),None)
         expires = self.tickets.pop(hashlib.sha256(ticket.encode()).hexdigest(), 0)
         if expires < time.time():
             raise HTTPException(403, 'LAUNCH_TICKET_INVALID_OR_EXPIRED')
@@ -96,6 +101,8 @@ class LocalAccess:
             owner = self.decode(request.cookies.get(self.device_cookie, ''), current=False)['owner']
         except HTTPException:
             owner = uuid4().hex
+        if bound_owner is not None:
+            owner=bound_owner
         token = self.sign(owner)
         self.active_owners[owner] = hashlib.sha256(token.encode()).hexdigest()
         response = JSONResponse({'authorized': True, 'expires_in_seconds': self.ttl})
@@ -139,7 +146,13 @@ class LocalAccess:
                 origins = request.headers.getlist('origin')
                 if len(origins) > 1 or (origins and origins[0] not in self.origins):
                     raise HTTPException(403, 'ORIGIN_REJECTED')
-                if request.headers.get('sec-fetch-site') == 'cross-site':
+                # A top-level navigation may come from the local launcher/browser
+                # extension. Only the public static shell is allowed; API, assets,
+                # tickets, CSRF and authenticated data retain the same boundary.
+                public_navigation = (request.method=='GET' and request.url.path=='/'
+                    and request.headers.get('sec-fetch-mode')=='navigate'
+                    and request.headers.get('sec-fetch-dest')=='document')
+                if request.headers.get('sec-fetch-site') == 'cross-site' and not public_navigation:
                     raise HTTPException(403, 'CROSS_SITE_REJECTED')
                 path = request.url.path
                 if path.startswith('/internal/'):

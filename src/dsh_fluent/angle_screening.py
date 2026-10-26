@@ -1,7 +1,3 @@
-# Derived from the Apache-2.0 Fluent domain/Worker implementation.
-# Copyright 2026 InternAgent Team, Shanghai Artificial Intelligence Laboratory.
-# Modified by DSH-Fluent contributors: package namespace and platform integration.
-# SPDX-License-Identifier: Apache-2.0
 """Phase 2 deterministic screening. Does not alter Phase 1, Runner or Gate.
 
 Repeatability and stationarity are separate diagnostics, neither a solution-error

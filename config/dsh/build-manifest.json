@@ -1,0 +1,16 @@
+{
+  "commit": "687f282e8625c6b8d11ff58211a90524be2e4317",
+  "version": "0.2.1-rc.2",
+  "node": "v24.16.0",
+  "createdAt": "2026-10-21T10:33:26.404Z",
+  "security_id": "release-01b-security-1",
+  "security_manifest_sha256": "3105d9ae1e983b59105b95c21179bb1b452fe57a72d7620f75d9300266166631",
+  "sha256": {
+    "apps/cli/lib/bin.js": "80112efe368efb1a39720c7ada0af00442e5131fb2744edaaff8a3e8bb499e6f",
+    "packages/sdk/client/lib/index.js": "0d6af62fb2486af56d341a18d203092d5d594cf60996d80f627bfb12a9ea4ffc",
+    "packages/sdk/server/lib/index.js": "55412923f9f7c279f7e0b2a1e2853eaf238f390b3d84046cb9c94dc5f22a1e4a",
+    "packages/mcp/mcp-client/lib/index.js": "758d8fc473b700b5d351158d06ce9f9e92c16e8b25497b08bb7bd2122a87f5dd",
+    "pnpm-lock.yaml": "254c07508213e9cec3a83d7197832a2cefd55ef6c898c3ce8bbe6a9ca8f703e8",
+    "pnpm-workspace.yaml": "78462de44b2a733088956313c3d68601cb16886b264149d2ed3fc07aa236d3a3"
+  }
+}

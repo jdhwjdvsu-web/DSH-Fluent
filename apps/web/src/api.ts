@@ -1,24 +1,51 @@
-export type Model = {model_id:string; name:string; kind:string; case_file:string; data_file:string|null; case_sha256:string; data_sha256:string|null; identity_status:string; native_evidence:string; parameter_count?:number; connection:string; loaded:boolean};
+export type ResourceKind = 'case'|'data'|'input'|'combustion_table';
+export type Model = {model_id:string; name:string; kind:string; case_file:string; data_file:string|null; input_file?:string|null; case_sha256:string; data_sha256:string|null; input_sha256?:string|null; identity_status:string; native_evidence:string; parameter_count?:number; connection:string; loaded:boolean; native?:any; resources?:Partial<Record<ResourceKind,{path:string;sha256:string;name:string;size_bytes:number;status:string}>>};
 export type Stage = 'prior'|'mapping'|'execution';
 export type DraftContent = {summary:string;mode?:string;physical_facts?:string[];mechanism?:string;evidence:string[];scope?:string;constraints?:string[];uncertainties:string[];blockers:string[];variables?:{name:string;meaning:string;unit:string;range:string;object:string;native_path:string;software_support:string;case_binding:string;verification:string}[];objective?:{report:string;direction:string;unit:string;definition:string};budget?:string;gate?:string;verification_strategy?:string};
 export type Draft = {version:number;sha:string;payload:{content:DraftContent;evidence_event_ids:number[];trust:string;native_readback:string;formal_frozen_prior:boolean}};
 export type Review = {id:string;stage:Stage;draft_sha:string;decision:string;feedback:string;created_at?:string};
 export type EventRow = {id:number;kind:string;payload:any;created_at:string};
-export type Projection = {task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};identity_status:string;stages:Record<Stage,{draft:Draft|null;review:Review|null;status:string}>;reviews:Review[];messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
+export type Projection = {capability?:{grants:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;review:Review|null;status:string}>;reviews:Review[];messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
 export type History = {jobs:any[];comparison:any;source:string;current_task_jobs:number};
 
 let human='';
-export class ApiError extends Error {constructor(public status:number, public code:string){super(code)}}
+const explanations:Record<string,string>={
+  LOCAL_AUTH_REQUIRED:'当前页面未获得本机访问凭据或凭据已失效，请重新运行研发启动脚本。',
+  LAUNCH_TICKET_INVALID_OR_EXPIRED:'启动凭据已使用或超过有效期，请重新运行研发启动脚本。',
+  HUMAN_CONTROL_REQUIRED:'页面授权已更新，请刷新页面后重试。',
+  FILE_TYPE_DOES_NOT_MATCH_IMPORT_ENTRY:'文件类型与入口不符：模型入口只接受 .cas.h5；Data 请使用独立关联入口。',
+  SELECT_CASE_BEFORE_ATTACHING_RESOURCE:'请先选择 Case，再关联 Data 或 input.txt。',
+  HDF5_SIGNATURE_REQUIRED:'文件不是有效的 HDF5 格式，请选择真正的 Fluent .cas.h5 或 .dat.h5 文件。',
+  IMPORT_SIZE_LIMIT_512_MIB:'Case/Data 文件超过 512 MiB 上传上限。',
+  REQUEST_TOO_LARGE:'文件或请求超过大小限制（Case/Data 512 MiB；input.txt 8 MiB）。',
+  INPUT_SIZE_LIMIT_8_MIB:'input.txt 超过 8 MiB 上传上限。',
+  TABLE_SIZE_LIMIT_128_MIB:'Fluent 燃烧表超过 128 MiB 上传上限。',
+  TABLE_CASE_BINDING_NOT_APPROVED:'此燃烧表尚未获准与当前 Case 关联，请核对具体资源身份。',
+  TABLE_SHA256_MISMATCH:'燃烧表 SHA256 与本次获批原件不符。',
+  TABLE_SIZE_OR_FILE_MISMATCH:'燃烧表大小与本次获批原件不符。',
+  FLUENT_COMBUSTION_TABLE_SIGNATURE_REQUIRED:'需要 Fluent 燃烧 PDF 表，不接受普通 PDF 文档。',
+  FLUENT_COMBUSTION_TABLE_ENTRY_REQUIRED:'请通过专用入口选择 combustor_effusion.pdf 燃烧表。',
+  PERFORATED_INPUT_TXT_REQUIRED:'Perforated Wall 输入文件必须通过独立入口选择 .txt 文件。',
+  INPUT_TEXT_ENCODING_UTF8_OR_ASCII_REQUIRED:'输入文件需为 ASCII 或 UTF-8 纯文本；本次未保存关联。',
+  INPUT_MUST_BE_NONEMPTY_PLAIN_TEXT:'输入文件为空或含二进制控制字符，不能作为 input.txt 导入。',
+  INVALID_FILENAME:'文件名包含不允许的路径或字符，请选择本地文件。',
+  UPLOAD_STORAGE_FULL:'研发副本目录磁盘空间不足，上传未完成。',
+  UPLOAD_STORAGE_WRITE_FAILED:'研发副本写入失败，请检查磁盘及工作区访问权限。',
+};
+export class ApiError extends Error {constructor(public status:number, public code:string){super(`${explanations[code]||'请求失败，请根据下列原因处理。'}（HTTP ${status} · ${code}）`)}}
 export async function api<T=any>(path:string, init:RequestInit={}):Promise<T>{
   const headers=new Headers(init.headers); if(init.body && typeof init.body==='string')headers.set('content-type','application/json');
   if(init.method && init.method!=='GET')headers.set('x-ui-human-control',human);
-  const response=await fetch(path,{...init,headers,credentials:'same-origin'});
+  let response:Response;
+  try{response=await fetch(path,{...init,headers,credentials:'same-origin'})}
+  catch{throw new Error('无法连接研发服务，或文件读取/网络传输中断。请确认 18810 服务仍在运行，然后重新选择文件。')}
   const data=await response.json().catch(()=>({code:'INVALID_RESPONSE'}));
-  if(!response.ok)throw new ApiError(response.status,typeof data.detail==='string'?data.detail:data.code||JSON.stringify(data.detail));
+  if(!response.ok)throw new ApiError(response.status,typeof data.detail==='string'?data.detail:data.code||JSON.stringify(data.detail)||'INVALID_RESPONSE');
   return data;
 }
 export async function bootstrap(){
-  const ticket=new URLSearchParams(location.hash.slice(1)).get('access');
+  const params=new URLSearchParams(location.hash.slice(1));
+  const ticket=params.get('access')||params.get('ticket');
   if(ticket){history.replaceState(null,'',location.pathname+location.search);await api('/api/ui/authorize',{method:'POST',body:JSON.stringify({ticket})})}
   const result=await api('/api/ui/bootstrap');human=result.human_control;return result}
 export const post=<T=any>(path:string, data:unknown={})=>api<T>(path,{method:'POST',body:JSON.stringify(data)});
@@ -48,6 +75,10 @@ export function connectEvents(task:string,onRows:(rows:EventRow[])=>void,onConne
 }
 
 export function visibleText(e:EventRow){
+  if(e.kind==='ui.approval_notification')return e.payload.text;
+  if(e.kind==='ui.approval')return `服务端审批已记录：${e.payload.category} · ${e.payload.decision==='accept'?'通过':'要求修改'}\n目标：${e.payload.target_id}\n来源：${e.payload.source==='chat'?'用户聊天':'用户按钮'}。未自动启动求解。`;
+  if(e.kind==='ui.approval_clarification')return e.payload.message+'\n'+(e.payload.pending||[]).map((p:any)=>`${p.category}：${p.id}`).join('\n');
+  if(e.kind==='ui.approval_failed')return '审批未生效：'+e.payload.code;
   if(e.kind!=='session.event' || e.payload.type!=='assistant/message')return '';
   return (e.payload.data?.message?.content||[]).filter((b:any)=>b.type==='text').map((b:any)=>b.text||'').join('\n');
 }
@@ -56,13 +87,16 @@ export function observable(e:EventRow){
   if(e.kind==='ui.event_omitted')return null;
   if(e.kind==='session.event'){
     if(p.type==='assistant/message')return null;
+    if(p.type==='tool/call')return {title:'原生调用 '+p.data?.name,detail:JSON.stringify({callId:p.data?.callId,arguments:p.data?.arguments}),failed:false};
+    if(p.type==='tool/result'){const failed=!!p.data?.message?.isError||Number(p.data?.meta?.exitCode||0)!==0;return {title:(failed?'原生失败 ':'原生结果 ')+p.data?.message?.toolCallId,detail:JSON.stringify(p.data),failed};}
+    if(['approval/asked','approval/decided','permission/preset','sandbox/mode','approval/policy','compaction/prune'].includes(p.type))return {title:p.type,detail:JSON.stringify(p.data),failed:p.type==='approval/decided'&&p.data?.outcome!=='allowed-once'};
     const allowed=['turn/start','turn/end','tool/start','tool/end','compaction/start','compaction/end','llm/start','llm/end'];
     if(!allowed.includes(p.type))return null;
     return {title:p.type,detail:p.type==='turn/end'?JSON.stringify(p.data?.reason||{}):'DSH 原生运行事件',failed:p.data?.reason?.kind==='error'};
   }
   if(e.kind==='tool.call')return {title:'调用 '+p.name,detail:JSON.stringify(p.arguments),failed:false};
   if(e.kind==='tool.result')return {title:(p.ok?'完成 ':'失败 ')+p.tool,detail:JSON.stringify(p.ok?{source:p.source,data:p.data}:p.error),failed:!p.ok};
-  if(e.kind.startsWith('ui.')||['task.created','message.failed','RUNTIME_LOST','RUNTIME_CLOSED','STOP_REQUESTED','plan.proposed','bridge.idle','bridge.ready'].includes(e.kind))
+  if(e.kind.startsWith('ui.')||['task.created','message.failed','RUNTIME_LOST','RUNTIME_CLOSED','STOP_REQUESTED','plan.proposed','bridge.idle','bridge.ready','bridge.native.approval_pending','bridge.native.approval_closed','bridge.native.question_pending','bridge.native.question_closed'].includes(e.kind))
     return {title:e.kind,detail:JSON.stringify(p),failed:['message.failed','RUNTIME_LOST'].includes(e.kind)};
   return null;
 }

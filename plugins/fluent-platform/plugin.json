@@ -1,9 +1,0 @@
-{
-  "id": "fluent-platform-readonly-poc",
-  "version": "0.1.0",
-  "transport": "mcp-stdio",
-  "entry": "readonly_server.py",
-  "tools": ["inspect_template"],
-  "executionEnabled": false,
-  "scope": "packaged placeholder template validation; no solver connection"
-}

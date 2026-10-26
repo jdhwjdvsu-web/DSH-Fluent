@@ -1,0 +1,6 @@
+import {useState} from 'react';
+import type {Model} from '../api';
+export function StartChat({model,busy,send}:{model?:Model;busy:boolean;send:(text:string)=>Promise<void>}){
+  const [input,setInput]=useState('');
+  return <div className="agent-main"><section className="conversation"><div className="convo-head"><strong>DSH 工程对话</strong><span className="live-status">等待你的输入</span></div><div className="conversation-context">{model?'当前模型：'+model.name:'请先在左侧选择或导入模型'}</div><div className="messages"><div className="message agent"><div className="avatar">D</div><div className="msgmain"><div className="msgrole">DSH Agent</div><div className="bubble">告诉我你想研究什么。发送后会为当前模型创建任务，并在这里继续对话。</div></div></div><p className="conversation-empty">需要读取 Fluent 时，点击“加载模型”核对并批准 R 授权。</p></div><form className="composer" onSubmit={async e=>{e.preventDefault();if(busy||!model||!input.trim())return;try{await send(input);setInput('')}catch{}}}><div className="inputline"><textarea aria-label="给 DSH 发送消息" placeholder="向 DSH 提问，或补充你的研究要求…" value={input} onChange={e=>setInput(e.target.value)}/><button className="send" disabled={busy||!model||!input.trim()}>发送 ↑</button></div><div className="tinyhint">对话与模型加载使用同一 Task / Session</div></form></section></div>
+}

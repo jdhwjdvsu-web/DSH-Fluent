@@ -1,0 +1,41 @@
+import {createRequire} from 'node:module';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+const require=createRequire('C:/Users/Lenovo/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/package.json');
+const {chromium}=require('playwright');
+const root='D:/dsh-fluent/workspace/capability-unlock-v2/20261021T182717Z/source';
+const repair=JSON.parse(readFileSync(join(root,'workspace/upload-repair-current.json'),'utf8')).repair;
+const run=JSON.parse(readFileSync(join(root,'workspace/latest-development.json'),'utf8'));
+const admin=JSON.parse(readFileSync(join(run.workspace,'.local-launch.json'),'utf8')).admin;
+const origin=`http://127.0.0.1:${run.port}`;
+const ticket=async()=> (await (await fetch(origin+'/internal/ui-ticket',{method:'POST',headers:{authorization:'Bearer '+admin}})).json()).ticket;
+const browser=await chromium.launch({channel:'msedge',headless:true});
+const context=await browser.newContext({viewport:{width:1920,height:1080}});
+const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const result={};
+try{
+  await page.goto(origin+'/#ticket='+await ticket(),{waitUntil:'networkidle'});
+  result.launcherHash=await page.getByRole('alert').allTextContents();
+  await page.screenshot({path:join(repair,'before-launcher-auth.png')});
+  await page.goto('about:blank');
+  await page.goto(origin+'/#access='+await ticket(),{waitUntil:'networkidle'});
+  const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'＋ 导入模型',exact:true}).click();
+  await(await chooser).setFiles('D:/Vegapunk-Fluent/exports/effusion_refined_workbench/Effusion_Refined_700331_files/user_files/combustor_effusion_refined_candidate.cas.h5');
+  await page.getByRole('alert').filter({hasText:'文件已导入'}).waitFor({timeout:60000});
+  result.uploadNotice=await page.getByRole('alert').allTextContents();
+  await page.screenshot({path:join(repair,'before-case-upload.png')});
+  result.api=await page.evaluate(async()=>{
+    const bootstrap=await(await fetch('/api/ui/bootstrap')).json();
+    const headers={'content-type':'application/json','x-ui-human-control':bootstrap.human_control};
+    const models=await(await fetch('/api/ui/models')).json();
+    const model=models.models[0];
+    const task=await(await fetch('/api/ui/tasks',{method:'POST',headers,body:JSON.stringify({model_id:model.model_id,request_id:crypto.randomUUID(),goal:'上传故障复现，仅创建Task，不调用模型或Fluent。'})})).json();
+    const response=await fetch(`/api/ui/tasks/${task.task.id}/capability/grants`,{method:'POST',headers,body:JSON.stringify({level:'R',operations:['connect','research','inspect','disconnect'],budget:{operations:100,seconds:600,iterations:0}})});
+    const resources=await(await fetch('/api/ui/development')).json();
+    const input=await fetch('/api/ui/import?filename=input.txt&model_id='+model.model_id,{method:'POST',headers:{'x-ui-human-control':bootstrap.human_control},body:'1\nnot imported'});
+    return {models,task,prepare:{status:response.status,body:await response.json()},resources,input:{status:input.status,body:await input.json()}};
+  });
+  result.pageErrors=errors;
+  writeFileSync(join(repair,'reproduction.json'),JSON.stringify(result,null,2));
+  console.log(JSON.stringify({launcherHash:result.launcherHash,caseUpload:'SUCCEEDED_113196962_BYTES',grantFailure:result.api.prepare,inputFailure:result.api.input,pageErrors:errors}));
+}finally{await browser.close()}

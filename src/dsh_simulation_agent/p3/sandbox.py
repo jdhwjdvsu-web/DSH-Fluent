@@ -122,7 +122,7 @@ def _apis():
     return kernel, userenv, advapi
 
 
-def execute(runtime, work, script='entry.py', *, seconds=20, memory_mb=256, _security_probe_hook=None):
+def execute(runtime, work, script='entry.py', *, seconds=20, memory_mb=256, _security_probe_hook=None, _native_argv=None, _read_only=False, _receipt_file=None):
     import win32api
     import win32file
     import pywintypes
@@ -130,7 +130,9 @@ def execute(runtime, work, script='entry.py', *, seconds=20, memory_mb=256, _sec
     kernel, userenv, advapi = _apis()
     work = Path(work).resolve(strict=True)
     runtime = Path(runtime).resolve(strict=True)
-    entry = contained(work, script, exists=True)
+    entry = contained(work, script, exists=True) if _native_argv is None else None
+    if _native_argv is not None and (not isinstance(_native_argv,list) or not _native_argv or Path(_native_argv[0]).resolve()!=runtime/'pwsh/pwsh.exe'):
+        raise ValueError('ONLY_PRIVATE_NATIVE_PWSH_ALLOWED')
     no_reparse_tree(work)
     no_reparse_tree(runtime)
     if not 1 <= seconds <= 30 or not 64 <= memory_mb <= 512:
@@ -153,7 +155,11 @@ def execute(runtime, work, script='entry.py', *, seconds=20, memory_mb=256, _sec
         # Each execution SID is unique; no pre-existing loopback exemption or
         # package permission can be inherited by name reuse.
         icacls(runtime, '/grant:r', f'*{package_sid}:(OI)(CI)(RX)', '/T', '/Q')
-        icacls(work, '/grant:r', f'*{package_sid}:(OI)(CI)(M)', '/T', '/Q')
+        if _native_argv is not None:
+            # pytest stats its collection root's parent. Metadata/traverse only:
+            # no list-directory, file read, write, inheritance or ancestor grants.
+            icacls(work.parent, '/grant:r', f'*{package_sid}:(RA,REA,X)', '/Q')
+        icacls(work, '/grant:r', f'*{package_sid}:(OI)(CI)('+('RX' if _read_only else 'M')+')', '/T', '/Q')
         import win32security
         sacl = win32security.GetNamedSecurityInfo(str(work), win32security.SE_FILE_OBJECT, 0x10).GetSecurityDescriptorSacl()
         if sacl is None or not any(win32security.ConvertSidToStringSid(sacl.GetAce(i)[2]) == 'S-1-16-4096'
@@ -191,11 +197,14 @@ def execute(runtime, work, script='entry.py', *, seconds=20, memory_mb=256, _sec
         env = {'SystemRoot': os.environ.get('SystemRoot', 'C:\\Windows'),
                'WINDIR': os.environ.get('SystemRoot', 'C:\\Windows'),
                'TEMP': str(work), 'TMP': str(work), 'USERPROFILE': str(work),
-               'LOCALAPPDATA': str(work), 'PATH': str(runtime)}
+               'LOCALAPPDATA': str(work), 'PATH': str(runtime)+';'+str(runtime/'node')+';'+str(runtime/'pwsh'),
+               'PYTHONDONTWRITEBYTECODE':'1','PYTEST_DISABLE_PLUGIN_AUTOLOAD':'1','NO_COLOR':'1','PATHEXT':'.COM;.EXE;.BAT;.CMD'}
+        if _native_argv is not None:
+            env['PYTEST_ADDOPTS']=__import__('shlex').join(['-c',(work/'pyproject.toml').as_posix(),'--confcutdir='+work.as_posix(),'--rootdir='+work.as_posix()])
         block = C.create_unicode_buffer('\0'.join(f'{key}={value}' for key, value in sorted(env.items())) + '\0\0')
-        command = C.create_unicode_buffer(subprocess.list2cmdline([str(runtime / 'python.exe'), '-I', '-B', '-X', 'utf8', str(entry)]))
+        command = C.create_unicode_buffer(subprocess.list2cmdline(_native_argv or [str(runtime / 'python.exe'), '-I', '-B', '-X', 'utf8', str(entry)]))
         flags = 0x00080000 | 0x00000400 | 0x00000004 | 0x08000000  # EX, unicode, suspended, no window
-        if not kernel.CreateProcessW(str(runtime / 'python.exe'), command, None, None, True, flags, block, str(work), C.byref(startup), C.byref(pi)):
+        if not kernel.CreateProcessW(_native_argv[0] if _native_argv else str(runtime / 'python.exe'), command, None, None, True, flags, block, str(work), C.byref(startup), C.byref(pi)):
             raise C.WinError(C.get_last_error())
         job = win32job.CreateJobObject(None, 'DSH.P3.Job.' + uuid4().hex)
         limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
@@ -239,13 +248,17 @@ def execute(runtime, work, script='entry.py', *, seconds=20, memory_mb=256, _sec
         # Closing the job kills even descendants that outlive the first process.
         win32api.CloseHandle(job)
         job = None
-        return {'exit_code': code.value, 'timeout': timed_out, 'io_budget_exceeded': io_exceeded, 'write_io_monitor_bytes': 8 * 1024 * 1024, 'pid': pi.dwProcessId,
+        receipt={'exit_code': code.value, 'timeout': timed_out, 'io_budget_exceeded': io_exceeded, 'write_io_monitor_bytes': 8 * 1024 * 1024, 'pid': pi.dwProcessId,
                 'appcontainer': True, 'capability_count': 0, 'inherited_handles': 'EXPLICIT_CONSOLE_AND_NUL_ONLY',
                 'console_file': str(console),
                 'package_sid': package_sid, 'moniker': moniker, 'seconds_limit': seconds,
                 'memory_mb': memory_mb, 'active_process_limit': 4,
                 'environment_keys': sorted(env), 'elapsed_seconds': round(time.monotonic() - started, 3)}
+        if _receipt_file:Path(_receipt_file).write_text(json.dumps(receipt,indent=2),encoding='utf-8')
+        return receipt
     finally:
+        if _native_argv is not None and sid_text.value:
+            icacls(work.parent, '/remove:g', f'*{sid_text.value}', '/Q')
         if pi.hProcess:
             kernel.TerminateProcess(pi.hProcess, 1)  # harmless if already exited
         if job is not None:

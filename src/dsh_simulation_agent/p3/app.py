@@ -10,7 +10,7 @@ from ..api import create_app
 
 def staged_runtime(root, workspace, profile_directory='simulation-agent-p3'):
     root, workspace = Path(root), Path(workspace)
-    if profile_directory not in {'simulation-agent-p3', 'simulation-agent-p4', 'simulation-agent-p5', 'simulation-agent-ui-v05'}:
+    if profile_directory not in {'simulation-agent-p3', 'simulation-agent-p4', 'simulation-agent-p5', 'simulation-agent-ui-v05', 'simulation-agent-development'}:
         raise ValueError('PROFILE_DIRECTORY_NOT_ALLOWED')
     directory = workspace / 'runtime-source'
     target = directory / 'services/dsh-bridge'
@@ -25,7 +25,7 @@ def staged_runtime(root, workspace, profile_directory='simulation-agent-p3'):
                             "identity.p3_native_patch_sha256 = createHash('sha256').update(contextPatch).digest('hex');\n  if (contextRelease) identity.context_release = contextRelease;")
     if profile_directory != 'simulation-agent-p3':
         source = source.replace('plugins/simulation-agent-p3/', 'plugins/' + profile_directory + '/')
-    if profile_directory in {'simulation-agent-p5', 'simulation-agent-ui-v05'}:
+    if profile_directory in {'simulation-agent-p5', 'simulation-agent-ui-v05', 'simulation-agent-development'}:
         # Official home patches replace plugin config. Preserve ALL accepted
         # native settings while supplying the P5 persona in that same layer.
         # No changes to native compaction, the original patch, or old profiles.
