@@ -132,110 +132,21 @@ class OwnedNative:
         self.status = {'connection': 'NOT_CONNECTED', 'native_scan': 'NOT_RUN'}
         self.lock = threading.RLock()
         self.cleanup_lock = threading.Lock()
-        self.lease_deadline = None
         self.closing = False
-        self.lease_version = 0
-        self.lease = None
-        self.lease_guard = None
 
-    def _authority(self, authority):
-        """Private Host input, never a tool argument or an Agent approval."""
-        from .authorization import BeforeMutationError
-        required={'grant','level','approved','deadline','actor','code','resources','task','session'}
-        if (not isinstance(authority,dict) or set(authority)!=required
-                or authority['level'] not in {'R','RD','E'} or not authority['actor']
-                or not str(authority['grant']).startswith('grant-')
-                or any(type(authority[k]) not in (int,float) or not math.isfinite(authority[k])
-                       for k in ('approved','deadline'))
-                or authority['approved']<=0 or authority['deadline']<=time.time()
-                or any(not isinstance(authority[k],str) or len(authority[k])!=64 for k in ('code','resources'))):
-            raise BeforeMutationError('VERIFIED_LIVE_LEASE_AUTHORITY_REQUIRED')
-        return dict(authority)
 
-    def _live_lease(self, task, session):
-        from .authorization import BeforeMutationError
-        if (not self.lease or not self.gateway or self.closing
-                or (task,session)!=(self.task,self.session)
-                or time.time()>=self.lease_deadline or self.proc is None or self.proc.poll() is not None):
-            raise BeforeMutationError('LIVE_OWNED_LEASE_REQUIRED_NO_RESURRECTION')
-        if (psutil.Process(self.proc.pid).create_time()!=self.process_created
-                or self.gateway.ownership.get('pid')!=self.proc.pid
-                or self.gateway.ownership.get('created')!=self.process_created
-                or tuple(self.gateway.generation)!=tuple(self.lease['generation'])):
-            raise BeforeMutationError('LIVE_LEASE_PROCESS_OR_GENERATION_CHANGED')
 
-    def probe_lease(self, task, session):
-        """Read continuity outside the native lock so expiry can interrupt IO."""
-        with self.lock:
-            self._live_lease(task,session)
-            version=self.lease_version;gateway=self.gateway
-        state=asyncio.run(call(gateway.endpoint,'session_status',{},timeout=10))
-        gateway.check_identity(state)
-        with self.lock:
-            self._live_lease(task,session)
-            if self.lease_version!=version or self.gateway is not gateway:
-                from .authorization import BeforeMutationError
-                raise BeforeMutationError('LIVE_LEASE_CHANGED_DURING_PROBE')
-        return version
 
-    def bind_live_lease(self, authority, guard, *, version):
-        """Commit only a fresh verified receipt to the same still-live instance."""
-        from .authorization import BeforeMutationError
-        authority=self._authority(authority)
-        if not callable(guard) or authority!=self._authority(guard()):
-            raise BeforeMutationError('SERVER_LEASE_AUTHORITY_CHANGED')
-        with self.lock:
-            self._live_lease(authority['task'],authority['session'])
-            if self.lease_version!=version:
-                raise BeforeMutationError('LIVE_LEASE_CHANGED_BEFORE_HANDOFF')
-            old=self.lease
-            if any(old[k]!=authority[k] for k in ('task','session','code','resources')):
-                raise BeforeMutationError('LIVE_LEASE_RESOURCE_OR_CODE_CHANGED')
-            if old['level']=='E' and authority['level']!='E':
-                raise BeforeMutationError('E_LEASE_CANNOT_BE_DOWNGRADED_TO_R')
-            if old['grant']==authority['grant']:
-                if old['deadline']!=authority['deadline']:
-                    raise BeforeMutationError('LEASE_DEADLINE_CANNOT_BE_REISSUED')
-                return dict(self.status)
-            if authority['approved']<=old['approved']:
-                raise BeforeMutationError('FRESH_APPROVAL_REQUIRED_FOR_LIVE_REBIND')
-            self._arm_lease(authority,guard,generation=old['generation'])
-            return dict(self.status)
 
-    def _arm_lease(self, authority, guard, *, generation=None):
-        if self.timer:self.timer.cancel()
-        self.lease_version+=1
-        self.lease={**authority,'generation':list(generation or ()),'version':self.lease_version}
-        self.lease_deadline=authority['deadline'];self.lease_guard=guard
-        self.grant_id=authority['grant']
-        self.status['lease']={k:v for k,v in self.lease.items() if k!='actor'}
-        self._schedule_lease(self.lease_version)
 
-    def _schedule_lease(self, version):
-        self.timer=threading.Timer(max(.001,min(5,self.lease_deadline-time.time())),self._lease_tick,args=(version,))
-        self.timer.daemon=True;self.timer.start()
 
-    def _lease_tick(self, version):
-        # Never wait for Grants while holding native.lock: tool dispatch takes
-        # Grants -> native. A queued old expiry must not close a renewed lease.
-        with self.lock:
-            if version!=self.lease_version or not self.lease:return
-            guard=self.lease_guard
-        invalid=None
-        try:
-            if guard:guard()
-        except Exception as exc:invalid=type(exc).__name__+':'+str(exc)[:250]
-        with self.lock:
-            if version!=self.lease_version or not self.lease:return
-            if invalid or time.time()>=self.lease_deadline:
-                self.status['lease_release_reason']=invalid or 'ABSOLUTE_APPROVED_DEADLINE'
-                self.close()
-            else:self._schedule_lease(version)
 
-    def connect(self, case, *, task, session, seconds, data=None, combustion_table=None, lease_authority=None, lease_guard=None):
+    def connect(self, case, *, task, session, seconds, data=None, combustion_table=None):
+        if type(seconds) is not int or not 1<=seconds<=14400:
+            raise ValueError('BOUNDED_RUNTIME_SECONDS_REQUIRED')
         with self.lock:
             from .combustion_resources import APPROVED_TABLES, validate_bundle
-            from .authorization import BeforeMutationError
+            from .resources import BeforeMutationError, safe_path
             table_identity = None
             if combustion_table or sha(case) in APPROVED_TABLES:
                 try:
@@ -243,23 +154,16 @@ class OwnedNative:
                     table_identity = validate_bundle(case,combustion_table)
                 except (ValueError,OSError) as exc:
                     raise BeforeMutationError(str(exc)) from exc
-            authority=self._authority(lease_authority)
-            if (authority['task'],authority['session'])!=(task,session) or not callable(lease_guard):
-                raise BeforeMutationError('VERIFIED_TASK_LEASE_GUARD_REQUIRED')
             if self.status.get('cleanup_unconfirmed'):
                 raise BeforeMutationError('OWNED_CLEANUP_UNCONFIRMED_NO_NEW_CONNECTION')
             existing=self.gateway
             if existing is not None:
-                if self.task != task or self.session != session or existing.case!=Path(case).resolve() or existing.case_sha!=sha(case):
-                    raise BeforeMutationError('NATIVE_SESSION_OWNED_BY_OTHER_RESOURCE')
-        if existing is not None:
-            version=self.probe_lease(task,session)
-            return self.bind_live_lease(authority,lease_guard,version=version)
-        if authority!=self._authority(lease_guard()):
-            raise BeforeMutationError('SERVER_LEASE_AUTHORITY_CHANGED')
+                if self.task!=task or self.session!=session or existing.case!=Path(case).resolve():
+                    raise BeforeMutationError("NATIVE_SESSION_OWNED_BY_OTHER_RESOURCE")
+                return dict(self.status)
         with self.lock:
-            if data:
-                raise ValueError('CASE_ONLY_RESEARCH_LOAD_DATA_REQUIRES_SEPARATE_QUALIFIED_PATH')
+            safe_path(self.workspace,case,exists=True)
+            if data:safe_path(self.workspace,data,exists=True)
             run = self.workspace / ('native-' + uuid4().hex)
             out = self.evidence / run.name
             run.mkdir(); out.mkdir()
@@ -282,7 +186,7 @@ class OwnedNative:
             save(out/'ownership.json',ownership)
             self.task,self.session=task,session
             self.status={'connection':'STARTING','native_scan':'NOT_RUN'}
-            self._arm_lease(authority,lease_guard)
+            self.reserve_runtime(seconds)
             process=self.proc
             gateway=ResearchGateway(ownership['endpoint'],case,out,ownership)
             self.gateway=gateway
@@ -297,20 +201,39 @@ class OwnedNative:
                         break
                 time.sleep(.1)
             identity=asyncio.run(gateway.initialize())
+            if data:
+                self.host('import json\nsolver.settings.file.read_data(file_name='+repr(str(data))+')\nprint("UNLOCK_RESULT="+json.dumps({"data_loaded":True}))\n',mutates=True)
+
             with self.lock:
-                if time.time()>=self.lease_deadline or self.gateway is not gateway or process.poll() is not None:
-                    raise ValueError('RESOURCE_LEASE_EXPIRED_DURING_CONNECT')
-                self.lease['generation']=list(gateway.generation)
+                if time.time()>=self.runtime_deadline or self.gateway is not gateway or process.poll() is not None:
+                    raise ValueError('RESOURCE_TIME_BUDGET_EXHAUSTED')
                 self.status={'connection':'CONNECTED','native_scan':'CONNECTED_NOT_SCANNED','case_copy':str(case),
                              'case_sha256':sha(case),'task':task,'session':session,'identity':identity,
                              'identity_assurance':'CONTROLLED_ATTESTED','direct_session_identity':'UNKNOWN',
                              'solver_iterations_requested':0,'resource_seconds':seconds}
                 self.status['combustion_table']=table_identity
                 self.status['physical_model_ready']='NOT_VERIFIED'
-                self.status['lease']={k:v for k,v in self.lease.items() if k!='actor'}
                 return self.status
         except BaseException:
             self.close();raise
+
+    def reserve_runtime(self, seconds):
+        """Apply the computation's finite runtime budget for the current task."""
+        if type(seconds) is not int or not 1 <= seconds <= 14400:
+            raise ValueError('BOUNDED_RUNTIME_SECONDS_REQUIRED')
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            deadline=time.time()+seconds
+            self.runtime_deadline=deadline
+            def exhausted():
+                with self.lock:
+                    if self.runtime_deadline==deadline and time.time()>=deadline:
+                        self.close()
+            self.timer=threading.Timer(seconds,exhausted)
+            self.timer.daemon=True
+            self.timer.start()
+            self.status['resource_seconds']=seconds
 
     def require(self, task, session):
         if self.gateway is None or (task,session)!=(self.task,self.session) or self.closing:
@@ -382,7 +305,7 @@ class OwnedNative:
                 raise NativeOperationError('OWNED_SESSION_CONTINUITY_LOST',
                     {'phase':'continuity_after','raw_path':str(path),'raw_sha256':sha(path),
                      'mutates_model':mutates,'capability_conclusion':'UNKNOWN'})
-            gateway.authorized_mutation={'generation':generation,
+            gateway.owned_mutation={'generation':generation,
                                         'scope':'TRUSTED_HOST_CALL','evidence':str(path)}
             if not isinstance(result,dict) or result.get('status')!='ok':
                 diagnostic={'phase':'native_result','upstream_error':result,
@@ -462,7 +385,7 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
 ''')
 
     def initialization_diagnose(self, *, resources, code_identity):
-        from .authorization import digest
+        from .resources import digest
         gateway=self.require(self.task,self.session)
         result=self._initialization_snapshot();v=result['value']
         binding={'task':self.task,'session':self.session,'code':code_identity,
@@ -489,10 +412,10 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
             'main_solve_api_calls_allowed':0,'hybrid_internal_iterations':v['hybrid_internal_iterations'],
             'standard_active':v['standard_active'],'hybrid_active':v['hybrid_active'],'errors':v['errors'],
             'contract_fields':fields,'available_proposal_shapes':proposals,
-            'approval_note':'Explicit single D initialization_probe contract; choose one active method and internal budget, operation_limits initialization_probe=1. Not RD/adapter/E; no CFD temperature result.'}
+            'initialization_note':'Choose an active method with bounded internal iterations; initialization does not prove a CFD result.'}
 
     def initialization_probe(self, *, resources, code_identity, contract):
-        from .authorization import BeforeMutationError,digest
+        from .resources import BeforeMutationError,digest
         from .research_session import verify_native
         from dsh_fluent.perforated_wall_position import match_input
         try:
@@ -517,7 +440,10 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
             if (v['data_valid'] is not False or type(counter) is not int or counter<0
                     or counter!=old['snapshot']['case_iteration_metadata']):
                 raise ValueError('UNINITIALIZED_STABLE_CASE_ITERATION_METADATA_REQUIRED')
-            method=contract['method'];internal=0 if method=='standard' else v['hybrid_internal_iterations']
+            method=contract['method']
+            if method not in {'standard','hybrid'} or type(contract['max_internal_iterations']) is not int or not 0<=contract['max_internal_iterations']<=20:
+                raise ValueError('INVALID_INITIALIZATION_BUDGET')
+            internal=0 if method=='standard' else v['hybrid_internal_iterations']
             if (v[method+'_active'] is not True or type(internal) is not int
                     or not 0<=internal<=contract['max_internal_iterations']):
                 raise ValueError('INITIALIZATION_METHOD_OR_INTERNAL_BUDGET_UNVERIFIED')
@@ -551,7 +477,7 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
             self.close()
             raise
 
-    def marking_inspect(self, *, resources, code_identity, grant_id, phase='metadata'):
+    def marking_inspect(self, *, resources, code_identity, context_id, phase='metadata'):
         """Closed native read collector. Raw arrays never become invented face IDs.
 
         This collects observations, not admission. Only independently validated
@@ -563,7 +489,7 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
         gateway=self.require(self.task,self.session)
         binding={'task_id':self.task,'session_id':self.session,
                  'case_sha256':gateway.case_sha,'code_sha256':code_identity,
-                 'grant_id':grant_id,'generation':list(gateway.generation),
+                 'context_id':context_id,'generation':list(gateway.generation),
                  'resource_sha256':{k:sha(v) for k,v in resources.items() if v}}
         code='''import json
 errors=[]
@@ -714,7 +640,7 @@ holes=v["observation"]["native_definition"]["model_setup"]["injection"][0]["hole
 proof=position_native_decomposition(holes,sides,context=v["context"])
 print(json.dumps({"sides":sides,"proof":proof},allow_nan=False))
 '''
-        from .authorization import digest
+        from .resources import digest
         payload={'observation':value,'context':{'source_api':'OFFICIAL_FIELD_DATA_TAGGED_FACE_PLUS_BOUND_CASE_MESH',
             'runtime_generation':digest(binding['generation']),'case_digest':binding['case_sha256'],
             'export_digest':raw['sha256']}}
@@ -740,14 +666,14 @@ print(json.dumps({"sides":sides,"proof":proof},allow_nan=False))
             'native_source':{'raw_path':raw['evidence'],'raw_sha256':raw['sha256']},
             'native_definition':value['native_definition'],'sides':verified['sides'],'proof':verified['proof'],
             'current_readback':{'path':current['evidence'],'sha256':current['sha256']},
-            'status':'BASELINE_MARKING_VERIFIED_NOT_POSITION_QUALIFIED','cfd_authorized':False}
+            'status':'BASELINE_MARKING_VERIFIED_NOT_POSITION_QUALIFIED','solver_executed':False}
         path=self.gateway.evidence/('native-face-association-'+uuid4().hex+'.json');save(path,record)
         records=getattr(self,'native_marking_records',{});records[sha(path)]=str(path);self.native_marking_records=records
         return {'association_status':record['status'],'association_path':str(path),'association_sha256':sha(path),
             'face_id_association':'VERIFIED_DETERMINISTIC_CASE_TOPOLOGY_JOIN',
             'provenance':record['provenance'],'verified_holes_per_side':{s:x['verified_holes'] for s,x in verified['proof']['sides'].items()},
             'marked_faces_per_side':{s:x['marked_face_count'] for s,x in verified['sides'].items()},
-            'position_qualification':'NONZERO_PROBE_AND_RESTORE_NOT_RUN','cfd_authorized':False}
+            'position_qualification':'NONZERO_PROBE_AND_RESTORE_NOT_RUN','solver_executed':False}
 
     def inspect_input(self, path):
         # File parsing stays on the trusted host. Official MCP does not allow pathlib/domain imports.
@@ -780,7 +706,7 @@ print(json.dumps({"sides":sides,"proof":proof},allow_nan=False))
         result['tagged_face_per_hole']='UNKNOWN'
         return result
 
-    def basic_snapshot(self, *, resources, code_identity, grant_id):
+    def basic_snapshot(self, *, resources, code_identity, context_id):
         """Current closed R collector/producer, no initialization or writes."""
         from dsh_fluent.perforated_wall_position import (BASIC_POLICY, KIND, match_input,
             cylinder_frame,local_cylinder_patch,array_layout,digest as position_digest)
@@ -831,18 +757,18 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
         v=result['value']
         if not v.get('data_valid'):
             return {'native_basic_validation':'UNKNOWN','reason':'CURRENT_INITIAL_FIELD_REQUIRED_USE_EXPLICIT_D_INITIALIZATION_PLAN',
-                'raw_path':result['evidence'],'raw_sha256':result['sha256'],'cfd_authorized':False}
+                'raw_path':result['evidence'],'raw_sha256':result['sha256'],'solver_executed':False}
         if v.get('errors'):
             return {'native_basic_validation':'UNKNOWN','native_error':'NATIVE_BASIC_COLLECTION_ERROR',
-                'message':str(v['errors'])[:2000],'raw_path':result['evidence'],'raw_sha256':result['sha256'],'cfd_authorized':False}
+                'message':str(v['errors'])[:2000],'raw_path':result['evidence'],'raw_sha256':result['sha256'],'solver_executed':False}
         text=Path(resources['input']).read_bytes().decode('ascii');match_input(text,v['model'])
         group=v['model']['model_setup']['injection'][0];holes=group['holes_setup']['injection_hole']
         frame=cylinder_frame(local_cylinder_patch(v['surfaces']['wall-liner'],holes))
         frame['scope']='NATIVE_LOCAL_COORDINATE_TRANSFORM_ONLY_NOT_PER_HOLE_MESH_MAPPING'
         layout=array_layout(group,frame,[7,5])
-        from .authorization import digest
+        from .resources import digest
         binding={'task_id':self.task,'session_id':self.session,'case_sha256':sha(resources['case']),
-            'source_input_sha256':sha(resources['input']),'code_sha256':code_identity,'grant_id':grant_id,
+            'source_input_sha256':sha(resources['input']),'code_sha256':code_identity,'context_id':context_id,
             'generation':list(gateway.generation),'resource_sha256':digest({k:sha(p) for k,p in resources.items() if p}),
             'frame_sha256':position_digest(frame),'raw_receipt_sha256':result['sha256']}
         folder=self.workspace/'native-basic'/uuid4().hex;folder.mkdir(parents=True)
@@ -871,7 +797,7 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
         record={'policy':BASIC_POLICY,'binding':binding,'collector_code_sha256':__import__('hashlib').sha256(
             json.loads(Path(result['evidence']).read_text())['code'].encode()).hexdigest(),
             'raw_receipt_sha256':result['sha256'],'observed_at':__import__('time').time(),
-            'enhanced_geometry_analysis':'UNKNOWN','per_hole_mapping_verification':'NOT_VERIFIED','cfd_authorized':False}
+            'enhanced_geometry_analysis':'UNKNOWN','per_hole_mapping_verification':'NOT_VERIFIED','solver_executed':False}
         save(folder/'native-basic.json',record);save(folder/'position-adapter.json',adapter);save(folder/'profile.json',profile)
         hashes={name:sha(folder/name) for name in ('native-basic.json','native-raw.json','position-adapter.json','profile.json')}
         from dsh_fluent.position_qualification import admit_basic
@@ -887,12 +813,12 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
             'combustion_preset_catalog':__import__('dsh_fluent.capability_registry',fromlist=['CapabilityRegistry']).CapabilityRegistry(
                 profile,{p.key:p for p in params},{m.key:m for m in metrics}).llm_context()['case_evidence']['combustion_preset_catalog'],
             'numerical_readback':v['numerics'],'physics':signature['physics'],
-            'enhanced_geometry_analysis':'UNKNOWN','per_hole_mapping_verification':'NOT_VERIFIED','cfd_authorized':False}
+            'enhanced_geometry_analysis':'UNKNOWN','per_hole_mapping_verification':'NOT_VERIFIED','solver_executed':False}
 
     def objective(self, name, surface, *, create=False, report_type='surface-areaavg'):
         if report_type not in {'surface-areaavg','surface-facetmax'}:
             raise ValueError('EXACT_MEAN_OR_FACET_MAX_REPORT_REQUIRED')
-        from .authorization import BeforeMutationError
+        from .resources import BeforeMutationError
         from .research_session import snapshot
         before=None
         try:
@@ -961,13 +887,12 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
                 'scope':'FULL_SETUP_REPORTS_ACTIVE_METHODS_CONTROLS_RESIDUAL_PERSISTENCE','tagged_face_per_hole':'NOT_VERIFIED'}
 
     def close(self):
-        # Cleanup is a resource obligation, permitted even after grant expiry/revocation.
+        # Cleanup is a resource obligation, required even when the compute budget has expired.
         with self.lock, self.cleanup_lock:
-            self.closing=True;self.lease_version+=1
+            self.closing=True
             try:self._close_owned()
             finally:
-                self.lease=None;self.lease_guard=None
-                self.status.pop('lease',None);self.closing=False
+                self.closing=False
 
     def _close_owned(self):
         children=[]

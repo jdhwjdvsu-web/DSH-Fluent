@@ -128,11 +128,11 @@ def test_missing_key_no_solver_and_no_fake_history(env):
     assert history['jobs'] == [] and history['source'] == 'NO_LOCAL_HISTORY'
     assert c.get('/api/ui/models').json()['live_fluent_connected'] is False
     response = c.post('/api/ui/tasks/' + t['id'] + '/execute', headers=h, json={'priorOK': True, 'mapOK': True})
-    assert response.status_code == 409
+    assert response.status_code == 404
     for action in ['approve', 'submit']:
         r = c.post('/api/ui/plans/guessed-plan/' + action, headers=h,
             json={'fingerprint': '0' * 64, 'approved_by': 'OFFLINE_NEGATIVE_TEST'})
-        assert r.status_code == 409 and r.json()['code'] == 'PREVIEW_EXECUTION_DISABLED'
+        assert r.status_code == 404
 
 
 def test_import_boundaries_and_data_scope(env):
@@ -155,12 +155,11 @@ def test_ledger_recovery_and_fingerprint_invalidation(env):
     store.event(t['id'], 'tool.result', {'ok': True, 'tool': 'OFFLINE_FIXTURE_ONLY', 'source': {'kind': 'FIXTURE'}})
     eid = store.events(t['id'])[-1]['id']
     prior = reviews.publish(t['id'], 'prior', {'summary': 'OFFLINE_FIXTURE_ONLY', 'mode': 'NONE', 'evidence': []}, [eid])
-    reviews.review(t['id'], uuid4().hex, 'prior', prior['sha'], 'accept', '离线反馈持久化')
     reviews.publish(t['id'], 'mapping', {'summary': 'OFFLINE_FIXTURE_ONLY'}, [eid])
     reviews.publish(t['id'], 'prior', {'summary': 'REVISED_OFFLINE_FIXTURE_ONLY', 'mode': 'NONE'}, [eid])
     state = c.get('/api/ui/tasks/' + t['id']).json()
     assert state['stages']['mapping']['status'] == 'STALE'
-    assert state['reviews'][0]['feedback'] == '离线反馈持久化'
+    assert 'reviews' not in state
     store.event(t['id'], 'session.event', {'type': 'request/header', 'data': {'hidden': 'PRIVATE_REPLAY_FIXTURE'}})
     rows = c.get('/api/agent-v1/tasks/' + t['id'] + '/events').json()
     assert 'PRIVATE_REPLAY_FIXTURE' not in json.dumps(rows)

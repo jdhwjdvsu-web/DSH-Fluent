@@ -161,7 +161,7 @@ class RuntimePriorReasoner:
                 "requested_application_mode is advisory; final permission is decided by server-side policy.",
                 "NONE is valid. Do not narrow a range merely to appear useful.",
                 "Attempt feasible, recommended and high-potential ranges using the supplied objective and physics. A single-angle benchmark cannot establish an optimum or interval.",
-                "When semantic_context.approval_scope is SEMANTIC_PRIOR_ONLY, reason about the intended definition variable only. Copy request missing_information into proposal missing_information; declare intended-variable applicability and separate blocked execution in assumptions. Unknown native footprints do not prevent reasoning and never grant execution permission.",
+                "When semantic_context.validation_scope is SEMANTIC_PRIOR_ONLY, reason about the intended definition variable only. Copy request missing_information into proposal missing_information; declare intended-variable applicability and separate blocked execution in assumptions. Unknown native footprints do not prevent reasoning and never grant execution permission.",
                 "Legal example: knowledge_kind=PHYSICS_ESTIMATE, assumptions=[\"unverified condition\"], requested_application_mode=NONE.",
             ],
         }, ensure_ascii=False, allow_nan=False)

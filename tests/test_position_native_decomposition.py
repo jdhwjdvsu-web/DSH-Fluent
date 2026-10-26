@@ -25,7 +25,7 @@ def inputs():
 def test_position_only_35_both_sides_and_multiple_faces_not_angle_gate(inputs):
     holes,sides=inputs
     result=position_native_decomposition(holes,sides,context=CONTEXT)
-    assert result['passed'] and result['provenance']==DECOMPOSED and not result['cfd_authorized']
+    assert result['passed'] and result['provenance']==DECOMPOSED and not result['solver_executed']
     assert all(v['verified_holes']==35 and v['native_face_count']==70 for v in result['sides'].values())
     reordered=copy.deepcopy(sides)
     for s in reordered.values():s['faces'].reverse()

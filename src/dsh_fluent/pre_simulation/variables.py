@@ -303,10 +303,9 @@ class FeasibleRangeResolver:
         provenance = descriptor.allowed_range_provenance
         if (bound is None or descriptor.allowed_range != bound or bound.unit != descriptor.unit
                 or provenance.profile_version != profile.profile_version
-                or provenance.readback_status != 'USER_CONFIRMED'
                 or provenance.confidence_or_verification_status != 'VERIFIED'
                 or provenance.value != bound.model_dump(mode='json')):
-            raise PlanningContractError('Semantic engineering range has no current user confirmation')
+            raise PlanningContractError('Semantic engineering range has no current verified provenance')
         return ParameterFeasibleRange(variable=descriptor.variable_id, feasible_range=bound,
             verification=VerificationStatus.VERIFIED, constraint_sources=[EvidenceRef(source_type='user',
                 source_id=intent.intent_id + '/' + descriptor.variable_id,
@@ -328,7 +327,7 @@ class FeasibleRangeResolver:
         if registry.profile_version != profile.profile_version:
             raise PlanningContractError("Capability Registry is stale")
         if candidate.variable == "effusion_hole_angle":
-            raise PlanningContractError("Effusion formal feasible range requires separately approved provenance; never inferred from mapping or reference files")
+            raise PlanningContractError("Effusion formal feasible range requires verified engineering provenance; never inferred from mapping or reference files")
         semantic = _VARIABLES[candidate.variable][0]
         matches = [item for item in registry.capabilities if item.route == route.route
                    and semantic in item.semantic_keys and item.executable]
@@ -355,12 +354,12 @@ class FeasibleRangeResolver:
             parameter = catalog[route.parameter_ids[0]]
             position = (parameter.native_control or {}).get('kind') == 'perforated_wall_position.v1'
             if position and hard is None:
-                raise PlanningContractError('Position design domain requires explicit user-approved bounds')
+                raise PlanningContractError('Position design domain requires explicit finite design bounds')
             if not position:
                 ranges.append(NumericRange(lower=parameter.hard_min, upper=parameter.hard_max, unit=parameter.unit))
             sources.append(EvidenceRef(
                 source_type="model_readback", source_id=parameter.key,
-                fact=("Qualified native position interface; NOT a physical domain. Approved bounds and per-candidate mesh MappingGate required"
+                fact=("Qualified native position interface; NOT a physical domain. Validated bounds and per-candidate mesh MappingGate required"
                       if position else "Fluent parameter bound intersected with engineering rule"),
                 profile_version=profile.profile_version, verification=VerificationStatus.VERIFIED,
             ))

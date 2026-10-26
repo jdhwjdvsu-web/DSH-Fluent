@@ -13,7 +13,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from .controlled_load_attestation import AttestationValidator
-from .execution_approval import digest
+from .execution_validation import digest
 from .profile_store import case_sha256
 
 

@@ -102,12 +102,12 @@ class PersistentTaskRegistry:
     @staticmethod
     def required_artifacts(directory, lifecycle):
         files = ['task_lifecycle.json']
-        for field, name in [('model_profile_id','model_selection.json'), ('conditions_digest','conditions_confirmation.json'),
-                            ('prior_version','web_prior.json'), ('approval_id','plan_approval.json'),
+        for field, name in [('model_profile_id','model_selection.json'), ('conditions_digest','conditions_configuration.json'),
+                            ('prior_version','web_prior.json'),
                             ('frozen_prior_id','frozen_prior.json'), ('execution_binding_id','execution_binding.json'),
                             ('optimization_task_id','optimization_task.json'), ('campaign_id','campaign.json')]:
             # Unconfirmed conditions have no confirmation receipt yet.
-            if lifecycle.get(field) and (field != 'conditions_digest' or lifecycle.get('approval_id')):
+            if lifecycle.get(field) and (field != 'conditions_digest' or lifecycle.get('execution_binding_id')):
                 files.append(name)
         if lifecycle.get('best_trial'):
             files += ['demo_summary.json']
@@ -180,9 +180,9 @@ class PersistentTaskRegistry:
                 missing.append(name + ' (changed)')
         if not view:
             view = dict(task=dict(id=task_id, label=record.get('display_name')), model=dict(profile=None),
-                        agent={}, conditions={}, prior={}, approval={}, trials=[], defaults={}, summary=None)
+                        agent={}, conditions={}, prior={}, trials=[], defaults={}, summary=None)
         view['lifecycle'] = deepcopy(lifecycle)
-        view['lifecycle'].update(task_id=task_id, lineage_scope='HISTORICAL_RESULT', execution_authority_available=False)
+        view['lifecycle'].update(task_id=task_id, lineage_scope='HISTORICAL_RESULT', execution_ready=False)
         actions = {key: False for key in lifecycle.get('available_actions', {})}
         actions.update(new_task=True, verification_automatic=True)
         view['lifecycle']['available_actions'] = actions

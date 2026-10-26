@@ -1,7 +1,7 @@
 """Opt-in, no-solve forced-convection builder and definition evidence boundary.
 
 Does not replace P0 Reasoner/Fusion/Validator or install physics relations.
-Real admission, engineering approval and existing approval/freeze remain required.
+Verified model admission, scientific validation and immutable prior snapshots remain required.
 """
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ class ForcedConvectionEvidenceFirewall:
 
     def seal(self, request, controls):
         self.validate(request)
-        required = {'case_sha256', 'data_sha256', 'metadata_sha256', 'engineering_approval',
+        required = {'case_sha256', 'data_sha256', 'metadata_sha256',
                     'pressure_limit_pa', 'pressure_reference', 'paired_seeds', 'c_policy', 'scope'}
         if set(controls) != required or controls['paired_seeds'] != [11, 23, 42, 67, 101]:
             raise ValueError('Incomplete pre-response evidence controls')
@@ -121,10 +121,6 @@ class ForcedConvectionEvidenceFirewall:
             raise ValueError('Invalid baseline Data identity')
         from ..derived_scalar import validate_pressure_reference
         validate_pressure_reference(controls['pressure_reference'])
-        approval = controls['engineering_approval']
-        if (not isinstance(approval, dict) or set(approval) != {'approval_id', 'source', 'verification'}
-                or approval['verification'] != 'VERIFIED' or not approval['approval_id'] or not approval['source']):
-            raise ValueError('Independent engineering range and pressure-limit approval required')
         import math
         limit = controls['pressure_limit_pa']
         if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or limit <= 0:
@@ -137,7 +133,6 @@ class ForcedConvectionEvidenceFirewall:
             if controls['case_sha256'] not in request.model_profile.case_fingerprint:
                 raise ValueError('Case identity differs from admitted ModelProfile')
             sources = [f.source or '' for f in request.model_profile.readbacks.values()]
-            sources += [approval['source']]
             if any('fixture' in source.lower() or 'offline' in source.lower() for source in sources):
                 raise ValueError('Offline fixtures cannot establish real asset admission')
         policy = controls['c_policy']

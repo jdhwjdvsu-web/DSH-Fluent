@@ -290,7 +290,7 @@ class FluentAgentGraph:
                 "由 case_evidence.solver_readbacks 回读的固定条件使用 verification=run_readback 和 evidence_key。"
                 "燃烧预设只能从 case_evidence.combustion_preset_catalog 选择：initialization 和 ignition_patch "
                 "复制服务端受保护默认值；cold_iterations/reacting_iterations/sample_interval 在目录提供 "
-                "configurable_stage_budget 时可提出范围内的新预算供审批，必须满足总步数与样本上限。"
+                "configurable_stage_budget 时可提出范围内的新预算供配置校验，必须满足总步数与样本上限。"
                 "recommended_defaults 不是固定预算或收敛证据；应结合失败残差、实测耗时和 deadline 解释预算。"
                 "若目录未提供可配置预算则复制默认步数。"
                 "目录为空时不得生成 combustion_preset。选择燃烧预设时，iterations 必须等于 cold_iterations 与 "
@@ -312,7 +312,7 @@ class FluentAgentGraph:
                 "依据 structured_validation_errors 修复并输出完整 MappingSpec；"
                 "不得绕过校验器或把错误隐藏到文本字段中。"
             ),
-        }.get(stage, "严格完成当前节点职责，不得替代其他节点或宣称已审批。")
+        }.get(stage, "严格完成当前节点职责，不得替代其他节点或宣称已配置校验。")
         started = time.perf_counter()
         started_at = _now()
         outcome = "completed"
@@ -415,7 +415,6 @@ class FluentAgentGraph:
                 self._append_call_audit(state, {
                     'stage': stage, 'outcome': 'schema_repair_required',
                     'schema_revision': revision, 'errors': errors,
-                    'approval_granted': False,
                 })
                 if revision == 2:
                     raise
@@ -423,7 +422,7 @@ class FluentAgentGraph:
                 # fields, change physics, supply missing values, or approve it.
                 current = {**original, 'schema_repair': {
                     'invalid_output': raw, 'validation_errors': errors,
-                    'instruction': '修复这些结构/契约错误并输出完整新提案；保留用户物理意图。不能删除必要条件来规避校验；确实缺信息则输出合法的不完整草稿。未获审批。',
+                    'instruction': '修复这些结构/契约错误并输出完整新提案；保留用户物理意图。不能删除必要条件来规避校验；确实缺信息则输出合法的不完整草稿。未获配置校验。',
                 }}
 
     async def task_parser_agent(self, state: FluentAgentState) -> dict[str, Any]:
@@ -459,8 +458,8 @@ class FluentAgentGraph:
             "task_object": task.model_dump(mode="json"),
             "agent_message": envelope.message,
             "status": "parsing",
-            "approval_status": "required",
-            "approval_fingerprint": None,
+
+
             "resolved_task": None,
             "geometry_recommendations": [],
             "best_result": None,
@@ -782,31 +781,12 @@ class FluentAgentGraph:
             "geometry_unsupported": unsupported,
             "validation_errors": list(dict.fromkeys(errors)),
             "active_issues": _issue_records(errors, node="resolved_task_compiler", code="RESOLVED_TASK_INVALID"),
-            "status": "geometry_unsupported" if unsupported else "human_review_required" if errors else "awaiting_approval",
+            "status": "geometry_unsupported" if unsupported else "human_review_required" if errors else "ready_to_run",
             "current_node": "resolved_task_compiler",
         }
 
-    async def human_approval_gate(self, state: FluentAgentState) -> dict[str, Any]:
-        resolved = ResolvedTaskObject.model_validate(state.get("resolved_task"))
-        if not resolved.executable:
-            return {"approval_status": "rejected", "status": "geometry_unsupported", "current_node": "human_approval_gate"}
-        decision = interrupt({
-            "kind": "fluent_experiment_approval",
-            "task_id": state.get("task_id"),
-            "resolved_task": resolved.model_dump(mode="json"),
-            "message": "LLM 无权批准；请由用户审查最终 ResolvedTaskObject。",
-        })
-        if not isinstance(decision, Mapping) or decision.get("approved") is not True:
-            return {"approval_status": "rejected", "approval_fingerprint": None, "status": "awaiting_approval", "current_node": "human_approval_gate"}
-        await self._guard(state)
-        fingerprint = str(decision.get("approval_fingerprint") or "").strip()
-        if not fingerprint:
-            raise PermissionError("人工批准必须包含服务端审批指纹")
-        return {"approval_status": "approved", "approval_fingerprint": fingerprint, "status": "ready_to_run", "current_node": "human_approval_gate"}
 
     async def experiment_orchestrator(self, state: FluentAgentState) -> dict[str, Any]:
-        if state.get("approval_status") != "approved":
-            return {"status": "awaiting_approval"}
         # Execution remains in the existing WebRuntime -> Optuna -> Runner path.
         # This node is the durable coordination boundary and is resumed with the
         # result after that path completes; it never replaces Job idempotency.
@@ -820,7 +800,7 @@ class FluentAgentGraph:
             state,
             "result_interpreter_agent",
             {
-                "approved_resolved_task": resolved.model_dump(mode="json"),
+                "validated_resolved_task": resolved.model_dump(mode="json"),
                 "best_result": state.get("best_result"),
                 "campaign_id": state.get("campaign_id"),
                 "constraints": resolved.task.constraints,
@@ -887,7 +867,7 @@ class FluentAgentGraph:
             "task_parser_agent", "task_schema_validator", "clarification_router",
             "variable_classifier_agent", "classification_validator", "mapping_designer_agent",
             "mapping_spec_validator", "mapping_reviewer_agent", "resolved_task_compiler",
-            "human_approval_gate", "experiment_orchestrator", "result_interpreter_agent",
+            "experiment_orchestrator", "result_interpreter_agent",
             "geometry_recommendation_builder",
         ):
             graph.add_node(name, getattr(self, name))
@@ -913,11 +893,10 @@ class FluentAgentGraph:
             lambda s: (
                 "blocked" if s.get("geometry_unsupported")
                 else "review" if s.get("status") == "human_review_required"
-                else "approve"
+                else "execute"
             ),
-            {"blocked": END, "review": "clarification_router", "approve": "human_approval_gate"},
+            {"blocked": END, "review": "clarification_router", "execute": "experiment_orchestrator"},
         )
-        graph.add_edge("human_approval_gate", "experiment_orchestrator")
         graph.add_conditional_edges("experiment_orchestrator", lambda s: "interpret" if s.get("best_result") is not None else "done", {"interpret": "result_interpreter_agent", "done": END})
         graph.add_edge("result_interpreter_agent", "geometry_recommendation_builder")
         graph.add_edge("geometry_recommendation_builder", END)
@@ -931,10 +910,6 @@ class FluentAgentGraph:
         snapshot = await self.graph.aget_state(self._config(task_id))
         return dict(snapshot.values) if snapshot and snapshot.values else None
 
-    async def _cancel_pending_approval(self, task_id: str) -> None:
-        snapshot = await self.graph.aget_state(self._config(task_id))
-        if snapshot.next and "human_approval_gate" in snapshot.next:
-            await self.graph.ainvoke(Command(resume={"approved": False}), config=self._config(task_id))
 
     async def message(
         self,
@@ -950,7 +925,6 @@ class FluentAgentGraph:
         effective_reasoning: str = "medium",
     ) -> dict[str, Any]:
         await self.start()
-        await self._cancel_pending_approval(task_id)
         previous = await self.get_state(task_id)
         expected = {
             "model_id": model_id,
@@ -970,10 +944,10 @@ class FluentAgentGraph:
         # A new planning cycle must not inherit the previous experiment's
         # terminal result or authority. Old results remain in immutable graph
         # checkpoints and existing Campaign/Job artifacts; do not alter them
-        # or weaken the approval/start gates to make a replan executable.
+        # or weaken the scientific validation/start checks to make a replan executable.
         state.update(
-            approval_status="required",
-            approval_fingerprint=None,
+
+
             campaign_id=None,
             active_trial_id=None,
             active_job_id=None,
@@ -1029,8 +1003,8 @@ class FluentAgentGraph:
                 "status": "timed_out",
                 "agent_message": f"规划模型调用超过 {self.timeout_seconds:g} 秒，已安全终止本次规划。请重试或缩小任务范围。",
                 "validation_errors": ["规划模型调用超时"],
-                "approval_status": "required",
-                "approval_fingerprint": None,
+
+
                 "resolved_task": None,
                 "current_node": state.get("current_node"),
             }
@@ -1040,8 +1014,8 @@ class FluentAgentGraph:
             update = {
                 "status": "cancelled",
                 "agent_message": "本次规划已取消。",
-                "approval_status": "required",
-                "approval_fingerprint": None,
+
+
                 "current_node": state.get("current_node"),
             }
             await self.graph.aupdate_state(self._config(task_id), update)
@@ -1051,8 +1025,8 @@ class FluentAgentGraph:
                 "status": "failed",
                 "agent_message": f"规划失败：{exc}",
                 "validation_errors": [str(exc)],
-                "approval_status": "required",
-                "approval_fingerprint": None,
+
+
                 "resolved_task": None,
                 "current_node": state.get("current_node"),
             }
@@ -1063,13 +1037,6 @@ class FluentAgentGraph:
             await self.graph.aupdate_state(self._config(task_id), {"messages": result["messages"]})
         return dict(result)
 
-    async def approve(self, task_id: str, approval_fingerprint: str) -> dict[str, Any]:
-        await self.start()
-        result = await self.graph.ainvoke(
-            Command(resume={"approved": True, "approval_fingerprint": approval_fingerprint}),
-            config=self._config(task_id),
-        )
-        return dict(result)
 
     async def set_terminal_state(
         self,
@@ -1083,8 +1050,8 @@ class FluentAgentGraph:
         update: dict[str, Any] = {
             "status": status,
             "agent_message": message,
-            "approval_status": "required",
-            "approval_fingerprint": None,
+
+
             "current_node": None,
         }
         if error:
@@ -1107,7 +1074,6 @@ class FluentAgentGraph:
         model_signature_sha256: str,
     ) -> dict[str, Any]:
         await self.start()
-        await self._cancel_pending_approval(task_id)
         state = initial_agent_state(
             task_id=task_id,
             conversation_revision=conversation_revision,

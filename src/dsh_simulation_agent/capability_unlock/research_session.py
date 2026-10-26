@@ -6,7 +6,7 @@ The supplied input.txt is reference material only; live axes are authoritative.
 import copy
 import math
 from pathlib import Path
-from .authorization import BeforeMutationError, OPERATIONS, digest, sha
+from .resources import BeforeMutationError, digest, sha
 from ..p4.native import save
 
 CASE_SHA = '1ce730faf097cb3d07cf4b3a7342abb848223e01b04d2dfcdb71040946560cae'
@@ -14,7 +14,7 @@ CASE_SHA = '1ce730faf097cb3d07cf4b3a7342abb848223e01b04d2dfcdb71040946560cae'
 
 def contract():
     return {
-        'kind': 'ResearchSessionGrant', 'version': 1,
+        'kind': 'NativeGeometryContract', 'version': 1,
         'instance': {'ownership':'NEW_DEDICATED_INSTANCE_ONLY','version':'26.1','cores':2},
         'expected_case_sha256': CASE_SHA,
         'objective': {'name':'wall_liner_avg_temp','surface':'wall-liner','type':'surface-areaavg','field':'temperature','unit':'K'},
@@ -25,46 +25,10 @@ def contract():
         'operation_limits': {'hole_axis_apply':1,'objective_create':2,'save_reload':2,'connect':2,'adapter_test':8},
         'input_policy':'LIVE_NATIVE_BACKUP_FIRST; NEVER_IMPORT_EXTERNAL_INPUT',
         'sandbox':'EXISTING_P3_APPCONTAINER_NO_NETWORK_NO_HOST_FILES',
-        'stop_policy':'REVOKE_OR_EXPIRY_RELEASE_OWNED_INSTANCE; UNCERTAIN_MUTATION_STOPS_GRANT',
-        'solver_iterations':0,'execution':'E_REQUIRES_SEPARATE_QUALIFIED_APPROVED_PLAN',
+        'solver_iterations':0,
     }
 
 
-def prepare(controller, task, session):
-    resources=controller.resources(task)
-    if sha(resources['case'])!=CASE_SHA:
-        raise ValueError('RESEARCH_SESSION_REQUIRES_SELECTED_35_HOLE_CASE_SHA256')
-    native_standard=bool(controller.app.state.route.get('native_standard'))
-    if not controller.tools.development and not native_standard:
-        raise ValueError('SANDBOX_SECURITY_RECEIPT_REQUIRED')
-    if native_standard:
-        receipt=controller.root.parent/'evidence/native-security-qualified.json'
-        if not receipt.exists() or __import__('json').loads(receipt.read_text()).get('status')!='PASS':
-            raise ValueError('NATIVE_EXECUTION_SECURITY_QUALIFICATION_REQUIRED')
-        qualification=__import__('json').loads(receipt.read_text())
-        if any(sha(controller.root.parent/path)!=expected for path,expected in qualification['files'].items()):
-            raise ValueError('NATIVE_EXECUTION_SECURITY_IDENTITY_CHANGED')
-    for g in reversed(controller.status(task)['grants']):
-        if g['payload']['level']=='RD' and g['status'] in {'APPROVED','AWAITING_APPROVAL'}:
-            controller.grants._identity(g)
-            return g
-    spec=contract()
-    spec['authorization_kind']='TrustedDevelopmentGrant'
-    spec['version']=3
-    spec['operation_limits']={'hole_axis_apply':35,'objective_create':20,'save_reload':20,'connect':24,'adapter_test':50}
-    spec['connection_seconds']=600
-    spec['directories']={'native_outputs':str(controller.workspace/'outputs'),
-                         'development':str(controller.root.parent/'dev') if native_standard else str(controller.tools.development.directory),
-                         'original_resources':'READ_ONLY_IMMUTABLE'}
-    spec['tools']=sorted(s['name'] for s in controller.tools.schemas())
-    if native_standard:
-        spec['sandbox']='NATIVE_STANDARD_FILE_GUARD_AND_EXISTING_P3_APPCONTAINER_ZERO_NETWORK'
-        spec['security_receipt_sha256']=sha(receipt)
-        # No deprecated P3 development project store is loaded by this Profile.
-        spec['operations_note']='Native tools edit isolated source; Fluent operations remain mediated by explicit R/D grants.'
-    return controller.grants.prepare_trusted(task,session,{p:sha(p) for p in resources.values()},
-        sorted(OPERATIONS['RD']),{'operations':1000,'seconds':14400,'iterations':0},
-        domain={k:[-0.0001,0.0001] for k in ('dx','dy','dz')},contract=spec)
 
 
 def native_input(model):
@@ -155,7 +119,7 @@ def apply_axis(native, output, scope, baseline_sha256, index, translation):
         save(Path(output)/'before-protected-state.json',before)
     except Exception as exc:
         raise BeforeMutationError(str(exc)) from exc
-    # After dispatch, any error is uncertain and stops the entire session grant.
+    # After dispatch, any error is uncertain and stops the entire execution session.
     node=solver.settings.setup.boundary_conditions.perforated_wall
     node.read_input_file(file_name=str(path))
     applied=node.get_state()

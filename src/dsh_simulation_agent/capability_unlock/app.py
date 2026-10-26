@@ -8,22 +8,13 @@ from uuid import uuid4
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .authorization import Grants, digest, sha, safe_path
+from .resources import digest, sha, safe_path
+from .operations import Operations
 from .native import OwnedNative, discovery
 
 
-class GrantRequest(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    level: str
-    operations: list[str]
-    budget: dict[str,int]
-    domain: dict[str,list[float]]=Field(default_factory=dict)
-    contract: dict=Field(default_factory=dict)
 
 
-class Approve(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    fingerprint: str
 
 
 class ExecutionPrepare(BaseModel):
@@ -36,7 +27,7 @@ class Controller:
     def __init__(self,root,workspace,evidence):
         self.root,self.workspace,self.evidence=map(Path,(root,workspace,evidence))
         self.config=json.loads((self.root/'config/development.json').read_text(encoding='utf-8'))
-        self.grants=Grants(workspace,self.code_identity,self.resource_context)
+        self.operations=Operations(workspace)
         self.native=OwnedNative(root,workspace,evidence,self.config['fluent_python'])
         self.app=None
         self.tools=None
@@ -77,7 +68,7 @@ class Controller:
         loaded=native.get('connection')=='CONNECTED'
         return {**model,'connection':native['connection'],'loaded':loaded,'native':native,
                 'native_evidence':native.get('native_scan','NOT_RUN'),
-                'case_load_status':'R_AUTHORIZED_LOADED' if loaded else 'NOT_LOADED',
+                'case_load_status':'LOADED' if loaded else 'NOT_LOADED',
                 'data_load_status':'NOT_LOADED','input_application_status':'NOT_APPLIED',
                 'resource_state':'IMPORTED_INDEPENDENT_COPY'}
 
@@ -93,36 +84,19 @@ class Controller:
 
     def status(self,task):
         current = self.app.state.store.task(task)
-        with self.grants.db() as db:
-            ids=[r[0] for r in db.execute('SELECT id FROM grants ORDER BY rowid')]
-        grants=[]
-        for identifier in ids:
-            g=self.grants.get(identifier)
-            if g['task']==task or (not current['stopped'] and self.grants.applicable(g,task,current['session_id'])):
-                if g['status']=='APPROVED':
-                    try:self.grants._identity(g)
-                    except (ValueError,OSError):g={**g,'status':'IDENTITY_CHANGED'}
-                grants.append(g)
         native=self.native.status if self.native.task==task else {'connection':'NOT_CONNECTED','native_scan':'NOT_RUN'}
-        return {'configuration':'DEVELOPMENT_ONLY','native':native,'grants':grants,
+        return {'configuration':'DEVELOPMENT_ONLY','native':native,
                 'model':self.model_state(self.app.state.reviews.binding(task)['model_id']),
                 'development':'NATIVE_STANDARD_WORKSPACE_WRITE' if self.app.state.route.get('native_standard') else 'APPCONTAINER_AVAILABLE' if self.tools and self.tools.development else 'SECURITY_CHECK_REQUIRED',
-                'ordinary_tools':'PERMANENT_PROFILE_CAPABILITIES_NO_RD_GRANT_REQUIRED',
+                'ordinary_tools':'AUTONOMOUS_PROFILE_CAPABILITIES',
                 'native_mapping':'UNKNOWN_UNTIL_CURRENT_READBACK','solver':'PLAN_QUALIFICATION_REQUIRED',
                 'execution_plans':self.execution.list(task),
                 'execution_runs':[r for r in self.execution.runs.values() if r['task']==task],
                 'production':'NOT_SWITCHED','P26':'NOT_RELEASED_EVIDENCE_EXCEPTION'}
 
-    def development_grant(self,task,session):
-        for g in reversed(self.status(task)['grants']):
-            if g['status']=='APPROVED' and 'development' in g['payload']['operations']:
-                return self.grants.check(g['id'],task,session,'development')
-        raise ValueError('APPROVED_RESEARCH_SESSION_OR_D_DEVELOPMENT_GRANT_REQUIRED')
 
     def mount(self,app):
         self.app=app;self.tools=app.state.tools
-        from .approvals import ApprovalService
-        app.state.human_approvals=ApprovalService(self)
 
         def owned(task,request,allow_stopped=False):
             app.state.security.owns(app.state.security.owner(request),task)
@@ -138,7 +112,7 @@ class Controller:
             model=self.model_state(model_id) if model_id else None
             return {'configuration':'DEVELOPMENT_ONLY','environment':discovery(),
                     'model':model,'native':model['native'] if model else {'connection':'NOT_CONNECTED','native_scan':'NOT_RUN'},
-                    'solver_execution_enabled':False}
+                    'solver_execution_enabled':True}
 
         @app.post('/api/ui/development/resources')
         async def register(request:Request):
@@ -166,79 +140,32 @@ class Controller:
         async def status(task:str,request:Request):
             owned(task,request);return self.status(task)
 
-        @app.post('/api/ui/tasks/{task}/capability/grants')
-        async def prepare(task:str,body:GrantRequest,request:Request):
+
+
+
+
+
+
+
+
+        @app.post('/api/ui/tasks/{task}/capability/connect')
+        async def connect(task:str,request:Request):
             current=owned(task,request)
-            if body.level=='RD':raise HTTPException(409,'USE_RESEARCH_SESSION_PREPARE')
-            if body.level=='E':
-                # The existing Runner is available, but no bypass of mapping/objective qualification.
-                raise HTTPException(409,'USE_QUALIFIED_EXECUTION_PLAN_PREPARATION_ENDPOINT')
-            resources=self.resources(task)
-            if body.level=='R' and (body.budget.get('seconds',0)>600 or body.budget.get('operations',0)>100):
-                raise HTTPException(409,'RESEARCH_RESOURCE_LIMIT_2_CORES_600_SECONDS_100_CALLS')
-            result=self.grants.prepare(task,current['session_id'],body.level,{p:sha(p) for p in resources.values()},
-                                       body.operations,body.budget,domain=body.domain,contract=body.contract)
-            app.state.store.event(task,'ui.capability.proposed',result)
-            return result
-
-        @app.post('/api/ui/tasks/{task}/capability/research-session')
-        async def prepare_session(task:str,request:Request):
-            current=owned(task,request)
-            from .research_session import prepare
-            try:result=prepare(self,task,current['session_id'])
-            except ValueError as exc:raise HTTPException(409,str(exc)) from exc
-            app.state.store.event(task,'ui.research_session.proposed',result)
-            return result
-
-        @app.post('/api/ui/tasks/{task}/capability/research-session/stop')
-        async def stop_session(task:str,request:Request):
-            owned(task,request,allow_stopped=True)
-            for grant in self.status(task)['grants']:
-                if grant['payload']['level'] in {'R','D','RD'} and not grant['revoked']:
-                    self.grants.revoke(grant['id'],task,app.state.store.task(task)['session_id'])
-                    if getattr(self.native,'grant_id',None)==grant['id']:await asyncio.to_thread(self.native.close)
-            if self.native.task==task:await asyncio.to_thread(self.native.close)
-            result=self.status(task)
-            app.state.store.event(task,'ui.research_session.stopped',{'native':result['native'],'grants_revoked':True})
-            return result
-
-        @app.post('/api/ui/tasks/{task}/capability/execution/prepare')
-        async def execution_prepare(task:str,body:ExecutionPrepare,request:Request):
-            owned(task,request)
-            try:result=self.execution.prepare(task,body.plan,body.seconds)
-            except ValueError as exc:raise HTTPException(409,str(exc)) from exc
-            app.state.store.event(task,'ui.capability.proposed',result)
-            return result
-
-        @app.post('/api/ui/tasks/{task}/capability/execution/{grant}/start')
-        async def execution_start(task:str,grant:str,request:Request):
-            current=owned(task,request)
-            try:return self.execution.start(task,current['session_id'],grant)
-            except ValueError as exc:raise HTTPException(409,str(exc)) from exc
-
-        @app.post('/api/ui/tasks/{task}/capability/grants/{grant}/approve')
-        async def approve(task:str,grant:str,body:Approve,request:Request):
-            current=owned(task,request)
-            result=app.state.human_approvals.apply(task,app.state.security.owner(request),
-                category=self.grants.get(grant)['payload']['level'],target=grant,fingerprint=body.fingerprint)
-            await app.state.continue_approval(task,result)
-            return result
-
-        @app.post('/api/ui/tasks/{task}/capability/grants/{grant}/revoke')
-        async def revoke(task:str,grant:str,request:Request):
-            current=owned(task,request,allow_stopped=True);self.grants.revoke(grant,task,current['session_id'])
-            if self.native.task==task or getattr(self.native,'grant_id',None)==grant:await asyncio.to_thread(self.native.close)
-            app.state.store.event(task,'ui.capability.revoked',{'grant':grant,'solver_stopped_claimed':False})
-            return self.status(task)
-
-        @app.post('/api/ui/tasks/{task}/capability/connect/{grant}')
-        async def connect(task:str,grant:str,request:Request):
-            current=owned(task,request)
-            result=await asyncio.to_thread(self.tools.call,'fluent_connect',{'grant':grant},task_id=task,
-                                         session_id=current['session_id'],call_id='human-connect-'+uuid4().hex)
-            app.state.store.event(task,'tool.result',result)
+            result=await asyncio.to_thread(self.tools.call,'fluent_connect',{},task_id=task,
+                session_id=current['session_id'],call_id='connect-'+uuid4().hex)
             if not result['ok']:raise HTTPException(409,result['error'])
             return result
+
+        @app.post('/api/ui/tasks/{task}/capability/disconnect')
+        async def disconnect(task:str,request:Request):
+            current=owned(task,request,allow_stopped=True)
+            if self.native.task==task:await asyncio.to_thread(self.native.close)
+            return self.status(task)
+
+        @app.post('/api/ui/tasks/{task}/capability/execution/{plan}/start')
+        async def execution_start(task:str,plan:str,request:Request):
+            current=owned(task,request)
+            return self.execution.start(task,current['session_id'],plan)
 
         from contextlib import asynccontextmanager
         previous_lifespan=app.router.lifespan_context

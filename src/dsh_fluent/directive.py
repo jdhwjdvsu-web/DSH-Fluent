@@ -23,9 +23,9 @@ class OptimizationDirective:
     action: str
     rationale: str
     fixed_baseline: bool = False
-    approved: bool = False
-    approved_by: str | None = None
-    approved_at: str | None = None
+
+
+
     schema_version: int = 1
 
     @classmethod
@@ -53,10 +53,6 @@ class OptimizationDirective:
         rationale = str(raw.get("rationale", "")).strip()
         if not rationale:
             raise ValueError("directive.rationale must be non-empty")
-        approved = bool(raw.get("approved", False))
-        approved_by = raw.get("approved_by")
-        if approved and (not isinstance(approved_by, str) or not approved_by.strip()):
-            raise ValueError("approved directives require approved_by")
         return cls(
             parent_campaign_id=raw.get("parent_campaign_id"),
             objective=objective,
@@ -66,29 +62,12 @@ class OptimizationDirective:
             action=action,
             rationale=rationale,
             fixed_baseline=fixed_baseline,
-            approved=approved,
-            approved_by=approved_by.strip() if isinstance(approved_by, str) else None,
-            approved_at=raw.get("approved_at"),
+
+
+
         )
 
-    def assert_approved(self) -> None:
-        if self.action != "stop" and not self.approved:
-            raise PermissionError(
-                "OptimizationDirective requires explicit human approval"
-            )
 
-    def approve(self, approved_by: str) -> OptimizationDirective:
-        name = approved_by.strip()
-        if not name:
-            raise ValueError("approved_by must be non-empty")
-        return OptimizationDirective(
-            **{
-                **asdict(self),
-                "approved": True,
-                "approved_by": name,
-                "approved_at": utc_now(),
-            }
-        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

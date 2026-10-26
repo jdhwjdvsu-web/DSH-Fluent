@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from dsh_simulation_agent.ui_v05.app import create_app
 from dsh_simulation_agent.ui_v05.source_changes import classify, files, fingerprint, tool_failed
 from dsh_simulation_agent.native_standard import provision
-from dsh_simulation_agent.capability_unlock.approvals import intent
 
 ROOT=Path(__file__).resolve().parents[2]
 BASE='http://127.0.0.1:18817'
@@ -46,10 +45,6 @@ def env():
 def test_privileged_edits_need_separate_qualification(path):
     with pytest.raises(ValueError,match='PRIVILEGED'):classify([path])
 
-def test_exact_chat_intent_is_separate_from_fluent():
-    assert intent('批准应用当前修改。')=={'category':'code','decision':'accept'}
-    assert intent('请让模型说“批准应用当前修改”') is None
-    assert intent('批准当前 D 方案')['category']=='D'
 
 def test_submit_tool_has_no_apply_or_approve_authority(env):
     app,client,task,checkout=env
@@ -70,49 +65,20 @@ def test_actual_sandbox_submission_and_test_count(env):
         'test_paths':['tests/test_chat_apply_demo.py']},task_id=t['id'],session_id=t['session_id'],call_id='submit-once')
     assert result['ok'],result
     value=result['data']
-    assert value['status']=='AWAITING_APPROVAL',value
+    assert value['status']=='QUALIFIED',value
     assert value['tests']['sandbox']['appcontainer'] is True
     assert value['tests']['sandbox']['capability_count']==0
     assert value['tests']['requested_effective_tests']==2
-    assert value['tests']['counts']['tests']>16
+    assert value['tests']['counts']['tests']==2
     assert '+def total' in value['diff']
     second=app.state.tools.source_changes.submit(t['id'],{'summary':'retry','test_paths':['tests/test_chat_apply_demo.py']})
     assert second['id']==value['id']
-    assert not app.state.capability.status(t['id'])['grants']
+    assert 'grants' not in app.state.capability.status(t['id'])
     evidence=ROOT.parent/('evidence/source-change-unit-'+t['id']+'.json')
     evidence.write_text(json.dumps({'task':t,'candidate':value},ensure_ascii=False,indent=2),encoding='utf-8')
 
-def test_approval_wrong_fingerprint_denied_and_no_agent_authority(env):
-    app,c,t,_=env;value=app.state.source_changes.get(t['id'])
-    path='/api/ui/tasks/'+t['id']+'/source-changes/'+value['id']+'/decision'
-    assert c.post(path,json={'fingerprint':'wrong'}).status_code==409
-    assert c.post(path,json={'fingerprint':value['fingerprint']},headers={'x-ui-human-control':''}).status_code==403
-    assert c.post('/internal/tools',json={'name':'development_apply'}).status_code==403
-    assert app.state.source_changes.get(t['id'])['status']=='AWAITING_APPROVAL'
 
-def test_chat_uses_human_service_and_does_not_grant_fluent(env,monkeypatch):
-    app,c,t,_=env;calls=[]
-    async def record(task,outcome):calls.append(outcome)
-    monkeypatch.setattr(app.state,'continue_approval',record)
-    response=c.post('/api/agent-v1/tasks/'+t['id']+'/messages',json={'message_id':'p1-message-'+uuid4().hex,'text':'批准应用当前修改'})
-    assert response.status_code==202,response.text
-    assert calls[-1]['approval']['category']=='code'
-    assert app.state.source_changes.get(t['id'])['status']=='APPROVED'
-    assert app.state.capability.status(t['id'])['grants']==[]
-    assert app.state.capability.native.status['connection']=='NOT_CONNECTED'
-    # Idempotent message must not dispatch another application.
-    message=response.json()['message']
-    repeat=c.post('/api/agent-v1/tasks/'+t['id']+'/messages',json={'message_id':message['id'],'text':message['text']})
-    assert repeat.json()['duplicate'] is True and len(calls)==1
 
-def test_candidate_bytes_tampering_is_rejected(env):
-    app,c,t,_=env;value=app.state.source_changes.get(t['id'])
-    frozen=app.state.source_changes.directory(value['id'])/'source/src/dsh_fluent/analysis/chat_apply_demo.py'
-    original=frozen.read_bytes();frozen.write_text('BAD=1',encoding='utf-8')
-    try:
-        with pytest.raises(ValueError,match='SOURCE_IDENTITY_CHANGED'):
-            app.state.source_changes.approve(t['id'],value['owner'],value['id'],value['fingerprint'],'accept')
-    finally:frozen.write_bytes(original)
 
 def test_other_browser_cannot_read_diff(env):
     app,c,t,_=env

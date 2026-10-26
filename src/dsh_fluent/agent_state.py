@@ -14,7 +14,7 @@ AgentStatus = Literal[
     "reviewing_mapping",
     "human_review_required",
     "geometry_unsupported",
-    "awaiting_approval",
+
     "ready_to_run",
     "running",
     "completed",
@@ -55,8 +55,8 @@ class FluentAgentState(TypedDict, total=False):
     issue_history: list[dict[str, Any]]
     geometry_unsupported: list[str]
     geometry_recommendations: list[dict[str, Any]]
-    approval_status: str
-    approval_fingerprint: str | None
+
+
     campaign_id: str | None
     active_trial_id: str | None
     active_job_id: str | None
@@ -114,8 +114,8 @@ def initial_agent_state(
         issue_history=[],
         geometry_unsupported=[],
         geometry_recommendations=[],
-        approval_status="required",
-        approval_fingerprint=None,
+
+
         campaign_id=None,
         active_trial_id=None,
         active_job_id=None,

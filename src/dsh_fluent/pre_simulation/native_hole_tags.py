@@ -189,7 +189,7 @@ class HoleSetConsistencyGateV2:
             'ambiguous_faces': [a['face_id'] for a in geometry_audit if a['status']=='AMBIGUOUS'],
             'face_count_distribution': dict(Counter(len(r.tagged_face_ids) for r in records)),
             'nearest_warning_classification': 'NATIVE_NEAREST_BUT_GEOMETRICALLY_VERIFIED' if all(checks.values()) else 'UNRESOLVED',
-            'prior_execution_authority': False}
+            'solver_executed': False}
 
 
 def position_native_decomposition(holes, sides, *, context):
@@ -254,7 +254,7 @@ def position_native_decomposition(holes, sides, *, context):
         output[side]={'records':[r.public_dict() for r in records],'audit':audit,
                       'native_face_count':len(faces),'verified_holes':35}
     return {'version':'position-native-decomposition.v1','provenance':DECOMPOSED,
-            'passed':True,'sides':output,'cfd_authorized':False}
+            'passed':True,'sides':output,'solver_executed':False}
 
 
 def join_native_tagged_faces(case_mesh, samples, walls, *, tolerance=1e-8):

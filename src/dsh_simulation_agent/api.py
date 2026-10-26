@@ -156,33 +156,6 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
             store.set_message(message_id, "RUNTIME_LOST" if code == "RUNTIME_LOST" else "failed", result=failure)
             store.event(task_id, "message.failed", {"message_id": message_id, "code": code, **failure})
 
-    async def continue_approval(task_id, outcome, *, message=None):
-        receipt=outcome.get('approval')
-        if not receipt or not os.environ.get('DSH_FLUENT_API_KEY') or connection['provider']=='not-configured':
-            return
-        identifier='p1-message-approval-'+hashlib.sha256(json.dumps(
-            [task_id,receipt['target_id'],receipt['fingerprint'],receipt['decision']],sort_keys=True).encode()).hexdigest()
-        try:
-            store.get_message(identifier)
-            return
-        except KeyError:
-            pass
-        text=('平台已处理真实用户审批（入口：'+receipt['source']+'）：'+json.dumps(
-            {k:receipt[k] for k in ('category','target_id','fingerprint','decision')},ensure_ascii=False)+
-            '。请先读取 workbench_context 和 capability_status，再按现有用户目标继续。审阅不等于 D/E 授权；不得扩大目标或重放不确定操作。')
-        notification=Message(text=text,message_id=identifier)
-        store.message(task_id,identifier,text,source='approval_notification')
-        previous=running.get(task_id)
-        async def follow_up():
-            if previous and not previous.done():
-                await asyncio.shield(previous)
-            value=task(task_id)
-            if value['stopped']:
-                store.set_message(identifier,'failed',result={'error':'TASK_STOPPED'})
-                return
-            await run_message(value,notification)
-        running[task_id]=asyncio.create_task(follow_up())
-    app.state.continue_approval=continue_approval
 
     @app.get("/api/agent-v1/runtime")
     async def runtime():
@@ -190,7 +163,7 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
                 "credential_available": bool(os.environ.get("DSH_FLUENT_API_KEY")),
                 "snapshot_kind": snapshot_kind, "binding": tools.binding(),
                 "solver_contacted": False if agent_profile == "simulation-agent" else "SEE_P2_JOB_AND_PREFLIGHT_EVIDENCE",
-                "execution_authorization": "UNAVAILABLE" if agent_profile == "simulation-agent" else "EXACT_PLAN_HUMAN_APPROVAL",
+                "execution_authorization": "UNAVAILABLE" if agent_profile == "simulation-agent" else "QUALIFIED_BOUNDED_EXPERIMENT",
                 "prompt_cancel_supported": bool(route.get('native_standard')), "approval_callback_supported": bool(route.get('native_standard'))}
 
     @app.post("/api/agent-v1/tasks", status_code=201)
@@ -210,13 +183,6 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
         if native_chat is not None:
             native_result=await native_chat(task_id,message,request)
             if native_result is not None:return native_result
-        approval_service = getattr(app.state, 'human_approvals', None)
-        if approval_service is not None:
-            outcome = approval_service.chat(task_id, message, app.state.security.owner(request))
-            if outcome is not None:
-                if not outcome.get('duplicate'):
-                    await app.state.continue_approval(task_id,outcome.get('approval_result',{}))
-                return outcome
         if not app.state.route.get('offline_fixture') and not os.environ.get("DSH_FLUENT_API_KEY"):
             store.event(task_id, "message.rejected", {"code": "MODEL_CREDENTIAL_MISSING"})
             raise HTTPException(409, "MODEL_CREDENTIAL_MISSING")

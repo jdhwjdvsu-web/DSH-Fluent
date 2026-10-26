@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .execution_approval import digest
+from .execution_validation import digest
 from .history import atomic_json
 
 
@@ -67,9 +67,7 @@ def conditions_view(profile: dict | None, graph: dict | None, *, task_id: str,
                           "user_overrides": profile.get("user_overrides"),
                           "review_revision": read_record(output_dir / "web_review_revision.json"),
                           "case_file": profile.get("case_file"), "endpoint": profile.get("endpoint")})
-    confirmation = read_record(output_dir / "conditions_confirmation.json")
-    status = ("confirmed" if confirmation and confirmation.get("fingerprint") == fingerprint
-              else "stale" if confirmation else "unconfirmed") if available else "blocked"
+    status = "ready" if available else "blocked"
     signature = profile.get("signature") or {}
     facts = []
     for key, label in (("dimension", "模型维度"), ("solver_type", "求解器"),
@@ -107,7 +105,7 @@ def conditions_view(profile: dict | None, graph: dict | None, *, task_id: str,
         missing = ["任务信息尚不完整，请返回任务对话补充条件。"]
     return {
         "status": status, "fingerprint": fingerprint, "identity": identity,
-        "can_confirm": available, "facts": facts, "planning_mode": "manual" if manual_plan is not None else "agent_v3",
+        "ready": available, "facts": facts, "planning_mode": "manual" if manual_plan is not None else "agent_v3",
         "research_question": task.get("research_question", ""),
         "variables": task.get("variables", []), "objective": task.get("objective"),
         "fixed_conditions": task.get("fixed_conditions", []),
@@ -115,8 +113,8 @@ def conditions_view(profile: dict | None, graph: dict | None, *, task_id: str,
         "constraints": task.get("constraints", []), "assumptions": task.get("assumptions", []),
         "missing_information": missing,
         "solver_requirements": task.get("solver_requirements", {}),
-        "termination": task.get("termination", {}), "confirmation": confirmation,
-        "notice": "请确认模型事实与任务理解；纠错后会重新生成条件和先验。",
+        "termination": task.get("termination", {}), "configuration": {"identity": identity, "fingerprint": fingerprint},
+        "notice": "条件来自当前模型和已验证任务；纠错后会重新生成条件和先验。",
     }
 
 
@@ -129,7 +127,7 @@ def prior_view(output_dir: Path, conditions: dict, *, busy: bool = False) -> dic
     if not record:
         return {"status": "not_generated", "version": None, "ranges": [], "initial_points": []}
     result = deepcopy(record)
-    if record.get("conditions_fingerprint") != conditions["fingerprint"] or conditions["status"] != "confirmed":
+    if record.get("conditions_fingerprint") != conditions["fingerprint"] or conditions["status"] != "ready":
         result["status"] = "stale"
     elif record.get("status") == "generating" and not busy:
         result.update(status="failed", error="服务已重启或推理中断，请重新生成先验。")
@@ -137,20 +135,20 @@ def prior_view(output_dir: Path, conditions: dict, *, busy: bool = False) -> dic
 
 
 def require_review(output_dir: Path, conditions: dict, *, prior_version: str | None = None,
-                   conditions_fingerprint: str | None = None, approval: dict | None = None) -> dict | None:
+                   conditions_fingerprint: str | None = None, prepared_plan: dict | None = None) -> dict | None:
     # Older API clients remain valid until a task explicitly enters this review flow.
-    if not (output_dir / "conditions_confirmation.json").exists() and not (prior_version or conditions_fingerprint):
+    if not (output_dir / "web_prior.json").exists() and not (prior_version or conditions_fingerprint):
         return None
     prior = prior_view(output_dir, conditions)
-    if conditions["status"] != "confirmed" or prior["status"] != "ready":
-        raise PermissionError("请确认当前条件并完成先验范围审阅，再批准运行")
+    if conditions["status"] != "ready" or prior["status"] != "ready":
+        raise PermissionError("当前条件或先验未通过校验，请重新生成")
     binding = {"conditions_fingerprint": conditions["fingerprint"], "prior_version": prior["version"],
                "prior_sha256": digest(prior)}
-    if approval is not None:
-        if approval.get("web_review") != binding:
-            raise PermissionError("审批关联的先验已改变，请重新审阅并批准")
+    if prepared_plan is not None:
+        if prepared_plan.get("web_review") != binding:
+            raise PermissionError("方案所引用的先验版本已变化，请重新生成执行配置")
     elif prior_version != prior["version"] or conditions_fingerprint != conditions["fingerprint"]:
-        raise PermissionError("审批请求不是当前条件和先验版本，请刷新后重试")
+        raise PermissionError("配置校验请求不是当前条件和先验版本，请刷新后重试")
     return binding
 
 
@@ -194,7 +192,7 @@ async def generate_prior(conditions: dict, profile: dict, resolved_raw: dict, ru
             'evidence_status': 'NOT_APPLICABLE', 'ranges': [], 'initial_points': [],
             'initial_points_applied': False, 'simulation_executed': False,
             'summary': '原生固定基线没有搜索变量，不生成范围或初始搜索点先验。',
-            'notice': '此记录仅说明搜索先验不适用，不证明收敛、优化、独立复核或授权求解。仍须单独审阅并封签完整原生实验。',
+            'notice': '此记录仅说明搜索先验不适用，不证明收敛、优化、独立复核或授权求解。执行仍须通过完整原生实验配置、Gate 和预算校验。',
             'conditions_fingerprint': conditions['fingerprint'],
             'resolved_task_sha256': digest(baseline.model_dump(mode='json')),
         }
@@ -212,7 +210,7 @@ async def generate_prior(conditions: dict, profile: dict, resolved_raw: dict, ru
     from .pre_simulation.schema import PriorReasoningRequest
     from .pre_simulation.variables import (VariablePlanner, VariableRouter, FeasibleRangeResolver,
                                           PlanningContractError, registry_snapshot)
-    from .pre_simulation.workflow import intent_from_v3, registry_for_profile, adapt_approved_incidence_task
+    from .pre_simulation.workflow import intent_from_v3, registry_for_profile, adapt_incidence_task
 
     resolved = ResolvedTaskObject.model_validate(resolved_raw)
     model = ModelInspector._from_signature(profile["signature"], StateConsistencySnapshot(
@@ -224,8 +222,8 @@ async def generate_prior(conditions: dict, profile: dict, resolved_raw: dict, ru
     aliases = {item.id: item.id for item in task.variables}
     try:
         if len(task.variables) == 1 and task.variables[0].id == "inletIncidenceAngle":
-            task = adapt_approved_incidence_task(resolved, registry, model,
-                                                approved_case_fingerprint=profile["case_sha256"])
+            task = adapt_incidence_task(resolved, registry, model,
+                                                case_fingerprint=profile["case_sha256"])
             aliases = {"inlet_angle": "inletIncidenceAngle"}
         intent = intent_from_v3(task)
         snapshot = registry_snapshot(registry, model)

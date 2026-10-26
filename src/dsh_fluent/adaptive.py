@@ -52,7 +52,7 @@ class AdaptiveModels:
             "execution_ready": bool(profile and profile.get("contract_confirmed")
                                     and not compatibility['blocked_count']),
             "position_qualification_compatibility": compatibility,
-            "notice": "参数与指标来自模型扫描；新模型仍需通过服务端方案审批后才能执行。",
+            "notice": "参数与指标来自模型扫描；新模型仍需通过服务端方案配置校验后才能执行。",
         }
 
     def persist_selection(self, output: Path) -> None:
@@ -199,9 +199,9 @@ class AdaptiveModels:
                 parameter.validate_display_value(item.range_max, "参数上限")
         return catalog
 
-    async def validate_approved_run(self, form, plan: dict, approval: dict) -> dict:
-        """Validate a new-model run only through a fingerprint-bound approval."""
-        from .planning import assert_approval
+    async def validate_planned_run(self, form, plan: dict, prepared_plan: dict) -> dict:
+        """Validate a new-model run only through a fingerprint-bound prepared_plan."""
+        from .planning import validate_plan_identity
 
         if self.busy:
             raise RuntimeError("请等待模型扫描完成")
@@ -214,7 +214,7 @@ class AdaptiveModels:
         if await asyncio.to_thread(case_sha256, form.case_file) != self.profile["case_sha256"]:
             self.profile = None
             raise ValueError("模型已变化，需要重新分析参数")
-        assert_approval(self.profile, plan, approval)
+        validate_plan_identity(self.profile, plan, prepared_plan)
         catalog = self.catalog()
         for item in form.parameters:
             if item.parameter_key not in catalog:

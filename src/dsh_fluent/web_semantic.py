@@ -31,14 +31,13 @@ class SemanticObjectiveSelection(StrictContract):
     direction: str = Field(pattern='^(minimize|maximize)$')
 
 
-class ConfirmSemanticRequest(StrictContract):
+class ConfigureSemanticRequest(StrictContract):
     model_profile_version: str
     research_question: str = Field(min_length=1, max_length=4000)
     variables: list[SemanticVariableSelection] = Field(min_length=1, max_length=20)
     objective: SemanticObjectiveSelection
     fixed_conditions: list[str] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
-    explicit_confirmation: bool
 
 
 class SemanticWebPriorService:
@@ -101,10 +100,10 @@ class SemanticWebPriorService:
                 'unknown_facts': {k: v.model_dump(mode='json') for k, v in semantic.unknown_facts.items()},
                 'execution_ready': False}
 
-    def confirm(self, form):
+    def configure(self, form):
         profile = self.profile()
-        if not form.explicit_confirmation or form.model_profile_version != profile.profile_version:
-            raise ValueError('Explicit confirmation of the current ModelProfile required')
+        if form.model_profile_version != profile.profile_version:
+            raise ValueError('Current ModelProfile version required')
         version = profile.profile_version
         snapshot = self.snapshot(profile)
         catalog = {d.variable_id: d for d in normalize_profile(profile, registry=snapshot).candidate_variables}
@@ -135,7 +134,6 @@ class SemanticWebPriorService:
         record = {**payload, 'fingerprint': digest(payload)}
         directory = self.runtime.output_dir
         atomic_json(directory / 'semantic_conditions.json', record)
-        atomic_json(directory / 'conditions_confirmation.json', {'fingerprint': record['fingerprint'], 'identity': record['identity'], 'confirmed_by': 'local-user'})
         self.pending = None
         return record
 
@@ -148,19 +146,19 @@ class SemanticWebPriorService:
                        digest({k: v for k, v in record.items() if k != 'fingerprint'}) == record['fingerprint'])
         except ValueError:
             current = False
-        return {**base, 'status': 'confirmed' if current else 'stale', 'can_confirm': current,
+        return {**base, 'status': 'ready' if current else 'stale', 'ready': current,
             'fingerprint': record['fingerprint'], 'identity': record['identity'], 'planning_mode': 'generic_semantic',
             'research_question': record['intent']['target'], 'variables': record['descriptors'],
             'objective': record['objective'], 'fixed_conditions': [], 'preserved_conditions': record['intent']['fixed_conditions'],
             'constraints': record['intent']['constraints'], 'semantic_request': record,
-            'notice': '语义先验审阅；真实执行仍需独立映射与执行批准。'}
+            'notice': '语义先验审阅；真实执行仍需独立映射和科学配置校验。'}
 
-    def verify_approval(self, approval, conditions):
+    def verify_frozen_prior(self, prepared_plan, conditions):
         receipt = read_record(self.runtime.output_dir / 'frozen_prior.json')
-        if (not receipt or receipt.get('approval_scope') != SCOPE or receipt.get('execution_ready') is not False
+        if (not receipt or receipt.get('validation_scope') != SCOPE or receipt.get('execution_ready') is not False
                 or digest(receipt.get('payload')) != receipt.get('frozen_prior_digest')
-                or receipt.get('frozen_prior_digest') != approval.get('fingerprint')
-                or receipt.get('frozen_prior_id') != approval.get('frozen_prior_id')
+                or receipt.get('frozen_prior_digest') != prepared_plan.get('fingerprint')
+                or receipt.get('frozen_prior_id') != prepared_plan.get('frozen_prior_id')
                 or receipt['payload'].get('conditions_digest') != conditions['fingerprint']):
             raise ValueError('Semantic freeze receipt is absent, stale or changed')
 
@@ -190,7 +188,7 @@ class SemanticWebPriorService:
         p = self.pending
         if not p.validation.valid:
             raise ValueError('; '.join(p.validation.errors))
-        return {'origin': 'formal_pre_simulation_workflow', 'approval_scope': SCOPE,
+        return {'origin': 'formal_pre_simulation_workflow', 'validation_scope': SCOPE,
             'summary': '语义先验已通过证据和范围校验；可审阅并冻结，真实执行仍需独立验证。',
             'ranges': [{**proposal.model_dump(mode='json'), 'label': proposal.variable,
                 'reasoning': proposal.reasoning_summary,
@@ -209,11 +207,11 @@ class SemanticWebPriorService:
             'relation_applicability': [e.model_dump(mode='json') for e in p.prepared.evidence],
             'execution_ready': False, 'execution_blocker': BLOCKER, 'simulation_executed': False}
 
-    async def freeze(self, conditions, approved_by):
+    async def freeze(self, conditions):
         if self.pending is None or conditions['identity'] != self.identity():
             raise ValueError('Pending semantic prior unavailable; regenerate it in this runtime')
         profile = await self.recheck_profile()
-        return self.workflow.freeze_semantic(self.pending, approved_by=approved_by,
+        return self.workflow.freeze_semantic(self.pending,
             conditions_digest=conditions['fingerprint'], current_profile=profile,
             current_intent=UserIntent.model_validate(conditions['semantic_request']['intent']),
             model_definition_provenance=self.identity()['model_definition_provenance'])

@@ -9,8 +9,8 @@ from dsh_fluent.codegen import build_report_setup_code
 from dsh_fluent.metric_catalog import resolve_metrics
 from dsh_fluent.parameter_rules import resolve_parameters
 from dsh_fluent.planning import (
-    approve_plan,
-    assert_approval,
+    prepare_plan,
+    validate_plan_identity,
     compile_experiment_spec,
     default_plan,
     normalize_plan,
@@ -83,12 +83,12 @@ def test_approval_is_bound_to_model_and_full_plan():
     parameters = {item.key: item for item in resolve_parameters(model_signature())}
     metrics = {item.key: item for item in resolve_metrics(model_signature())}
     plan = default_plan(profile(), parameters, metrics)
-    approval = approve_plan(profile(), plan, "researcher")
-    assert_approval(profile(), plan, approval)
+    approval = prepare_plan(profile(), plan)
+    validate_plan_identity(profile(), plan, approval)
     changed = json.loads(json.dumps(plan))
     changed["budget"]["target_trials"] += 1
-    with pytest.raises(PermissionError, match="失效"):
-        assert_approval(profile(), changed, approval)
+    with pytest.raises(PermissionError, match="已变化"):
+        validate_plan_identity(profile(), changed, approval)
 
 
 def test_generic_plan_compiles_without_template_objective_or_legacy_mass_names():
@@ -146,18 +146,18 @@ def test_web_plan_approval_becomes_stale_after_budget_change(tmp_path, monkeypat
         assert analyzed.status_code == 200
         state = client.get("/api/state").json()
         assert state["plan"]["objective"]["metric_key"].startswith("volume-heater-temperature-max")
-        assert state["approval"]["status"] == "required"
+        assert state["prepared_plan"]["status"] == "required"
         saved_initial = client.post("/api/plans", json=state["plan"])
         assert saved_initial.status_code == 200
-        approved = client.post("/api/plans/approve", json={"approved_by": "researcher"})
+        approved = client.post("/api/plans/prepare", json={})
         assert approved.status_code == 200
-        assert client.get("/api/state").json()["approval"]["status"] == "approved"
+        assert client.get("/api/state").json()["prepared_plan"]["status"] == "ready"
 
         changed = state["plan"]
         changed["budget"]["target_trials"] += 1
         saved = client.post("/api/plans", json=changed)
         assert saved.status_code == 200
-        assert saved.json()["approval"]["status"] == "stale"
+        assert saved.json()["prepared_plan"]["status"] == "stale"
 
 
 def test_agent_api_is_explicit_when_no_model_key(tmp_path, monkeypatch):

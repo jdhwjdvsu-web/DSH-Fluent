@@ -15,7 +15,7 @@ from .optimizer import run_optimization
 from .runner import FluentExperimentRunner
 from .spec import ExperimentSpec
 from .verification import run_independent_verification, verification_is_trusted
-from .execution_approval import ExecutionApproval, require_execution_approval
+from .execution_validation import validate_experiment, digest
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,6 @@ class ResolvedExperiment:
     semantic_spec: ExperimentSpec
     native_spec: ExperimentSpec
     resolved_task: ResolvedTaskObject
-    execution_approval: ExecutionApproval | None = None
 
 
 def _base_raw(
@@ -347,16 +346,14 @@ class MappingRunnerAdapter:
         resolved_task: ResolvedTaskObject,
         registry: CapabilityRegistry,
         native_runner_factory=None,
-        execution_approval: ExecutionApproval | None = None,
     ) -> None:
         self.spec = semantic_spec
         self.native_spec = native_spec
         self.resolved_task = resolved_task
         self.registry = registry
-        self.execution_context = (ResolvedExperiment(semantic_spec, native_spec, resolved_task,
-                                                     execution_approval), registry)
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(native_spec, self.execution_context)
+        self.execution_context = (ResolvedExperiment(semantic_spec, native_spec, resolved_task), registry)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(native_spec, self.execution_context)
         if native_runner_factory is None:
             if native_spec.connection.job_endpoint:
                 from .controller import FluentJobController
@@ -370,8 +367,8 @@ class MappingRunnerAdapter:
         self.native_runner = native_runner_factory(native_spec, output_dir)
 
     async def open_session(self):
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(self.native_spec, self.execution_context)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(self.native_spec, self.execution_context)
         return await self.native_runner.open_session()
 
     async def close_session(self):
@@ -442,8 +439,8 @@ class MappingRunnerAdapter:
 
     async def evaluate_point(self, parameters, *, name, artifact_stem=None):
         native = self._native_values(parameters)
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(self.native_spec, self.execution_context, native)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(self.native_spec, self.execution_context, native)
         result = await self.native_runner.evaluate_point(
             native, name=name, artifact_stem=artifact_stem
         )
@@ -469,25 +466,8 @@ async def run_resolved_optimization(
     *,
     native_runner_factory=None,
 ) -> dict[str, Any]:
-    approval = require_execution_approval(experiment, registry)
+    payload=validate_experiment(experiment,registry)
     from .history import atomic_json
-    baseline_binding = json.loads(approval.payload_json).get("execution_binding")
-    if baseline_binding:
-        binding_path = Path(output_dir) / "execution_binding.json"
-        if binding_path.exists():
-            if json.loads(binding_path.read_text(encoding="utf-8")) != baseline_binding:
-                raise PermissionError("Campaign ExecutionBinding changed; use a new Campaign directory")
-        else:
-            atomic_json(binding_path, baseline_binding)
-    approval_path = Path(output_dir) / "execution_approval.json"
-    if approval_path.exists():
-        previous = ExecutionApproval.model_validate(json.loads(approval_path.read_text(encoding="utf-8")))
-        if previous != approval:
-            raise PermissionError("Campaign execution approval changed; use a new Campaign directory")
-    elif (Path(output_dir) / "campaign.json").exists():
-        raise PermissionError("Legacy Campaign has no full-experiment approval; use a new Campaign directory")
-    else:
-        atomic_json(approval_path, approval.model_dump(mode="json"))
     def factory(spec, path):
         return MappingRunnerAdapter(
             spec,
@@ -496,7 +476,6 @@ async def run_resolved_optimization(
             resolved_task=experiment.resolved_task,
             registry=registry,
             native_runner_factory=native_runner_factory,
-            execution_approval=approval,
         )
 
     fixed_baseline = (
@@ -548,9 +527,8 @@ async def run_resolved_optimization(
             target_trials=experiment.resolved_task.task.termination.max_trials,
             runner_factory=factory,
         )
-    summary["execution_mode"] = approval.mode
-    summary["pre_simulation_applied"] = approval.mode == "FROZEN_PRIOR"
-    summary["execution_approval_sha256"] = approval.payload_sha256
+    summary["pre_simulation_applied"] = bool((experiment.semantic_spec.execution_contract or {}).get("pre_simulation"))
+    summary["execution_payload_sha256"] = digest(payload)
     campaign_path = Path(output_dir) / "campaign.json"
     if campaign_path.is_file():
         campaign = json.loads(campaign_path.read_text(encoding="utf-8"))

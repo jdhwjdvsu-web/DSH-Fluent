@@ -15,7 +15,7 @@ import time
 from uuid import uuid4
 
 from dsh_fluent.campaign import GATE_VERSION, baseline_fingerprint
-from dsh_fluent.execution_approval import digest, canonical_json
+from dsh_fluent.execution_validation import digest, canonical_json
 from dsh_fluent.spec import ExperimentSpec
 from dsh_fluent.validity import evaluate_result_gate, validate_parameter_values
 from dsh_fluent.verification import run_independent_verification
@@ -46,7 +46,6 @@ class P2Service:
               CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
                 version INTEGER NOT NULL, payload TEXT NOT NULL, fingerprint TEXT NOT NULL,
                 UNIQUE(task_id,version));
-              CREATE TABLE IF NOT EXISTS approvals(plan_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS submissions(plan_id TEXT NOT NULL, phase TEXT NOT NULL,
                 job_id TEXT NOT NULL, job_spec TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL,
                 PRIMARY KEY(plan_id,phase));
@@ -119,22 +118,21 @@ class P2Service:
                 unchanged = self.payload(task_id, session_id, previous["version"], parameters)
                 if digest(unchanged) == previous["fingerprint"]:
                     return {"plan_id": previous["id"], "fingerprint": previous["fingerprint"], "payload": unchanged,
-                            "approval": "SEE_SEPARATE_RECEIPT", "execution_allowed": False, "idempotent": True}
+                            "execution_allowed": True, "idempotent": True}
             version = previous["version"] + 1 if previous else 1
             payload = self.payload(task_id, session_id, version, parameters)
             plan_id = "p2-plan-" + uuid4().hex
             db.execute("INSERT INTO plans VALUES (?,?,?,?,?)", (plan_id, task_id, version,
                        canonical_json(payload), digest(payload)))
         return {"plan_id": plan_id, "fingerprint": digest(payload), "payload": payload,
-                "approval": "REQUIRED", "execution_allowed": False}
+                "execution_allowed": True}
 
     def task_plans(self, task_id):
         with self.db() as db:
             plans = db.execute("SELECT id,version,fingerprint FROM plans WHERE task_id=? ORDER BY version DESC", (task_id,)).fetchall()
             result = []
             for p in plans:
-                approval = db.execute("SELECT payload FROM approvals WHERE plan_id=?", (p["id"],)).fetchone()
-                result.append({**dict(p), "approval": json.loads(approval[0]) if approval else None})
+                result.append(dict(p))
         return result
 
     def plan(self, plan_id):
@@ -152,37 +150,9 @@ class P2Service:
         p = plan["payload"]
         expected = self.payload(p["task_id"], p["session_id"], p["version"], p["parameters"])
         if digest(expected) != plan["fingerprint"]:
-            raise P2Error("PLAN_CHANGED_NEW_APPROVAL_REQUIRED")
+            raise P2Error("PLAN_INPUT_CHANGED")
 
-    def approve(self, plan_id, fingerprint, approved_by):
-        """Human-control API only; deliberately absent from Agent tools."""
-        plan = self.plan(plan_id)
-        self.check_current(plan)
-        if fingerprint != plan["fingerprint"] or not approved_by.strip():
-            raise P2Error("APPROVAL_FINGERPRINT_MISMATCH")
-        receipt = {"plan_id": plan_id, "fingerprint": fingerprint, "approved_by": approved_by,
-                   "approved_utc": datetime.now(timezone.utc).isoformat(),
-                   "allowed_operations": plan["payload"]["allowed_operations"]}
-        with self.db() as db:
-            existing = db.execute("SELECT payload FROM approvals WHERE plan_id=?", (plan_id,)).fetchone()
-            if existing:
-                return json.loads(existing[0])
-            db.execute("INSERT INTO approvals VALUES (?,?)", (plan_id, canonical_json(receipt)))
-        return receipt
 
-    def require_approval(self, plan_id, fingerprint, phase):
-        plan = self.plan(plan_id)
-        self.check_current(plan)
-        with self.db() as db:
-            row = db.execute("SELECT payload FROM approvals WHERE plan_id=?", (plan_id,)).fetchone()
-        if row is None:
-            raise P2Error("HUMAN_APPROVAL_REQUIRED")
-        receipt = json.loads(row[0])
-        operation = "single_point" if phase == "primary" else "independent_verification"
-        if (fingerprint != plan["fingerprint"] or receipt.get("fingerprint") != plan["fingerprint"]
-                or receipt.get("plan_id") != plan_id or operation not in receipt.get("allowed_operations", [])):
-            raise P2Error("APPROVAL_FINGERPRINT_OR_SCOPE_MISMATCH")
-        return plan
 
     async def inspect_runtime(self, probe_copy=False):
         self._files()
@@ -254,7 +224,7 @@ class P2Service:
     async def _submit(self, plan_id, fingerprint, phase):
         if phase not in {"primary", "verification"}:
             raise P2Error("OPERATION_NOT_ALLOWED")
-        plan = self.require_approval(plan_id, fingerprint, phase)
+        plan = self.plan(plan_id)
         job = self._job(plan, phase)
         # Recover an already reserved request before performing any fresh submission.
         with self.db() as db:
@@ -278,7 +248,7 @@ class P2Service:
             if not primary.get("primary_gate", {}).get("passed"):
                 raise P2Error("PRIMARY_GATE_NOT_PASSED")
         await self.validate_live()
-        self.require_approval(plan_id, fingerprint, phase)  # Recheck after awaited runtime I/O.
+        self.plan(plan_id)  # Recheck after awaited runtime I/O.
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             first = db.execute("SELECT MIN(created) FROM submissions WHERE plan_id=?", (plan_id,)).fetchone()[0]

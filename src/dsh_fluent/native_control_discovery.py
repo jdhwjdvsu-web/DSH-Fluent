@@ -40,7 +40,7 @@ def position_array_lines():
         "__vp_native['position_arrays'] = []",
         "for __vp_i, __vp_g in enumerate(__vp_native.get('perforated_wall', {}).get('model_setup', {}).get('injection', [])):",
         "    if __vp_g.get('uniform') == 'Discrete' and __vp_g.get('holes_setup', {}).get('method') == 'Point-Point':",
-        "        __vp_native['position_arrays'].append({'index': __vp_i, 'surface': __vp_g['injection_thread'], 'extraction_surface': __vp_g.get('extraction_thread'), 'hole_count': __vp_g['injection_hole_count'], 'layout_status': 'REQUIRES_NATIVE_MESH_QUALIFICATION', 'qualification_required': True, 'search_domain_approved': False})",
+        "        __vp_native['position_arrays'].append({'index': __vp_i, 'surface': __vp_g['injection_thread'], 'extraction_surface': __vp_g.get('extraction_thread'), 'hole_count': __vp_g['injection_hole_count'], 'layout_status': 'REQUIRES_NATIVE_MESH_QUALIFICATION', 'qualification_required': True, 'search_domain_verified': False})",
     ]
 
 

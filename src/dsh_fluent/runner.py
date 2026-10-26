@@ -262,8 +262,8 @@ class FluentExperimentRunner:
     async def open_session(self) -> None:
         """Open one MCP client and one serial Fluent session for multiple trials."""
 
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(self.spec, self.execution_context)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(self.spec, self.execution_context)
         if self._client is not None:
             return
         from .auxiliary_files import verify_inventory
@@ -325,8 +325,8 @@ class FluentExperimentRunner:
     ) -> dict[str, Any]:
         """Reload the baseline case, solve once, and return structured reports."""
 
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(self.spec, self.execution_context, parameters)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(self.spec, self.execution_context, parameters)
         if self._client is None:
             raise FluentExperimentError(
                 "open_session() must be called before evaluate_point()"

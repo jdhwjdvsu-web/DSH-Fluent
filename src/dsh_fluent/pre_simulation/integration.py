@@ -31,7 +31,7 @@ from .schema import (
 from .validation import FrozenPrior, PriorValidator
 from .variables import MAPPING_REGISTRY_VERSION, _VARIABLES, build_registered_mapping_spec, registry_snapshot
 from .execution_inputs import FrozenExperimentInputs, snapshot_execution_inputs
-from ..execution_approval import seal_execution
+from ..execution_validation import validate_experiment
 
 
 class FrozenTaskError(ValueError):
@@ -93,37 +93,31 @@ def compile_frozen_experiment(
     *, relations=None, execution_binding=None, session_status=None, execution_context_guard=None,
 ) -> CompiledPreSimulationExperiment:
     """Compile, never execute. The V3 task supplies objective and Gate semantics."""
-    if frozen.approval_status != "APPROVED" or not frozen.approval_id:
-        raise PermissionError("Frozen prior is not approved")
     actual_fingerprint = case_sha256(case_file)
     if actual_fingerprint != frozen.case_fingerprint or model.case_fingerprint != actual_fingerprint:
-        raise FrozenTaskError("Case fingerprint differs from approved frozen prior")
+        raise FrozenTaskError("Case fingerprint differs from frozen scientific prior")
     if model.profile_version != frozen.profile_version:
-        raise FrozenTaskError("ModelProfile version differs from approved frozen prior")
+        raise FrozenTaskError("ModelProfile version differs from frozen scientific prior")
     if registry.version != frozen.capability_registry_version or MAPPING_REGISTRY_VERSION != frozen.mapping_registry_version:
         raise FrozenTaskError("Capability or Mapping Registry version changed")
     raw_inputs = frozen.payload().get("execution_inputs")
-    execution_approval_id = frozen.approval_id
-    execution_approved_by = frozen.approved_by
     if execution_binding is not None:
         from .execution_binding import validate_execution_binding
         validate_execution_binding(execution_binding, frozen, model, registry, endpoint, case_file,
                                    session_status=session_status, execution_context_guard=execution_context_guard)
-        approved_inputs = execution_binding.execution_inputs
-        # A legacy full-experiment approval cannot be replaced by different inputs.
-        if raw_inputs is not None and FrozenExperimentInputs.model_validate(raw_inputs) != approved_inputs:
+        configured_inputs = execution_binding.execution_inputs
+        # A legacy full-experiment snapshot cannot be replaced by different inputs.
+        if raw_inputs is not None and FrozenExperimentInputs.model_validate(raw_inputs) != configured_inputs:
             raise PermissionError("ExecutionBinding conflicts with frozen execution inputs")
-        execution_approval_id = execution_binding.execution_approval_id
-        execution_approved_by = execution_binding.approved_by
     elif raw_inputs is None:
-        raise PermissionError("Legacy prior-only approval requires a new full-experiment approval")
+        raise PermissionError("Prior-only snapshot requires complete execution inputs")
     else:
-        approved_inputs = FrozenExperimentInputs.model_validate(raw_inputs)
+        configured_inputs = FrozenExperimentInputs.model_validate(raw_inputs)
     current_inputs = snapshot_execution_inputs(v3_task, template, endpoint, case_file,
         prior_execution_contract=(execution_binding.execution_inputs.prior_execution_contract
                                   if execution_binding is not None else None))
-    if current_inputs != approved_inputs:
-        raise PermissionError("Frozen experiment inputs changed; a new approval is required")
+    if current_inputs != configured_inputs:
+        raise PermissionError("Frozen experiment inputs changed; recompile the experiment")
     prior, preset, stored_validation, routes, frozen_registry = _frozen_contract(frozen)
     if preset.solver_preset_scope == "VALIDATION_ONLY":
         raise PermissionError("VALIDATION_ONLY solver config cannot compile for execution")
@@ -145,7 +139,7 @@ def compile_frozen_experiment(
     if execution_binding is not None:
         from .solver_policy import execution_preset_from_policy
         preset = execution_preset_from_policy(
-            execution_binding.solver_policy_binding.approved_execution_solver_policy, model.profile_version)
+            execution_binding.solver_policy_binding.execution_solver_policy, model.profile_version)
     if preset.iteration_policy.early_stop_enabled:
         raise FrozenTaskError("Early stop is not verified by the current Runner")
     if v3_task.needs_information or v3_task.information_gaps():
@@ -233,7 +227,6 @@ def compile_frozen_experiment(
         "case_fingerprint": actual_fingerprint,
         "capability_registry_version": registry.version,
         "mapping_registry_version": MAPPING_REGISTRY_VERSION,
-        "approval_id": execution_approval_id,
         "initial_points": prior.initial_points,
         "initial_point_budget": prior.initial_point_budget,
         "applications": {key: value.model_dump(mode="json") for key, value in prior.applications.items()},
@@ -243,7 +236,7 @@ def compile_frozen_experiment(
     if execution_binding is not None:
         metadata.update(execution_binding_id=execution_binding.binding_id,
                         execution_binding_digest=execution_binding.binding_digest,
-                        planning_approval_id=frozen.approval_id,
+                        planning_prior_id=frozen.prior_version,
                         solver_execution_policy_digest=execution_binding.solver_execution_policy_digest,
                         solver_binding_policy_version=execution_binding.solver_policy_binding.binding_policy_version,
                         runtime_continuity_reference={key: execution_binding.case_identity_reference[key]
@@ -256,7 +249,7 @@ def compile_frozen_experiment(
             raw['execution_contract']['execution_context_mode'] = execution_context_guard.mode.value
         raw["execution_contract"] = {**(raw["execution_contract"] or {}), "pre_simulation": metadata}
         if execution_binding is not None:
-            raw["solver"]["iteration_chunk_size"] = execution_binding.solver_policy_binding.approved_execution_solver_policy.iteration_chunk_size
+            raw["solver"]["iteration_chunk_size"] = execution_binding.solver_policy_binding.execution_solver_policy.iteration_chunk_size
             # Legacy V3 compilation intentionally defaults to owning a new session.
             # A live-validated binding may explicitly authorize the attested one.
             connection = execution_binding.execution_inputs.template.get("connection", {})
@@ -284,13 +277,9 @@ def compile_frozen_experiment(
             for key, value in mapped.items():
                 native = registry.parameters[key]
                 native.validate_display_value(value / native.scale_to_native, key)
-    experiment = replace(experiment, execution_approval=seal_execution(
-        experiment, registry, approval_id=execution_approval_id,
-        approved_by=execution_approved_by, mode="FROZEN_PRIOR",
-    ))
+    validate_experiment(experiment, registry)
     task = OptimizationTask(
         task_id="opt-" + (execution_binding.binding_id if execution_binding is not None else frozen.prior_version),
-        approval_id=execution_approval_id,
         case_fingerprint=actual_fingerprint,
         profile_version=model.profile_version,
         prior=prior,
@@ -301,7 +290,7 @@ def compile_frozen_experiment(
             "execution_binding_id": execution_binding.binding_id,
             "execution_binding_digest": execution_binding.binding_digest,
             "solver_policy_binding": execution_binding.solver_policy_binding,
-            "solver_execution_policy": execution_binding.solver_policy_binding.approved_execution_solver_policy,
+            "solver_execution_policy": execution_binding.solver_policy_binding.execution_solver_policy,
             "intent_semantic_digest": execution_binding.intent_semantic_digest} if execution_binding is not None else {}),
     )
     compiled = CompiledPreSimulationExperiment(task, experiment, frozen.prior_version, case_file)
@@ -323,7 +312,7 @@ async def run_frozen_optimization(
         raise FrozenTaskError("Case changed after frozen task compilation")
     metadata = (compiled.experiment.semantic_spec.execution_contract or {}).get("pre_simulation", {})
     if metadata.get("prior_content_sha256") != hashlib.sha256(compiled.task.prior.model_dump_json().encode()).hexdigest():
-        raise FrozenTaskError("Prior changed after compilation; reapproval is required")
+        raise FrozenTaskError("Prior changed after compilation; recompilation is required")
     return await run_resolved_optimization(
         compiled.experiment, output_dir, registry,
         native_runner_factory=native_runner_factory,

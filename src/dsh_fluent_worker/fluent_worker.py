@@ -25,9 +25,7 @@ class FluentJobExecutor:
         if actual_baseline != job.baseline_fingerprint:
             raise ValueError("baseline_fingerprint does not match experiment_spec")
         output_dir = transcript.parent
-        from dsh_fluent.execution_approval import execution_context_from_approval
-        context = execution_context_from_approval(job.execution_approval)
-        runner = FluentExperimentRunner(spec, output_dir, execution_context=context) if context else FluentExperimentRunner(spec, output_dir)
+        runner = FluentExperimentRunner(spec, output_dir)
         warning = None
         await runner.open_session()
         try:

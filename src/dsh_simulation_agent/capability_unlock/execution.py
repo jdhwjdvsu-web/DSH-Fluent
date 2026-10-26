@@ -1,8 +1,7 @@
-"""Development admission/lease around the existing resolved optimizer, never a Runner.
+"""Scientific qualification and budget enforcement around the existing optimizer.
 
 Only a trusted qualification producer may call stage_qualified with compiled objects.
-Neither HTTP nor Agent tools accept a caller's qualification flags or sealed approval.
-This run has no qualified current-model producer output; plans therefore remain absent.
+Neither HTTP nor Agent tools accept a caller's unverified qualification flags.
 """
 import asyncio
 from contextlib import contextmanager
@@ -14,10 +13,10 @@ import threading
 import time
 from uuid import uuid4
 
-from dsh_fluent.execution_approval import execution_payload, seal_execution, require_execution_approval
+from dsh_fluent.execution_validation import execution_payload, validate_experiment
 from dsh_fluent.experiment_orchestrator import run_resolved_optimization
 from dsh_fluent.runner import FluentExperimentRunner, FluentStateUncertainError
-from .authorization import digest, sha, safe_path
+from .resources import digest, sha, safe_path
 
 
 class ExecutionBroker:
@@ -50,7 +49,7 @@ class ExecutionBroker:
                 abs(proc.create_time()-raw['create_time'])>.01 or
                 Path(proc.exe()).resolve()!=Path(raw['python']).resolve() or
                 proc.cmdline()!=raw['command'] or
-                Path(raw['jobs_root']).resolve()!=c.root.parent/'jobs' or
+                Path(raw['jobs_root']).resolve()!=c.root.parent/'jobs-autonomous' or
                 raw['endpoint']!='http://127.0.0.1:'+str(raw['port'])+'/mcp'):
             raise ValueError('DEDICATED_WORKER_IDENTITY_MISMATCH')
         safe_path(c.root.parent,path,exists=True)
@@ -141,85 +140,32 @@ class ExecutionBroker:
                     'model_ready':a['native-basic.json'],'native_marking':a['native-raw.json']}
         return self.stage_qualified(task,experiment,registry,independent_admission=evidence,fixed_points=[point0,candidate])
 
-    def start(self, task, session, grant_id):
+    def start(self, task, session, plan_id):
         with self.lock:
             c = self.controller
-            g = c.grants.check(grant_id,task,session,'trial')
-            if g['payload']['level']!='E':raise ValueError('EXECUTION_GRANT_REQUIRED')
-            self._current(task,g['payload']['contract']['execution_plan'])
-            self._require_execution_lease(task,session,g)
-            if grant_id in self.runs:return dict(self.runs[grant_id])
-            run={'task':task,'session':session,'grant':grant_id,'status':'RUNNING'}
-            self.runs[grant_id]=run;self._save()
+            plan,_,_=self._current(task,plan_id)
+            if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
+            if 'seconds' not in plan:raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
+            if plan_id in self.runs:return dict(self.runs[plan_id])
+            run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING'}
+            self.runs[plan_id]=run;self._save()
             def worker():
                 try:
-                    result=self.dispatch(task,session,grant_id,'campaign-'+grant_id)
+                    result=self.dispatch(task,session,plan_id,'campaign-'+plan_id)
                     run.update(status='FINISHED',result=result)
                 except BaseException as exc:
                     run.update(status='FAILED_REQUIRES_REVIEW',error=str(exc)[:2000])
-                    c.app.state.store.event(task,'ui.execution.failed',{'grant':grant_id,'error':run['error']})
+                    c.app.state.store.event(task,'ui.execution.failed',{'plan':plan_id,'error':run['error']})
                 finally:
                     with self.lock:self._save()
-            threading.Thread(target=worker,name='development-'+grant_id,daemon=True).start()
+            threading.Thread(target=worker,name='development-'+plan_id,daemon=True).start()
             return dict(run)
 
     def stop(self):
-        for grant,run in self.runs.items():
-            if run['status']=='RUNNING':self.controller.grants.revoke(grant,run['task'])
+        for run in self.runs.values():
+            if run['status']=='RUNNING':self.controller.app.state.store.stop(run['task'])
 
-    def _require_execution_lease(self,task,session,grant):
-        native=self.controller.native
-        with native.lock:
-            native._live_lease(task,session)
-            lease=native.lease
-            if (lease['level']!='E' or lease['grant']!=grant['id']
-                    or lease['deadline']!=grant['approved']+grant['payload']['budget']['seconds']):
-                raise ValueError('EXACT_APPROVED_E_LEASE_REQUIRED')
 
-    @contextmanager
-    def approval_lease(self,task,session,grant):
-        """Shared button/chat approval hook, no Job or solver side effect.
-
-        Caller owns Grants.lock; network preflight precedes native.lock. Commit
-        holds native.lock so expiry and approval have a single ordered outcome.
-        """
-        from .tools import verified_lease_authority
-        c=self.controller;contract=grant['payload']['contract']
-        if not {'execution_plan','compiled_payload_sha256','reviews'}<=contract.keys():
-            raise ValueError('QUALIFIED_E_PLAN_AND_LIVE_LEASE_REQUIRED')
-        plan,_,_=self._current(task,contract['execution_plan'])
-        if (plan['session']!=session or grant['payload']['level']!='E'
-                or contract['compiled_payload_sha256']!=plan['sha256']
-                or contract['reviews']!=c.app.state.reviews.current(task)['review_chain_sha256']
-                or grant['payload']['files']!=plan['files']):
-            raise ValueError('E_HANDOFF_CURRENT_PLAN_AND_REVIEWS_REQUIRED')
-        version=c.native.probe_lease(task,session)
-        def guard():
-            authority=verified_lease_authority(c,task,session,grant['id'],'trial')
-            if contract['reviews']!=c.app.state.reviews.current(task)['review_chain_sha256']:
-                raise ValueError('E_LEASE_REVIEW_CHAIN_CHANGED')
-            return authority
-        with c.native.lock:
-            c.native._live_lease(task,session)
-            if c.native.lease_version!=version:raise ValueError('E_HANDOFF_LIVE_LEASE_CHANGED')
-            try:
-                yield
-                current=c.grants.check(grant['id'],task,session,'trial')
-                authority=guard()
-                lease=c.native.bind_live_lease(authority,guard,version=version)
-                c.app.state.store.event(task,'ui.execution.lease_handoff',{'grant':grant['id'],
-                    'plan':plan['id'],'plan_sha256':plan['sha256'],'lease':lease['lease'],'solver_started':False})
-            except BaseException as exc:
-                # A database commit crossing expiry cannot become runnable.
-                # Preserve the approved+revoked row, never erase/reissue it.
-                current=c.grants.get(grant['id'])
-                if not grant['approved'] and current['approved']:
-                    c.grants.revoke(grant['id'],task,session)
-                    c.app.state.store.event(task,'ui.execution.lease_handoff_failed',{
-                        'grant':grant['id'],'error':str(exc)[:500],'approval_compensated_by_revocation':True,
-                        'solver_started':False})
-                    c.native.close()
-                raise
 
     @staticmethod
     def fixed_pair(experiment, points):
@@ -262,8 +208,6 @@ class ExecutionBroker:
         case = safe_path(c.workspace, spec.connection.connect_kwargs['case_file_name'], exists=True)
         if case != Path(resources['case']).resolve() or sha(case) != spec.connection.baseline_sha256:
             raise ValueError('EXECUTION_MODEL_BINDING_MISMATCH')
-        if experiment.execution_approval is not None:
-            raise ValueError('OLD_EXECUTION_APPROVAL_REJECTED')
         basic=bool(spec.parameters) and all((p.native_control or {}).get('qualification',{}).get('policy')=='FLUENT_NATIVE_BASIC.v1' for p in spec.parameters)
         if spec.connection.job_endpoint and (not basic or spec.connection.job_endpoint!=self._worker_endpoint()):
             raise ValueError('DEDICATED_SOURCE_BOUND_WORKER_REQUIRED')
@@ -275,7 +219,7 @@ class ExecutionBroker:
             raise ValueError('EXPLICIT_OWNED_SESSION_AND_CLEANUP_REQUIRED')
         kwargs = spec.connection.connect_kwargs
         if kwargs.get('processor_count') != 2 or kwargs.get('product_version') != '26.1':
-            raise ValueError('APPROVED_DEVELOPMENT_RESOURCE_CLASS_REQUIRED')
+            raise ValueError('QUALIFIED_DEVELOPMENT_RESOURCE_CLASS_REQUIRED')
         # A compiler may not widen launch scope through arbitrary kwargs, remote server
         # information, or a journal, even when the numerical spec itself is valid.
         if set(kwargs) - {'case_file_name','dimension','precision','processor_count',
@@ -317,7 +261,7 @@ class ExecutionBroker:
                 'evaluations':2 if pair else trials+1,'trial_limit':2 if pair else trials,'verification_limit':0 if pair else 1,
                 'iterations':(2 if pair else trials+1)*spec.solver.iterations,
                 'execution_kind':'FIXED_BASELINE_CANDIDATE' if pair else 'OPTIMIZATION_WITH_VERIFICATION',
-                'code':c.code_identity(),'status':'QUALIFIED_NOT_APPROVED'}
+                'code':c.code_identity(),'status':'QUALIFIED'}
         self.plans[identifier] = (plan, experiment, registry)
         c.app.state.store.event(task,'ui.execution.qualified',plan)
         return plan
@@ -363,62 +307,38 @@ class ExecutionBroker:
     def prepare(self, task, identifier, seconds):
         plan, experiment, registry = self._current(task,identifier)
         c = self.controller
-        state = c.app.state.reviews.current(task)
-        if any(state['stages'][s]['status']!='REVIEWED' for s in ('prior','mapping')):
-            raise ValueError('PRIOR_AND_MAPPING_REVIEW_REQUIRED')
-        draft = state['stages']['execution']['draft']
-        if not draft or state['stages']['execution']['status']=='STALE':
-            raise ValueError('CURRENT_EXECUTION_REVIEW_REQUIRED')
-        if draft['payload']['content'].get('blockers'):
-            raise ValueError('EXECUTION_DRAFT_HAS_BLOCKERS')
-        if type(seconds) is not int or not 1 <= seconds <= 14400:
+        if type(seconds) is not int or not 1<=seconds<=14400:
             raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
-        contract = {'case':experiment.native_spec.connection.baseline_sha256,
-                    'data':c.resources(task).get('data'), 'mapping':plan['payload']['resolved_task'],
-                    'objective':plan['payload']['native_spec']['objective'],
-                    'gate':plan['payload']['gate_version'],'solver':plan['payload']['native_spec']['solver'],
-                    'reviews':state['review_chain_sha256'],'verification':{'limit':plan['verification_limit'],'included_in_budget':True},
-                    'execution_plan':identifier,'compiled_payload_sha256':plan['sha256'],
-                    'evaluation_limit':plan['evaluations'],'full_execution_payload':plan['payload'],
-                    'stop_on_failure':True,'independent_qualification_files':plan['files']}
-        return c.grants.prepare(task,plan['session'],'E',plan['files'],['trial','verification'] if plan['verification_limit'] else ['trial'],
-            {'operations':1,'seconds':seconds,'iterations':plan['iterations']},contract=contract)
+        if seconds<experiment.resolved_task.task.termination.max_wall_time_seconds:
+            raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL')
+        plan['seconds']=seconds
+        return self.public_plan(plan)
 
-    def dispatch(self, task, session, grant_id, call_id):
+    def dispatch(self, task, session, plan_id, call_id):
         c = self.controller
-        grant = c.grants.check(grant_id,task,session,'trial')
-        contract = grant['payload']['contract']
-        plan, experiment, registry = self._current(task,contract['execution_plan'])
-        if (contract['compiled_payload_sha256'] != plan['sha256'] or
-                contract['reviews'] != c.app.state.reviews.current(task)['review_chain_sha256']):
-            raise ValueError('EXECUTION_PLAN_OR_REVIEWS_CHANGED')
-        # Only the external human approval recorded by Grants can reach this seal.
-        approval = seal_execution(experiment,registry,approval_id=grant_id,
-                                  approved_by=grant['actor'],mode='V3_APPROVED')
-        approved = replace(experiment,execution_approval=approval)
-        require_execution_approval(approved,registry)
-        output = c.task_output(task,grant_id)/'campaign'
+        plan, experiment, registry = self._current(task,plan_id)
+        if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
+        validate_experiment(experiment,registry)
+        output = c.task_output(task,plan_id)/'campaign'
         def action():
             if output.exists():raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
             output.mkdir()
-            remaining = grant['approved']+grant['payload']['budget']['seconds']-time.time()
+            remaining=plan['seconds']
+            deadline=time.monotonic()+remaining
             if remaining <= 0:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
-            # Approval already atomically transferred the existing live lease.
-            # Dispatch may neither revive it nor restart its approved clock.
-            self._require_execution_lease(task,session,grant)
+            c.native.reserve_runtime(remaining)
+            # The validated campaign has a finite monotonic deadline.
             state = {'trials':0,'verification':0,'failed':False,'names':set()}
             def guard():
-                c.grants.check(grant_id,task,session,'trial')
                 if c.app.state.store.task(task)['stopped'] or state['failed']:
                     raise FluentStateUncertainError('Execution stopped after task stop or failure')
-                if c.app.state.reviews.current(task)['review_chain_sha256'] != contract['reviews']:
-                    raise FluentStateUncertainError('Review chain changed; new approval required')
-                require_execution_approval(approved,registry)
+                if time.monotonic()>=deadline:raise FluentStateUncertainError('EXECUTION_TIME_BUDGET_EXHAUSTED')
+                validate_experiment(experiment,registry)
             def factory(spec,path):
                 from dsh_fluent.controller import FluentJobController
-                inner = FluentJobController(spec,path,campaign_spec=approved.semantic_spec,
-                    execution_context=(approved,registry)) if spec.connection.job_endpoint else FluentExperimentRunner(spec,path,execution_context=(approved,registry))
-                class Lease:
+                inner = FluentJobController(spec,path,campaign_spec=experiment.semantic_spec,
+                    execution_context=(experiment,registry)) if spec.connection.job_endpoint else FluentExperimentRunner(spec,path,execution_context=(experiment,registry))
+                class BudgetedRunner:
                     async def open_session(self):guard();return await inner.open_session()
                     async def close_session(self):return await inner.close_session()
                     async def evaluate_point(self,parameters,*,name,artifact_stem=None):
@@ -429,7 +349,7 @@ class ExecutionBroker:
                             state['failed']=True
                             raise FluentStateUncertainError('Trial/verification budget exhausted; no retry')
                         state[kind]+=1;state['names'].add(name)
-                        c.app.state.store.event(task,'ui.execution.submitted',{'grant':grant_id,'name':name,
+                        c.app.state.store.event(task,'ui.execution.submitted',{'plan':plan_id,'name':name,
                             'parameters':parameters,'kind':kind,'iteration_limit':spec.solver.iterations})
                         try:
                             value=await inner.evaluate_point(parameters,name=name,artifact_stem=artifact_stem)
@@ -450,14 +370,14 @@ class ExecutionBroker:
                             state['failed']=True
                             raise
                     def __getattr__(self,name):return getattr(inner,name)
-                return Lease()
+                return BudgetedRunner()
             try:
                 if plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
-                    result=asyncio.run(self._run_fixed_pair(approved,output,registry,plan['payload']['fixed_points'],factory))
+                    result=asyncio.run(self._run_fixed_pair(experiment,output,registry,plan['payload']['fixed_points'],factory))
                 else:
-                    result=asyncio.run(run_resolved_optimization(approved,output,registry,native_runner_factory=factory))
+                    result=asyncio.run(run_resolved_optimization(experiment,output,registry,native_runner_factory=factory))
                 (output/'development-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
-                c.app.state.store.event(task,'ui.execution.finished',{'grant':grant_id,'output':str(output),
+                c.app.state.store.event(task,'ui.execution.finished',{'plan':plan_id,'output':str(output),
                     'best_status':result.get('best_status'),'solver_completed':True})
                 # The complete native arrays remain in the persistent Job/results,
                 # not in the model's context window or the event projection.
@@ -467,27 +387,26 @@ class ExecutionBroker:
                 return {'output':str(output),'summary':summary}
             finally:c.native.close()
         # Reserve the whole campaign including independent verification before any solve.
-        return c.grants.execute(grant_id,task,session,'trial',call_id,{'plan':plan['sha256']},action,
-                                iterations=plan['iterations'])
+        return c.operations.execute(task,call_id,'trial',{'plan':plan['sha256']},action,
+            iterations=plan['iterations'],iteration_limit=plan['iterations'])
 
     @staticmethod
     async def _run_fixed_pair(experiment, output, registry, points, factory):
         """Use the existing semantic adapter/Runner/Gate for exactly two points.
 
         No optimizer, independent re-solve or automatic retry. A failed baseline
-        prevents candidate execution. This entry is reached only by the bound
-        server approval/lease above, not by accepting an Agent's PASS flag.
+        prevents candidate execution. The prepared plan must pass independent
+        scientific qualification before this entry is reached.
         """
         from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
         from dsh_fluent.validity import evaluate_result_gate
         from dsh_fluent.history import atomic_json
-        approval=require_execution_approval(experiment,registry)
+        validate_experiment(experiment,registry)
         checked=ExecutionBroker.fixed_pair(experiment,[p['parameters'] for p in points])
         if points!=checked:raise ValueError('FIXED_POINT_IDENTITIES_CHANGED')
-        atomic_json(output/'execution_approval.json',approval.model_dump(mode='json'))
         atomic_json(output/'fixed-points.json',points)
         runner=MappingRunnerAdapter(experiment.semantic_spec,output,native_spec=experiment.native_spec,
-            resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory,execution_approval=approval)
+            resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         records=[]
         try:
             await runner.open_session()

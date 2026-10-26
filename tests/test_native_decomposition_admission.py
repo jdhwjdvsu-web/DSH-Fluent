@@ -77,7 +77,7 @@ def test_combined_admission_needs_server_registry_and_rechecks_contents(tmp_path
         pq.admit(folder,allowed_root=tmp_path,profile=profile,task_id=a['task_id'])
     admitted=pq.admit(folder,allowed_root=tmp_path,profile=profile,task_id=a['task_id'],trusted_native_receipts=registry)
     assert admitted['adapter']['qualification']['geometry_rule_version']==pw.NATIVE_DECOMPOSITION_RULE_VERSION
-    assert admitted['cfd_authorized_by_qualification'] is False
+    assert admitted['solver_executed_by_qualification'] is False
     (folder/'native_tagging.json').write_text('{}')
     with pytest.raises(ValueError):
         pq.admit(folder,allowed_root=tmp_path,profile=profile,task_id=a['task_id'],trusted_native_receipts=registry)

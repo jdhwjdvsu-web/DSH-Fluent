@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from test_m3_report_fidelity import owned
 from dsh_fluent.pre_simulation.native_hole_tags import join_native_tagged_faces,position_native_decomposition
-from dsh_simulation_agent.capability_unlock.authorization import sha
+from dsh_simulation_agent.capability_unlock.resources import sha
 
 @pytest.fixture
 def data():
@@ -38,7 +38,7 @@ def test_geometry_join_not_native_row_order_and_complete_35_hole_proof(data):
     proof=position_native_decomposition(holes,sides,context=dict(source_api='OFFLINE_ONLY',
         runtime_generation='OFFLINE',case_digest='a'*64,export_digest='b'*64))
     assert all(x['verified_holes']==35 for x in proof['sides'].values())
-    assert not proof['cfd_authorized']
+    assert not proof['solver_executed']
 
 @pytest.mark.parametrize('mutation',['wrong_wall','missing_values','wrong_sign','nan','bool_tag','field_name',
     'bad_indices','duplicate_native_face','moved_vertex','duplicate_case_vertex','case_range','bad_normal','centroid'])
@@ -96,4 +96,4 @@ with h5py.File(sys.argv[1],"w") as h:
     record=json.loads(Path(result['association_path']).read_text())
     assert record['sides']['injection']['source_face_range_1based']==[1,36]
     assert record['sides']['extraction']['source_face_range_1based']==[37,72]
-    assert not result['cfd_authorized']
+    assert not result['solver_executed']

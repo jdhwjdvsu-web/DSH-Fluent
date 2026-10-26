@@ -86,7 +86,7 @@ def inspect_candidate(solver, role=ROLE):
               'baseline_value': value, 'native_metadata': metadata,
               'range_status': 'NATIVE_BOUNDED' if metadata.get('min') is not None and metadata.get('max') is not None else 'UNKNOWN',
               'protected_configuration': protected, 'protected_sha256': digest(protected),
-              'solver_iterations': 0, 'cfd_authorized': False,
+              'solver_iterations': 0, 'solver_executed': False,
               'direct_identity_proven': False}
     result['candidate_snapshot_sha256'] = digest(result)
     return result
@@ -110,7 +110,7 @@ def qualify_single_value(solver, *, role, value, expected_snapshot_sha256):
         raise ValueError('Protected physical/method/monitor configuration changed')
     return {'status': 'NATIVE_ACCEPTED_SINGLE_VALUE', 'role': role, 'approved_value': value,
             'before': before, 'after': after, 'native_range_status': before['range_status'],
-            'cfd_authorized': False, 'solver_iterations': 0,
+            'solver_executed': False, 'solver_iterations': 0,
             'baseline_recovery': 'NOT_PROVEN_REQUIRES_NEW_OWNED_SOURCE_CASE_LOAD'}
 
 
@@ -120,4 +120,4 @@ def verify_reloaded_baseline(original, restored):
         raise ValueError('Source Case reload did not restore candidate and protected configuration')
     return {'passed': True, 'method': 'new_owned_source_case_load',
             'restored_value': restored['baseline_value'], 'solver_iterations': 0,
-            'cfd_authorized': False, 'native_range_status': restored['range_status']}
+            'solver_executed': False, 'native_range_status': restored['range_status']}

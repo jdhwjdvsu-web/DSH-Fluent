@@ -5,7 +5,7 @@ export type DraftContent = {summary:string;mode?:string;physical_facts?:string[]
 export type Draft = {version:number;sha:string;payload:{content:DraftContent;evidence_event_ids:number[];trust:string;native_readback:string;formal_frozen_prior:boolean}};
 export type Review = {id:string;stage:Stage;draft_sha:string;decision:string;feedback:string;created_at?:string};
 export type EventRow = {id:number;kind:string;payload:any;created_at:string};
-export type Projection = {capability?:{grants:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;review:Review|null;status:string}>;reviews:Review[];messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
+export type Projection = {capability?:{native:any;execution_plans:any[];execution_runs:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;status:string}>;messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
 export type History = {jobs:any[];comparison:any;source:string;current_task_jobs:number};
 
 let human='';
@@ -76,9 +76,7 @@ export function connectEvents(task:string,onRows:(rows:EventRow[])=>void,onConne
 
 export function visibleText(e:EventRow){
   if(e.kind==='ui.approval_notification')return e.payload.text;
-  if(e.kind==='ui.approval')return `服务端审批已记录：${e.payload.category} · ${e.payload.decision==='accept'?'通过':'要求修改'}\n目标：${e.payload.target_id}\n来源：${e.payload.source==='chat'?'用户聊天':'用户按钮'}。未自动启动求解。`;
   if(e.kind==='ui.approval_clarification')return e.payload.message+'\n'+(e.payload.pending||[]).map((p:any)=>`${p.category}：${p.id}`).join('\n');
-  if(e.kind==='ui.approval_failed')return '审批未生效：'+e.payload.code;
   if(e.kind!=='session.event' || e.payload.type!=='assistant/message')return '';
   return (e.payload.data?.message?.content||[]).filter((b:any)=>b.type==='text').map((b:any)=>b.text||'').join('\n');
 }

@@ -88,7 +88,7 @@ class Store:
                     raise ValueError("IDEMPOTENCY_CONFLICT")
                 return dict(existing), False
             db.execute("INSERT INTO messages VALUES (?,?,?,'queued',NULL,NULL)", (message_id, task_id, text))
-        self.event(task_id, "user.message" if source=='human' else 'ui.approval_notification',
+        self.event(task_id, "user.message" if source=='human' else 'ui.system_notification',
                    {"message_id": message_id, "text": text, "source": source})
         return self.get_message(message_id), True
 

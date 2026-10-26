@@ -42,12 +42,9 @@ def test_case_only_task_resource_binding_and_no_implicit_native_authority(dev):
     models=c.get('/api/ui/models').json()['models'];state=c.get('/api/ui/development',params={'model_id':mid}).json()
     assert state['model']==models[0]
     assert not models[0]['loaded'] and models[0]['resources']['case']['sha256']==hashlib.sha256(HDF).hexdigest()
-    prepared=c.post(f"/api/ui/tasks/{task['id']}/capability/grants",headers=h,json={
-        'level':'R','operations':['connect','research','inspect'],'budget':{'operations':10,'seconds':60,'iterations':0}})
-    assert prepared.status_code==200,prepared.text
-    grant=prepared.json();assert grant['status']=='AWAITING_APPROVAL'
-    rejected=c.post(f"/api/ui/tasks/{task['id']}/capability/connect/{grant['id']}",headers=h)
-    assert rejected.status_code==409 and 'CURRENT_APPROVAL_REQUIRED' in rejected.text
+    paths={r.path for r in app.routes if hasattr(r,'path')}
+    assert not any('/capability/grants' in p for p in paths)
+    assert '/api/ui/tasks/{task}/capability/connect' in paths
     assert app.state.capability.native.proc is None and app.state.bridges=={}
 
 

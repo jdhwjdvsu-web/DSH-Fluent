@@ -299,9 +299,9 @@ class EffusionParameterBinding:
 def prior_admission(*, binding, objective, feasible_source, profile_verified, features_available, evidence_frozen):
     """No UserIntent defaults are allowed to manufacture a formal objective."""
     reasons = []
-    if not objective or not all(objective.get(k) for k in ("metric", "direction", "surface", "unit", "approval")) or objective.get("direction") not in ("minimize", "maximize"):
+    if not objective or not all(objective.get(k) for k in ("metric", "direction", "surface", "unit")) or objective.get("direction") not in ("minimize", "maximize"):
         reasons.append("OBJECTIVE_CONFIRMATION_REQUIRED")
-    if (not feasible_source or not feasible_source.get("approval") or not feasible_source.get("provenance")
+    if (not feasible_source or not feasible_source.get("provenance")
             or feasible_source.get("unit") != "deg" or feasible_source.get("origin") in ("reference_files", "llm")):
         reasons.append("FEASIBLE_RANGE_CONFIRMATION_REQUIRED")
     else:

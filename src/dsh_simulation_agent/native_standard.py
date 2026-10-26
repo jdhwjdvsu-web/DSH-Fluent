@@ -75,7 +75,7 @@ def install(app, control, owned):
         bridge=app.state.bridges.get(task)
         return {'pending':pending(task),'questions':list(bridge.native_questions.values()) if bridge else [],'channel':'NATIVE_APPROVAL_REQUEST_WATERFALL','profile':'simulation-agent-native-development-v1','fixture':bool(getattr(app.state,'native_offline',False)),
                 'tool_names':bridge.native_ready.get('tool_names',[]) if bridge else [],'cwd':bridge.native_ready.get('cwd') if bridge else None,
-                'permission_mode':bridge.native_policy if bridge else 'workspace-write','windows_enforcement':'partial','read_isolation':'APPCONTAINER_PRIVATE_WORKSPACE_PLUS_NATIVE_PATH_GUARD','engineering_approval':'SEPARATE_R_D_E'}
+                'permission_mode':bridge.native_policy if bridge else 'workspace-write','windows_enforcement':'partial','read_isolation':'APPCONTAINER_PRIVATE_WORKSPACE_PLUS_NATIVE_PATH_GUARD','engineering_validation':'NATIVE_GATE_AND_COMPUTE_BUDGET'}
 
     @app.post('/api/ui/tasks/{task}/native/answer')
     async def respond(task:str,body:Answer,request:Request):

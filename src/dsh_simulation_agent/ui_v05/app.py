@@ -31,44 +31,10 @@ class CreateTask(Strict):
     goal: str = Field(min_length=1, max_length=6000)
 
 
-class Review(Strict):
-    review_id: str = Field(pattern=r'^[a-zA-Z0-9-]{8,100}$')
-    stage: Literal['prior', 'mapping']
-    draft_sha: str = Field(pattern=r'^[a-f0-9]{64}$')
-    decision: Literal['accept', 'revise']
-    feedback: str = Field(max_length=4000)
 
 
-class Approval(Strict):
-    fingerprint: str = Field(pattern=r'^[a-f0-9]{64}$')
-    approved_by: str = Field(min_length=1, max_length=120)
 
 
-class ReviewedP2(P2Service):
-    def payload(self, task_id, session_id, version, parameters):
-        value = super().payload(task_id, session_id, version, parameters)
-        state = self.reviews.current(task_id)
-        model = self.reviews.catalog.get(state['binding']['model_id'])
-        if model['case_sha256'] != value['case_sha256'] or model['data_sha256'] != value['data_sha256']:
-            raise P2Error('PLAN_MODEL_IDENTITY_MISMATCH')
-        for name in ('prior', 'mapping'):
-            if state['stages'][name]['status'] != 'REVIEWED':
-                raise P2Error('CURRENT_PRIOR_AND_MAPPING_REVIEWS_REQUIRED')
-        draft = state['stages']['execution']['draft']
-        if not draft or state['stages']['execution']['status'] == 'STALE':
-            raise P2Error('CURRENT_EXECUTION_DRAFT_REQUIRED')
-        # Only an explicitly proposed fixed baseline can be translated to the existing executor.
-        content = draft['payload']['content']
-        objective = content.get('objective', {})
-        if any(objective.get(k) != value['objective'][k] for k in ('report', 'unit', 'direction')):
-            raise P2Error('DRAFT_OBJECTIVE_NOT_SUPPORTED_BY_P2_EXECUTOR')
-        if content.get('execution_parameters') != value['parameters']:
-            raise P2Error('DRAFT_PARAMETERS_NOT_EXACT_FIXED_BASELINE')
-        value['ui_review_chain_sha256'] = state['review_chain_sha256']
-        value['ui_model_binding_sha256'] = state['binding']['binding_sha256']
-        value['ui_code_sha256'] = self.ui_code_sha256
-        value['ui_execution_scope'] = 'FIXED_P2_BASELINE_ONLY_NO_OPTIMIZATION'
-        return value
 
 
 def create_app(root, workspace, evidence, port=8797, *, development=False, native_standard=False, offline_fixture=False):
@@ -117,7 +83,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     app.title = 'DSH-Fluent v0.5.0-preview'
     app.state.route.update(effective_profile='simulation-agent-development' if development else 'simulation-agent-ui-v05', ui_code_sha256=code,
                            dependency_security_sha256=sha(tools.dependency_security_manifest),
-                           permissions='SCOPED_DEVELOPMENT_R_D_E' if development else 'READ_ONLY_ENGINEERING_AND_ADVISORY_DRAFTS', P26='NOT_RELEASED_EVIDENCE_EXCEPTION')
+                           permissions='TASK_EXPERIMENT_COPIES' if development else 'READ_ONLY_ENGINEERING_AND_ADVISORY_DRAFTS', P26='NOT_RELEASED_EVIDENCE_EXCEPTION')
     if native_standard:
         app.state.route.update(native_standard=True,offline_fixture=offline_fixture,effective_profile='simulation-agent-native-development-v1',permissions='NATIVE_WORKSPACE_WRITE_WITH_SEPARATE_ENGINEERING_GATES')
         app.state.native_offline=offline_fixture
@@ -130,9 +96,6 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     create_lock = asyncio.Lock()
     spec_path = workspace / 'execution-spec.json'
     service = None
-    if spec_path.exists():
-        service = ReviewedP2(root, workspace / 'execution', spec_path, workspace / 'never-authorized-preflight.json')
-        service.reviews, service.ui_code_sha256 = reviews, code
     app.state.p2 = service
     security.install(app)
 
@@ -166,7 +129,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     async def bootstrap(request: Request):
         return {'human_control': security.csrf(request), 'route': app.state.route,
                 'credential_available': bool(os.environ.get('DSH_FLUENT_API_KEY')),
-                'production': 'NOT_SWITCHED', 'execution_enabled': False, 'development': development,
+                'production': 'NOT_SWITCHED', 'execution_enabled': development, 'development': development,
                 'context_capacity': 'PROVIDER_NOT_VERIFIED', 'output_meter': 'NOT_VERIFIED',
                 'native_compaction': 'P25_NATIVE_PATCH_REUSED', 'P5': 'NOT_VERIFIED',
                 'P26': 'NOT_RELEASED_EVIDENCE_EXCEPTION','native_standard':native_standard,'offline_fixture':offline_fixture}
@@ -251,37 +214,8 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
             state['capability'] = controller.status(task_id)
         return {'task': app.state.store.task(task_id), **state, 'plans': plans}
 
-    @app.post('/api/ui/tasks/{task_id}/reviews')
-    async def review(task_id: str, body: Review, request: Request):
-        control(request)
-        owned(task_id)
-        if controller:
-            result=app.state.human_approvals.review_button(task_id, security.owner(request), body)
-            await app.state.continue_approval(task_id,result)
-            return result
-        return reviews.review(task_id, body.review_id, body.stage, body.draft_sha, body.decision, body.feedback)
 
-    @app.post('/api/ui/tasks/{task_id}/plans')
-    async def propose(task_id: str, request: Request):
-        control(request)
-        task = owned(task_id)
-        if service is None:
-            raise P2Error('PREVIEW_EXECUTION_NOT_CONFIGURED')
-        result = service.propose(task_id, task['session_id'])
-        app.state.store.event(task_id, 'plan.proposed', result)
-        return result
 
-    @app.post('/api/ui/plans/{plan_id}/approve')
-    @app.post('/api/ui/plans/{plan_id}/submit')
-    async def disabled_execution(plan_id: str, body: Approval, request: Request):
-        control(request)
-        raise P2Error('PREVIEW_EXECUTION_DISABLED')
-
-    @app.post('/api/ui/tasks/{task_id}/execute')
-    async def execute(task_id: str, request: Request):
-        control(request)
-        owned(task_id)
-        raise P2Error('HUMAN_APPROVAL_REQUIRED_UI_STAGE_EXECUTION_DISABLED')
 
     @app.get('/api/ui/history')
     async def history():

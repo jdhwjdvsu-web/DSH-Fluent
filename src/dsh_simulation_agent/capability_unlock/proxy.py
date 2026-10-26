@@ -18,7 +18,7 @@ class Node:
     def __call__(self,**kwargs):
         if self.path!='solver.settings.setup.boundary_conditions.perforated_wall.read_input_file' or set(kwargs)!={'file_name'}:
             raise ValueError('HOST_COMMAND_NOT_ALLOWED')
-        from .authorization import safe_path
+        from .resources import safe_path
         safe_path(self.native.workspace,kwargs['file_name'],exists=True)
         return self.native.host('import json\n'+self.path+'(file_name='+repr(kwargs['file_name'])+')\nprint("UNLOCK_RESULT=true")\n',mutates=True)
 

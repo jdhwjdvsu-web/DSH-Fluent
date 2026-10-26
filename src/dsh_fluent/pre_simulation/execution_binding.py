@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import ConfigDict, Field
 
 from ..controlled_load_attestation import AttestationValidator
-from ..execution_approval import digest, require_execution_approval
+from ..execution_validation import digest, validate_experiment
 from ..profile_store import case_sha256
 from ..task_schema import SimulationTaskObject
 from .execution_inputs import FrozenExperimentInputs, snapshot_execution_inputs
@@ -28,11 +28,8 @@ class ExecutionBinding(StrictContract):
     created_at: str
     frozen_prior_id: str
     frozen_prior_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    execution_approval_id: str = Field(min_length=1)
-    approved_by: str = Field(min_length=1)
-    approval_status: Literal["APPROVED", "DRAFT"]
     execution_binding_status: Literal["READY", "DRAFT"]
-    approved_execution_task: SimulationTaskObject
+    execution_task: SimulationTaskObject
     execution_inputs: FrozenExperimentInputs
     solver_policy_binding: SolverPolicyBinding
     solver_execution_policy_digest: str
@@ -169,8 +166,6 @@ def _live_identity(frozen, model, case_file, endpoint, status, execution_context
 
 def _check_versions(frozen, model, registry):
     from .validation import PriorValidator
-    if frozen.approval_status != "APPROVED" or not frozen.approval_id.strip():
-        raise PermissionError("Planning prior is not approved")
     prior, preset, stored, routes, snapshot = _contracts(frozen)
     if model.profile_version != frozen.profile_version:
         raise PermissionError("ModelProfile version changed")
@@ -189,12 +184,8 @@ def _check_versions(frozen, model, registry):
 
 
 def create_execution_binding(frozen, model, registry, approved_task, template, endpoint, case_file, *,
-                             session_status, execution_approval_id, approved_by, solver_policy_binding, input_sources=None,
+                             session_status, solver_policy_binding, input_sources=None,
                              execution_context_guard=None):
-    if not execution_approval_id.strip() or not approved_by.strip():
-        raise PermissionError("Explicit execution approval identity is required")
-    if frozen.approval_status != "APPROVED":
-        raise PermissionError("Planning prior is not approved")
     frozen.payload()  # Verify original payload digest, never re-freeze it.
     proof = _live_identity(frozen, model, case_file, endpoint, session_status, execution_context_guard)
     mappings = _check_versions(frozen, model, registry)
@@ -204,9 +195,8 @@ def create_execution_binding(frozen, model, registry, approved_task, template, e
     fields = dict(
         binding_id="binding-" + uuid4().hex, binding_version=2, created_at=datetime.now(timezone.utc).isoformat(),
         frozen_prior_id=frozen.prior_version, frozen_prior_digest=frozen.payload_sha256,
-        execution_approval_id=execution_approval_id, approved_by=approved_by,
-        approval_status="APPROVED", execution_binding_status="READY",
-        approved_execution_task=approved_task.model_dump(mode="json"), execution_inputs=inputs.model_dump(mode="json"),
+        execution_binding_status="READY",
+        execution_task=approved_task.model_dump(mode="json"), execution_inputs=inputs.model_dump(mode="json"),
         solver_policy_binding=solver_policy_binding.model_dump(mode="json"),
         solver_execution_policy_digest=solver_policy_binding.execution_solver_policy_digest,
         source_user_intent_id=source.intent_id, execution_user_intent_id=execution.intent_id,
@@ -225,10 +215,7 @@ def validate_execution_binding(binding, frozen, model, registry, endpoint, case_
     fields = binding.model_dump(mode="json", exclude={"binding_digest"})
     if digest(fields) != binding.binding_digest:
         raise PermissionError("ExecutionBinding digest mismatch")
-    if binding.approval_status != "APPROVED" or binding.execution_binding_status != "READY" or (
-        not binding.execution_approval_id.strip() or not binding.approved_by.strip()
-    ):
-        raise PermissionError("ExecutionBinding is not approved/READY")
+    if binding.execution_binding_status!="READY":raise ValueError("Execution binding not READY")
     frozen.payload()
     if binding.frozen_prior_id != frozen.prior_version or binding.frozen_prior_digest != frozen.payload_sha256:
         raise PermissionError("ExecutionBinding references a different Frozen Prior")
@@ -241,13 +228,13 @@ def validate_execution_binding(binding, frozen, model, registry, endpoint, case_
         binding.mapping_registry_version != MAPPING_REGISTRY_VERSION or binding.endpoint_reference != endpoint or
         binding.mapping_references != mappings):
         raise PermissionError("ExecutionBinding version/endpoint/mapping mismatch")
-    expected = build_execution_inputs(frozen, binding.approved_execution_task, binding.execution_inputs.template,
+    expected = build_execution_inputs(frozen, binding.execution_task, binding.execution_inputs.template,
                                      registry, endpoint, case_file, model=model, solver_policy_binding=binding.solver_policy_binding)
     if binding.solver_execution_policy_digest != binding.solver_policy_binding.execution_solver_policy_digest:
         raise PermissionError("ExecutionBinding solver policy digest mismatch")
     if binding.execution_inputs != expected:
         raise PermissionError("ExecutionBinding execution inputs changed")
-    source, execution, left, right = semantic_pair(frozen, binding.approved_execution_task,
+    source, execution, left, right = semantic_pair(frozen, binding.execution_task,
                                                   binding.execution_inputs.v3_task, registry)
     if (binding.source_user_intent_id != source.intent_id or binding.execution_user_intent_id != execution.intent_id
             or binding.intent_semantic_digest != digest(left)
@@ -262,9 +249,9 @@ def validate_execution_task(compiled, binding, frozen, model, registry, *, sessi
     """Postcompile validation without Study, Runner, or solver creation."""
     result = validate_execution_binding(binding, frozen, model, registry,
         binding.endpoint_reference, compiled.case_file, session_status=session_status, execution_context_guard=execution_context_guard)
-    approval = require_execution_approval(compiled.experiment, registry)
+    payload = validate_experiment(compiled.experiment, registry)
     prior, _, _, _, _ = _contracts(frozen)
-    policy = binding.solver_policy_binding.approved_execution_solver_policy
+    policy = binding.solver_policy_binding.execution_solver_policy
     preset = execution_preset_from_policy(policy, model.profile_version)
     task = compiled.task
     if (task.prior != prior or task.solver_preset != preset or task.solver_policy_binding != binding.solver_policy_binding
@@ -272,7 +259,7 @@ def validate_execution_task(compiled, binding, frozen, model, registry, *, sessi
             or task.frozen_prior_digest != frozen.payload_sha256 or task.execution_binding_id != binding.binding_id
             or task.execution_binding_digest != binding.binding_digest
             or task.intent_semantic_digest != binding.intent_semantic_digest
-            or task.approval_id != binding.execution_approval_id or approval.approval_id != binding.execution_approval_id):
+):
         raise PermissionError("Compiled task lost planning/binding provenance")
     semantic = compiled.experiment.semantic_spec
     expected = binding.execution_inputs.v3_task
@@ -324,5 +311,5 @@ def validate_execution_task(compiled, binding, frozen, model, registry, *, sessi
     if actual_mappings != [r["mapping_spec"] for r in binding.mapping_references]:
         raise PermissionError("Compiled mapping differs from binding")
     result.update(task_digest=digest(task.model_dump(mode="json")), frozen_prior_digest=frozen.payload_sha256,
-                  task_id=task.task_id, execution_approval_digest=approval.payload_sha256)
+                  task_id=task.task_id, execution_payload_digest=digest(payload))
     return result

@@ -1,6 +1,6 @@
-"""Reconcile planning metadata with an independently approved execution policy.
+"""Reconcile planning metadata with an independently validated execution policy.
 
-Checksums identify artifacts; human approval remains the existing V3 trust boundary.
+Checksums identify artifacts; current model, solver, Gate and budget validation remain mandatory.
 No planner, LLM, solver, or optimizer is invoked here.
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 from ..directive import OptimizationDirective
-from ..execution_approval import digest
+from ..execution_validation import digest
 from ..planning import canonical_sha256
 from ..task_schema import SimulationTaskObject
 from .schema import SolverExecutionPolicy, SolverPolicyBinding, SolverPreset, SolverPresetScope
@@ -22,19 +22,14 @@ def physics_reference(model):
         "materials", "fluid_zones", "solid_zones")}
 
 
-def approved_execution_policy(approval, model, template):
+def execution_policy(configuration, model, template):
     """Read the sealed V3 policy, including thermal/residual/verification guards."""
-    payload = approval["payload"]
-    if canonical_sha256(payload) != approval["fingerprint"]:
-        raise PermissionError("Execution approval payload digest mismatch")
-    directive = OptimizationDirective.from_dict(approval["directive"])
-    directive.assert_approved()
-    if (not directive.approved or directive.action == "stop" or not approval.get("approved_at")
-            or not approval.get("approved_by") or directive.approved_by != approval["approved_by"]
-            or directive.approved_at != approval["approved_at"]):
-        raise PermissionError("Execution policy requires a consistent approved V3 record")
+    payload = configuration["payload"]
+    if canonical_sha256(payload) != configuration["fingerprint"]:
+        raise PermissionError("Execution configuration payload digest mismatch")
+    directive = OptimizationDirective.from_dict(configuration["directive"])
     if payload["model"]["case_sha256"] != model.case_fingerprint:
-        raise PermissionError("PHYSICS_MODEL_CONFLICT: execution approval Case differs")
+        raise PermissionError("PHYSICS_MODEL_CONFLICT: execution configuration Case differs")
     resolved = payload["agent_v3"]["resolved_task"]
     if not resolved.get("executable") or resolved.get("validation_errors"):
         raise PermissionError("Approved V3 task is not executable")
@@ -42,12 +37,12 @@ def approved_execution_policy(approval, model, template):
         raise PermissionError("Approved execution solver policy must be explicit, not defaults")
     task = SimulationTaskObject.model_validate(resolved["task"])
     if directive.objective != task.objective.model_dump(mode="json"):
-        raise PermissionError("OPTIMIZATION_SEMANTIC_CONFLICT: approval objective differs")
+        raise PermissionError("OPTIMIZATION_SEMANTIC_CONFLICT: configuration objective differs")
     requirements = task.solver_requirements
     guard = requirements.thermal_guard
     if guard and (requirements.initialization != "none" or requirements.iterations <= guard.window
                   or not requirements.residual_thresholds):
-        raise ValueError("EXECUTION_SAFETY_CONFLICT: approved thermal policy is incomplete")
+        raise ValueError("EXECUTION_SAFETY_CONFLICT: validated thermal policy is incomplete")
     # These are projections of existing codegen semantics: fixed budget, no early
     # stop; thermal diagnostics sample each of the final window iterations.
     fields = dict(
@@ -56,8 +51,7 @@ def approved_execution_policy(approval, model, template):
             hard_limit=requirements.iterations, check_interval=1 if guard else requirements.iterations,
             early_stop_enabled=False, convergence_window=guard.window if guard else None),
         iteration_chunk_size=None, physics_model_reference=physics_reference(model),
-        execution_policy_source={"kind": "APPROVED_V3_EXECUTION_CONFIG", "fingerprint": approval["fingerprint"],
-            "approved_by": approval["approved_by"], "approved_at": approval["approved_at"],
+        execution_policy_source={"kind": "VALIDATED_V3_EXECUTION_CONFIG", "fingerprint": configuration["fingerprint"],
             "solver_path": "payload.agent_v3.resolved_task.task.solver_requirements",
             "sampling_basis": "existing V3 codegen fixed budget and thermal diagnostic window"},
         template_digest=digest(template))
@@ -75,7 +69,7 @@ def audit_legacy_solver_provenance(frozen, generator_path):
     raw = payload["solver_preset"]
     path = Path(generator_path).resolve()
     directory = payload.get("provenance", {}).get("llm_audit", {}).get("artifact_directory")
-    if (payload.get("approval_scope") != "PRIOR_ONLY" or raw.get("solver_preset_scope") is not None
+    if (payload.get("validation_scope") != "PRIOR_ONLY" or raw.get("solver_preset_scope") is not None
             or not directory or path.parent != Path(directory).resolve()):
         raise PermissionError("Legacy solver scope UNKNOWN: provenance does not identify generator")
     source = path.read_bytes()
@@ -112,15 +106,14 @@ def audit_legacy_solver_provenance(frozen, generator_path):
     if len(freezes) != 1:
         raise PermissionError("Legacy solver scope UNKNOWN: planner-to-freeze link absent")
     kwargs = {k.arg: k.value for k in freezes[0].keywords}
-    if ("execution_inputs" in kwargs or "approval_id" not in kwargs
-            or ast.literal_eval(kwargs["approval_id"]) != frozen.approval_id):
-        raise PermissionError("Legacy solver scope UNKNOWN: freeze approval differs")
+    if 'execution_inputs' in kwargs:
+        raise ValueError('Legacy validation-only generator embeds execution inputs')
     return {"classification": "NON_EXECUTABLE_LEGACY_SOLVER_METADATA", "origin": "P0_READ_ONLY_VALIDATION_CONFIG",
             "frozen_prior_digest": frozen.payload_sha256, "planning_solver_preset_digest": digest(raw),
             "generator_path": str(path), "generator_sha256": hashlib.sha256(source).hexdigest(),
             "budget_line": budget_node.lineno, "planner_line": planners[0].lineno,
             "freeze_line": freezes[0].lineno, "configuration": budget,
-            "approval_scope": "PRIOR_ONLY", "approval_id": frozen.approval_id, "provenance_policy_version": 1}
+            "validation_scope": "PRIOR_ONLY", "prior_version": frozen.prior_version, "provenance_policy_version": 1}
 
 
 def execution_preset_from_policy(policy, profile_version):
@@ -133,11 +126,11 @@ def execution_preset_from_policy(policy, profile_version):
         iteration_policy=policy.iteration_policy, convergence_policy={"residual_thresholds": req.residual_thresholds,
         "monitor_ids": monitors}, confidence=1.0, assumptions=["Approved fixed execution budget; not an optimality prediction"],
         preset_basis=[dict(source_type="policy", source_id=policy.execution_policy_source["fingerprint"],
-            fact="Explicitly approved V3 execution policy", profile_version=None, verification="VERIFIED")],
+            fact="Explicitly validated V3 execution policy", profile_version=None, verification="VERIFIED")],
         evidence_status="SUPPORTED", verification="VERIFIED")
 
 
-def reconcile_solver_policy(frozen, model, template, approval, *, legacy_provenance=None):
+def reconcile_solver_policy(frozen, model, template, configuration, *, legacy_provenance=None):
     raw = frozen.payload()["solver_preset"]
     preset = SolverPreset.model_validate(raw)
     scope = preset.solver_preset_scope
@@ -152,7 +145,7 @@ def reconcile_solver_policy(frozen, model, template, approval, *, legacy_provena
         scope = "NON_EXECUTABLE_LEGACY_SOLVER_METADATA"
     elif legacy_provenance is not None:
         raise PermissionError("Legacy provenance cannot reclassify an explicit solver scope")
-    policy = approved_execution_policy(approval, model, template)
+    policy = execution_policy(configuration, model, template)
     active = execution_preset_from_policy(policy, model.profile_version)
     differences = []
     for group in ("iteration_policy", "convergence_policy"):
@@ -161,33 +154,33 @@ def reconcile_solver_policy(frozen, model, template, approval, *, legacy_provena
             if old.get(key) != new.get(key):
                 differences.append({"field": group + "." + key, "planning": old.get(key), "execution": new.get(key)})
     if scope == SolverPresetScope.EXECUTION_REQUIRED and differences:
-        raise ValueError("EXECUTION_SAFETY_CONFLICT: required solver policy differs from approved execution")
+        raise ValueError("EXECUTION_SAFETY_CONFLICT: required solver policy differs from validated execution")
     legacy = scope == "NON_EXECUTABLE_LEGACY_SOLVER_METADATA"
     return SolverPolicyBinding(planning_solver_preset=raw, planning_solver_preset_digest=digest(raw),
-        planning_solver_scope=scope, approved_execution_solver_policy=policy,
+        planning_solver_scope=scope, execution_solver_policy=policy,
         execution_solver_policy_digest=policy.execution_solver_policy_digest,
-        execution_policy_source=policy.execution_policy_source, execution_approval_reference=approval,
+        execution_policy_source=policy.execution_policy_source, execution_configuration=configuration,
         legacy_scope_provenance=legacy_provenance, differences=differences,
         conflict_classification="VALIDATION_CONFIG_LEAKAGE" if legacy else "ADVISORY_DIFFERENCE" if differences else "MATCH",
         resolution="VALIDATION_CONFIG_EXCLUDED" if legacy else "REQUIRED_POLICY_MATCHED" if scope == SolverPresetScope.EXECUTION_REQUIRED
-                   else "APPROVED_EXECUTION_POLICY_SELECTED",
-        resolution_basis=["Original Frozen Prior remains immutable", "Execution policy derived from approved V3 configuration",
+                   else "VALIDATED_EXECUTION_POLICY_SELECTED",
+        resolution_basis=["Original Frozen Prior remains immutable", "Execution policy derived from validated V3 configuration",
                           "Legacy validation metadata is audit-only" if legacy else "Explicit planning solver scope enforced"])
 
 
-def validate_solver_policy_binding(binding, frozen, model, template, approved_task):
-    policy = binding.approved_execution_solver_policy
+def validate_solver_policy_binding(binding, frozen, model, template, execution_task):
+    policy = binding.execution_solver_policy
     if policy.physics_model_reference != physics_reference(model):
         raise PermissionError("PHYSICS_MODEL_CONFLICT: physical model changed")
-    expected = reconcile_solver_policy(frozen, model, template, binding.execution_approval_reference,
+    expected = reconcile_solver_policy(frozen, model, template, binding.execution_configuration,
                                       legacy_provenance=binding.legacy_scope_provenance)
     if binding != expected:
         raise PermissionError("SolverPolicyBinding or execution policy digest changed")
-    if approved_task.solver_requirements != policy.solver_requirements:
-        raise PermissionError("EXECUTION_SAFETY_CONFLICT: adapted execution task differs from approved solver policy")
+    if execution_task.solver_requirements != policy.solver_requirements:
+        raise PermissionError("EXECUTION_SAFETY_CONFLICT: adapted execution task differs from validated solver policy")
     source_task = SimulationTaskObject.model_validate(
-        binding.execution_approval_reference["payload"]["agent_v3"]["resolved_task"]["task"])
+        binding.execution_configuration["payload"]["agent_v3"]["resolved_task"]["task"])
     for name in ("objective", "constraints", "diagnostic_metric_keys", "fixed_conditions"):
-        if getattr(source_task, name) != getattr(approved_task, name):
-            raise PermissionError(f"OPTIMIZATION_SEMANTIC_CONFLICT: approved policy source {name} differs")
+        if getattr(source_task, name) != getattr(execution_task, name):
+            raise PermissionError(f"OPTIMIZATION_SEMANTIC_CONFLICT: validated policy source {name} differs")
     return policy

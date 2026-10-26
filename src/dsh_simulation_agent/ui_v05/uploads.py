@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
-from ..capability_unlock.authorization import safe_path
+from ..capability_unlock.resources import safe_path
 from ..capability_unlock.combustion_resources import KINDS, TABLE_LIMIT, APPROVED_TABLES, validate_table
 
 HDF_LIMIT = 512 * 1024 * 1024

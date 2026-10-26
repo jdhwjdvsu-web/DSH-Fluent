@@ -5,6 +5,7 @@ import httpx
 import pytest
 from contextlib import closing
 
+pytestmark=pytest.mark.network # Requires a separately launched native fixture server.
 BASE='http://127.0.0.1:18814'
 RUN=Path(__file__).resolve().parents[3]
 INSTANCE=json.loads(Path(os.environ.get('DSH_NATIVE_TEST_INSTANCE',RUN/'instance.json')).read_text(encoding='utf-8'))

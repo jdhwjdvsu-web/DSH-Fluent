@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .execution_approval import digest
+from .execution_validation import digest
 from .iteration_extension import IterationExtensionPolicy
 
 

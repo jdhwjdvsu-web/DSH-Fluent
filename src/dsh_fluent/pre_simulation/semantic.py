@@ -13,7 +13,7 @@ class FactOrigin(StrEnum):
     READBACK = 'READBACK'
     DETERMINISTIC_DERIVATION = 'DETERMINISTIC_DERIVATION'
     AGENT_INFERENCE = 'AGENT_INFERENCE'
-    USER_CONFIRMED = 'USER_CONFIRMED'
+    CONFIGURED = 'CONFIGURED'
     UNKNOWN = 'UNKNOWN'
 
 
@@ -96,7 +96,7 @@ class ModelSemanticProfile(StrictContract):
 
 
 def user_fact(value, version, unit=None, source='user_confirmation'):
-    return SemanticFact(value=value, unit=unit, source=source, readback_status='USER_CONFIRMED',
+    return SemanticFact(value=value, unit=unit, source=source, readback_status='CONFIGURED',
                         confidence_or_verification_status='VERIFIED', profile_version=version)
 
 
@@ -132,7 +132,7 @@ def discover_variables(profile, capability_registry=None):
                 source='native catalog rule metadata', readback_status='DETERMINISTIC_DERIVATION',
                 confidence_or_verification_status='VERIFIED', profile_version=profile.profile_version),
             semantic_keys=[parameter.rule_id], native_source=origin,
-            allowed_range_provenance=SemanticFact(source='No user-approved engineering range',
+            allowed_range_provenance=SemanticFact(source='No configured engineering range',
                 profile_version=profile.profile_version), native_parameter_id=key,
             mutation_capability='DIRECT_EXECUTABLE' if executable else 'SEMANTIC_ONLY'))
     return descriptors

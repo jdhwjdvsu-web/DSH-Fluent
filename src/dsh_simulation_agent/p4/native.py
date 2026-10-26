@@ -44,7 +44,7 @@ class NativeGateway:
         self.lock = threading.RLock()
         self.requests = 0
         self.generation = None
-        self.authorized_mutation = None
+        self.owned_mutation = None
 
     async def initialize(self):
         async with Client(self.endpoint, timeout=30) as client:
@@ -66,10 +66,10 @@ class NativeGateway:
 
     def check_identity(self, status):
         if sha(self.case) != self.case_sha: raise PermissionError('SOURCE_COPY_HASH_CHANGED')
-        if self.authorized_mutation is not None:
-            expected = self.authorized_mutation
+        if self.owned_mutation is not None:
+            expected = self.owned_mutation
             current = (status.get('mcp_server_epoch_id'), status.get('connection_generation'), status.get('case_load_generation'), status.get('context_generation'))
-            if current != tuple(expected['generation']): raise PermissionError('APPROVED_NATIVE_CONTINUITY_LOST')
+            if current != tuple(expected['generation']): raise PermissionError('OWNED_NATIVE_CONTINUITY_LOST')
             return
         if not AttestationValidator.valid(status.get('controlled_load_attestation'), status,
                 target_case_path=str(self.case), target_case_sha256=self.case_sha, mcp_endpoint=self.endpoint):
@@ -104,8 +104,8 @@ class NativeGateway:
                        'operation': name, 'arguments': arguments, 'result': result,
                        'case_sha256': self.case_sha, 'mcp_endpoint': self.endpoint,
                        'identity_generation': self.generation, 'kind': 'REAL_FLUENT_READ_ONLY', 'write': False}
-            receipt['identity_assurance'] = 'AUTHORIZED_COPY_CONTINUITY' if self.authorized_mutation else 'CONTROLLED_ATTESTED'
-            receipt['authorized_mutation'] = self.authorized_mutation
+            receipt['identity_assurance'] = 'OWNED_COPY_CONTINUITY' if self.owned_mutation else 'CONTROLLED_ATTESTED'
+            receipt['owned_mutation'] = self.owned_mutation
             path = self.evidence / 'native-records' / (receipt['id'] + '.json'); save(path, receipt)
             encoded = json.dumps(result, ensure_ascii=False)
             data = result if len(encoded) <= 28000 else {'projection': encoded[:20000], 'truncated': True, 'raw_sha256': sha(path)}

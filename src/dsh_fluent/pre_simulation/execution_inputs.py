@@ -9,7 +9,7 @@ from typing import Any, Literal, Mapping
 from pydantic import Field
 
 from ..campaign import GATE_VERSION
-from ..execution_approval import canonical_json
+from ..execution_validation import canonical_json
 from ..profile_store import case_sha256
 from ..task_schema import SimulationTaskObject
 from .schema import StrictContract

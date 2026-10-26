@@ -61,7 +61,7 @@ def verify_knowledge(package):
 class PriorSemanticGate:
     REQUIRED = ("hole_identity_verified", "definitions_35_runtime_verified", "definition_fields_complete",
                 "deterministic_mapper_verified", "mapper_version_verified", "azimuth_frozen",
-                "convention_approved", "objective_approved", "range_approved", "profile_case_matches",
+                "convention_validated", "objective_validated", "range_validated", "profile_case_matches",
                 "profile_dependencies_match", "profile_definition_facts_usable", "evidence_frozen")
 
     def evaluate(self, checks):
@@ -70,8 +70,8 @@ class PriorSemanticGate:
             failures.append("CURRENT_RESPONSE_LEAKAGE")
         return {"gate": "PriorSemanticGate", "version": "1", "passed": not failures,
                 "readiness": "READY" if not failures else "NOT_READY", "failures": failures,
-                "checks": checks, "approval_scope": SCOPE,
-                "native_footprint_required": False, "execution_authority_granted": False}
+                "checks": checks, "validation_scope": SCOPE,
+                "native_footprint_required": False, "solver_executed": False}
 
 
 class ExecutionMappingGate:
@@ -103,7 +103,7 @@ class SemanticPriorValidator:
                 errors.append("FUSION_RESULT_CHANGED")
         except ValueError as exc:
             errors.append(str(exc))
-        if request.semantic_context.get("approval_scope") != SCOPE:
+        if request.semantic_context.get("validation_scope") != SCOPE:
             errors.append("SEMANTIC_SCOPE_REQUIRED")
         if request.semantic_context.get("execution_ready") is not False:
             errors.append("EXECUTION_AUTHORITY_FORBIDDEN")
@@ -119,23 +119,19 @@ class SemanticPriorValidator:
                 "execution_blocker": BLOCKER}
 
 
-def freeze_semantic_prior(*, prior, validation, gate, execution_gate, approval, hypothesis, policy, context):
+def freeze_semantic_prior(*, prior, validation, gate, execution_gate, hypothesis, policy, context):
     if not validation.get("valid") or not gate.get("passed"):
         raise ValueError("SEMANTIC_VALIDATION_REQUIRED")
     if execution_gate.get("execution_ready") is not False or execution_gate.get("execution_blocker") != BLOCKER:
         raise ValueError("SEMANTIC_FREEZE_CANNOT_UNLOCK_EXECUTION")
-    if approval.get("scope") != SCOPE or approval.get("status") != "APPROVED" or not approval.get("source_sha256"):
-        raise ValueError("SEMANTIC_FREEZE_APPROVAL_REQUIRED")
-    if approval.get("prior_digest") != digest(prior.model_dump(mode="json")):
-        raise ValueError("SEMANTIC_APPROVAL_PRIOR_CHANGED")
     bundle = {"prior": prior.model_dump(mode="json"), "validation": validation, "semantic_gate": gate,
-              "execution_mapping_gate": execution_gate, "approval": approval, "physics_hypothesis": hypothesis,
-              "falsification_policy": policy, "model_context": context, "approval_scope": SCOPE,
+              "execution_mapping_gate": execution_gate, "physics_hypothesis": hypothesis,
+              "falsification_policy": policy, "model_context": context, "validation_scope": SCOPE,
               "execution_ready": False, "execution_blocker": BLOCKER}
     sha = digest(bundle)
     return {"frozen_prior_id": "semantic-frozen-" + sha[:24], "frozen_prior_digest": sha,
             "frozen_at": datetime.now(timezone.utc).isoformat(), "payload": bundle,
-            "execution_ready": False, "execution_blocker": BLOCKER, "approval_scope": SCOPE}
+            "execution_ready": False, "execution_blocker": BLOCKER, "validation_scope": SCOPE}
 
 
 def read_semantic_view(directory, context_digest):
@@ -149,12 +145,12 @@ def read_semantic_view(directory, context_digest):
     frozen = json.loads(Path(index["frozen_file"]).read_text(encoding="utf-8"))
     if digest(frozen["payload"]) != frozen["frozen_prior_digest"] or frozen["frozen_prior_digest"] != index["frozen_prior_digest"]:
         raise ValueError("FROZEN_PRIOR_CHANGED")
-    if frozen["approval_scope"] != SCOPE or frozen["execution_ready"] is not False:
+    if frozen["validation_scope"] != SCOPE or frozen["execution_ready"] is not False:
         raise ValueError("INVALID_SEMANTIC_SCOPE")
     prior = frozen["payload"]["prior"]
     proposal = prior["proposals"][0]
     return {"status": "FROZEN", "frozen_prior_id": frozen["frozen_prior_id"],
-            "frozen_prior_digest": frozen["frozen_prior_digest"], "approval_scope": SCOPE,
+            "frozen_prior_digest": frozen["frozen_prior_digest"], "validation_scope": SCOPE,
             "feasible_range": proposal["feasible_range"], "recommended_range": proposal["recommended_range"],
             "high_potential_range": proposal["high_potential_range"], "confidence": proposal["confidence"],
             "application_mode": prior["applications"][proposal["variable"]]["application_mode"],

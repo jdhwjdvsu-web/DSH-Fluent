@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 from statistics import mean, stdev
 
-from .execution_approval import digest
+from .execution_validation import digest
 
 
 def numerical_resolution_policy(solver_policy, gate_reference, case_data_reference):

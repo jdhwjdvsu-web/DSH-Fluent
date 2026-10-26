@@ -10,7 +10,7 @@ from .execution_context import ExecutionContextGuard, file_sha256
 from .history import atomic_json
 from .mapping_schema import ResolvedTaskObject
 from .pre_simulation.model_inspector import ModelInspector, McpReadOnlyInspectionSource
-from .pre_simulation.workflow import PreSimulationWorkflow, adapt_approved_incidence_task, registry_for_profile
+from .pre_simulation.workflow import PreSimulationWorkflow, adapt_incidence_task, registry_for_profile
 from .pre_simulation.validation import SolverBudgetPolicy, PriorValidator
 from .pre_simulation.schema import SolverPresetScope
 from .pre_simulation.execution_binding import create_execution_binding
@@ -103,8 +103,8 @@ class WebFormalWorkflow:
                 'original_mapping_id':resolved.mappings[0].mapping_id,
                 'normalized_mapping_id':normalized.mappings[0].mapping_id,
                 'expressions_changed':False,'source':'UI label normalization before existing validation/equivalence proof'})
-            task = adapt_approved_incidence_task(normalized, registry, self.profile,
-                approved_case_fingerprint=profile['case_sha256'])
+            task = adapt_incidence_task(normalized, registry, self.profile,
+                case_fingerprint=profile['case_sha256'])
         req = task.solver_requirements
         ui_policy = self.template.get('ui_workflow') or {}
         if ui_policy.get('candidate_budget') and task.termination.max_trials != ui_policy['candidate_budget']:
@@ -138,13 +138,13 @@ class WebFormalWorkflow:
                 'reasoning': proposal.reasoning_summary, 'evidence': [x.model_dump(mode='json') for x in proposal.evidence],
                 'assumptions': proposal.assumptions, 'missing_information': proposal.missing_information})
         atomic_json(directory / 'formal_workflow/reasoner_audit.json', self.workflow.reasoner.last_audit)
-        return {'origin': 'formal_pre_simulation_workflow', 'summary': '真实 ModelInspector、PriorReasoner 与 Validator 已通过；审批后冻结并建立执行绑定。',
+        return {'origin': 'formal_pre_simulation_workflow', 'summary': '真实 ModelInspector、PriorReasoner 与 Validator 已通过；配置校验后冻结并建立执行绑定。',
             'ranges': ranges, 'initial_points': pending.prior.initial_points, 'initial_points_applied': bool(pending.prior.initial_points),
             'application_mode': next(iter(pending.prior.applications.values())).application_mode.value,
             'validation': pending.validation.model_dump(mode='json'), 'solver_preset': pending.solver_preset.model_dump(mode='json'),
             'relation_applicability': pending.prior.relation_evaluations, 'simulation_executed': False}
 
-    async def approve(self, record, conditions, directory):
+    async def prepare(self, record, conditions, directory):
         if self.selection.get('semantic_only'):
             raise PermissionError('Semantic model admission cannot authorize execution')
         if self.pending is None or conditions['fingerprint'] != self.conditions_digest:
@@ -156,10 +156,9 @@ class WebFormalWorkflow:
         if current.profile.profile_version != p.profile.profile_version:
             raise PermissionError('ModelProfile changed; regenerate prior')
         self.frozen = self.workflow.freeze_store.freeze(p.prior, p.solver_preset, p.profile, p.registry_snapshot, p.routes,
-            approved_by=record['approved_by'], approval_id=record['fingerprint'],
             current_case_fingerprint=case_sha256(p.case_file), validator=PriorValidator(relations=self.workflow.relations))
         # V3 approval references must contain the deterministic registered angle adaptation.
-        from .planning import approve_resolved_task
+        from .planning import prepare_resolved_task
         # Reuse server-registered mappings already proven equivalent by the
         # incidence adapter; retain classification/review evidence.
         from .pre_simulation.variables import build_registered_mapping_spec
@@ -177,18 +176,16 @@ class WebFormalWorkflow:
             variables.append(value)
         adapted = ResolvedTaskObject.model_validate({**raw, 'task':p.v3_task.model_dump(mode='json'),
             'variables':variables, 'mappings':mappings})
-        execution_record = approve_resolved_task(self.web_profile, adapted.model_dump(mode='json'), record['approved_by'])
+        execution_record = prepare_resolved_task(self.web_profile, adapted.model_dump(mode='json'))
         solver_binding = reconcile_solver_policy(self.frozen, p.profile, self.template, execution_record)
         self.binding = create_execution_binding(self.frozen, p.profile, p.registry, p.v3_task, self.template,
-            p.endpoint, p.case_file, session_status=status, execution_approval_id=record['fingerprint'],
-            approved_by=record['approved_by'], solver_policy_binding=solver_binding, execution_context_guard=self.guard)
+            p.endpoint, p.case_file, session_status=status, solver_policy_binding=solver_binding, execution_context_guard=self.guard)
         self.compiled = compile_frozen_experiment(self.frozen, p.profile, p.case_file, self.binding.execution_inputs.v3_task,
             self.template, p.registry, p.endpoint, execution_binding=self.binding, session_status=status,
             execution_context_guard=self.guard, relations=self.workflow.relations)
         atomic_json(directory / 'frozen_prior.json', asdict(self.frozen))
         atomic_json(directory / 'execution_binding.json', self.binding.model_dump(mode='json'))
         atomic_json(directory / 'optimization_task.json', self.compiled.task.model_dump(mode='json'))
-        atomic_json(directory / 'execution_approval.json', self.compiled.experiment.execution_approval.model_dump(mode='json'))
         return self.compiled
 
     async def run(self, conditions, directory):

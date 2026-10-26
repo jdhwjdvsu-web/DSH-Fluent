@@ -269,9 +269,6 @@ class FrozenPrior:
     profile_version: str
     capability_registry_version: str
     mapping_registry_version: str
-    approval_id: str
-    approved_by: str
-    approval_status: str
     created_at: str
     payload_json: str
     payload_sha256: str
@@ -290,15 +287,13 @@ class PriorFreezeStore:
         self, prior: OptimizationPrior, preset: SolverPreset,
         profile: ModelProfile, registry: CapabilityRegistrySnapshot,
         routes: list[VariableRouteBinding],
-        *, approved_by: str, approval_id: str, current_case_fingerprint: str,
+        *, current_case_fingerprint: str,
         validator: PriorValidator | None = None, runner_supports_early_stop: bool = False,
         execution_inputs: FrozenExperimentInputs | None = None,
         provenance: dict | None = None,
     ) -> FrozenPrior:
         if execution_inputs is not None and preset.solver_preset_scope == SolverPresetScope.VALIDATION_ONLY:
             raise PermissionError("VALIDATION_ONLY solver config cannot be execution-approved")
-        if not approved_by.strip() or not approval_id.strip():
-            raise PermissionError("Explicit approval identity is required")
         if current_case_fingerprint != profile.case_fingerprint:
             raise PermissionError("Case fingerprint changed before approval")
         validation = (validator or PriorValidator()).validate(
@@ -313,7 +308,7 @@ class PriorFreezeStore:
         if registry.profile_version != profile.profile_version:
             raise PermissionError("Capability Registry is stale")
         payload = {
-            "approval_scope": "FULL_EXPERIMENT" if execution_inputs is not None else "PRIOR_ONLY",
+            "validation_scope": "FULL_EXPERIMENT" if execution_inputs is not None else "PRIOR_ONLY",
             "prior": prior.model_dump(mode="json"),
             "solver_preset": preset.model_dump(mode="json"),
             "validation": validation.model_dump(mode="json"),
@@ -343,7 +338,6 @@ class PriorFreezeStore:
             profile_version=profile.profile_version,
             capability_registry_version=registry.registry_version,
             mapping_registry_version=MAPPING_REGISTRY_VERSION,
-            approval_id=approval_id, approved_by=approved_by, approval_status="APPROVED",
             created_at=datetime.now(timezone.utc).isoformat(),
             payload_json=canonical,
             payload_sha256=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),

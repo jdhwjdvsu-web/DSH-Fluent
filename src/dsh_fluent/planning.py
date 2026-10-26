@@ -1,4 +1,4 @@
-"""Deterministic plan compilation and server-owned approval records."""
+"""Deterministic plan compilation and server-owned prepared_plan records."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def default_plan(
     target_trials: int = 6,
     iterations: int = 100,
 ) -> dict[str, Any] | None:
-    """Create a reviewable draft; it is deliberately not an approval."""
+    """Create a reviewable draft; it is deliberately not an prepared_plan."""
 
     selected = [
         parameters[key]
@@ -166,11 +166,11 @@ def normalize_plan(
     }
 
 
-def approval_payload(
+def plan_payload(
     profile: Mapping[str, Any],
     plan: Mapping[str, Any],
     resolved_task: Mapping[str, Any] | None = None,
-    approval_context: Mapping[str, Any] | None = None,
+    plan_context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = {
         "schema_version": PLAN_SCHEMA_VERSION,
@@ -193,22 +193,18 @@ def approval_payload(
             "mapping_dsl_schema_version": resolved.mapping_dsl_schema_version,
             "automatic_geometry_execution": False,
         }
-        if approval_context is not None:
-            payload["agent_v3"]["planning_context"] = dict(approval_context)
+        if plan_context is not None:
+            payload["agent_v3"]["planning_context"] = dict(plan_context)
     return payload
 
 
-def approve_plan(
+def prepare_plan(
     profile: Mapping[str, Any],
     plan: Mapping[str, Any],
-    approved_by: str,
     resolved_task: Mapping[str, Any] | None = None,
-    approval_context: Mapping[str, Any] | None = None,
+    plan_context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    name = approved_by.strip()
-    if not name:
-        raise ValueError("审批人不能为空")
-    payload = approval_payload(profile, plan, resolved_task, approval_context)
+    payload = plan_payload(profile, plan, resolved_task, plan_context)
     directive = OptimizationDirective(
         parent_campaign_id=None,
         objective=dict(plan["objective"]),
@@ -216,50 +212,47 @@ def approve_plan(
         constraints=list(plan["constraints"]),
         budget=int(plan["budget"]["target_trials"]),
         action="create_child",
-        rationale="用户确认的 Fluent 实验方案",
+        rationale="已验证的 Fluent 实验方案",
         fixed_baseline=bool(
             resolved_task
             and not resolved_task.get("variables")
             and (resolved_task.get("task") or {}).get("solver_requirements", {}).get("combustion_preset")
             and int(plan["budget"]["target_trials"]) == 1
         ),
-    ).approve(name)
+    )
     return {
         "fingerprint": canonical_sha256(payload),
-        "approved_at": directive.approved_at,
-        "approved_by": directive.approved_by,
         "payload": payload,
         "directive": directive.to_dict(),
     }
 
 
-def assert_approval(
+def validate_plan_identity(
     profile: Mapping[str, Any],
     plan: Mapping[str, Any],
-    approval: Mapping[str, Any] | None,
+    prepared_plan: Mapping[str, Any] | None,
     resolved_task: Mapping[str, Any] | None = None,
-    approval_context: Mapping[str, Any] | None = None,
+    plan_context: Mapping[str, Any] | None = None,
 ) -> None:
-    if not approval:
-        raise PermissionError("当前实验方案尚未由用户确认")
-    expected = canonical_sha256(approval_payload(profile, plan, resolved_task, approval_context))
-    if approval.get("fingerprint") != expected:
-        raise PermissionError("模型或实验方案已变化，旧审批已失效")
-    OptimizationDirective.from_dict(dict(approval.get("directive") or {})).assert_approved()
+    if not prepared_plan:
+        raise PermissionError("当前执行配置缺失")
+    expected = canonical_sha256(plan_payload(profile, plan, resolved_task, plan_context))
+    if prepared_plan.get("fingerprint") != expected:
+        raise PermissionError("模型或实验配置已变化")
+    OptimizationDirective.from_dict(dict(prepared_plan.get("directive") or {}))
 
 
-def approve_resolved_task(
+def prepare_resolved_task(
     profile: Mapping[str, Any],
     resolved_task: Mapping[str, Any],
-    approved_by: str,
-    approval_context: Mapping[str, Any] | None = None,
+    plan_context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create a V3 approval without weakening the legacy directive contract."""
+    """Create a V3 prepared_plan without weakening the legacy directive contract."""
     from .mapping_schema import ResolvedTaskObject
 
     resolved = ResolvedTaskObject.model_validate(resolved_task)
     if not resolved.executable or resolved.geometry_unsupported or resolved.validation_errors:
-        raise PermissionError("不可执行或存在未解决问题的 ResolvedTaskObject 不能审批")
+        raise PermissionError("不可执行或存在未解决问题的 ResolvedTaskObject 不能配置校验")
     plan = {
         "schema_version": 3,
         "research_question": resolved.task.research_question,
@@ -281,31 +274,30 @@ def approve_resolved_task(
             "iterations": resolved.task.solver_requirements.iterations,
         },
     }
-    return approve_plan(
+    return prepare_plan(
         profile,
         plan,
-        approved_by,
         resolved.model_dump(mode="json"),
-        approval_context,
+        plan_context,
     )
 
 
-def assert_resolved_approval(
+def validate_resolved_plan(
     profile: Mapping[str, Any],
     resolved_task: Mapping[str, Any],
-    approval: Mapping[str, Any] | None,
-    approval_context: Mapping[str, Any] | None = None,
+    prepared_plan: Mapping[str, Any] | None,
+    plan_context: Mapping[str, Any] | None = None,
 ) -> None:
     from .mapping_schema import ResolvedTaskObject
 
     resolved = ResolvedTaskObject.model_validate(resolved_task)
-    plan = dict((approval or {}).get("payload", {}).get("plan") or {})
-    assert_approval(
+    plan = dict((prepared_plan or {}).get("payload", {}).get("plan") or {})
+    validate_plan_identity(
         profile,
         plan,
-        approval,
+        prepared_plan,
         resolved.model_dump(mode="json"),
-        approval_context,
+        plan_context,
     )
 
 

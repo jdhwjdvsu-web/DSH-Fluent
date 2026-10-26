@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from dsh_simulation_agent.capability_unlock import native
-from dsh_simulation_agent.capability_unlock.authorization import BeforeMutationError
+from dsh_simulation_agent.capability_unlock.resources import BeforeMutationError
 from dsh_simulation_agent.capability_unlock.tools import EXTRA
 from jsonschema import Draft202012Validator, ValidationError
 
@@ -21,7 +21,7 @@ def owned(tmp_path):
     item.task='task-offline';item.session='session-offline'
     item.gateway=SimpleNamespace(lock=threading.RLock(),requests=0,evidence=folder,
         case_sha='a'*64,endpoint='OFFLINE_NO_NETWORK',check_identity=lambda _:None,
-        authorized_mutation=None)
+        owned_mutation=None)
     return item
 
 
@@ -45,7 +45,7 @@ def test_success_retains_existing_value_and_identity_receipt(owned,monkeypatch):
     assert result['value']=={'fixture':True}
     raw=receipt({'raw_path':result['evidence'],'raw_sha256':result['sha256']})
     assert raw['case_sha256']=='a'*64 and raw['mutates_model'] is False
-    assert owned.gateway.authorized_mutation['generation']==['fixture-epoch',1,1,1]
+    assert owned.gateway.owned_mutation['generation']==['fixture-epoch',1,1,1]
 
 
 @pytest.mark.parametrize('fail_at',['identity_before','native_call','identity_after'])
@@ -68,7 +68,7 @@ def test_transport_failure_preserves_phase_chain_and_hash(owned,monkeypatch,fail
     assert [x['type'] for x in diagnostic['exception_chain']]==['TimeoutError','ConnectionError']
     assert diagnostic['raw_sha256'] in str(caught.value)
     assert receipt(diagnostic)['status']=='ERROR'
-    assert owned.gateway.authorized_mutation is None
+    assert owned.gateway.owned_mutation is None
 
 
 def test_original_upstream_error_is_not_replaced_by_inactive_false(owned,monkeypatch):
@@ -94,7 +94,7 @@ def test_changed_generation_never_acquires_new_authorized_continuity(owned,monke
     with pytest.raises(native.NativeOperationError,match='CONTINUITY_LOST') as caught:owned.host('STATIC',mutates=True)
     diagnostic=caught.value.native_diagnostic
     assert diagnostic['phase']=='continuity_after' and diagnostic['mutates_model'] is True
-    assert owned.gateway.authorized_mutation is None
+    assert owned.gateway.owned_mutation is None
     assert receipt(diagnostic)['after']['connection_generation']==2
 
 

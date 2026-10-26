@@ -139,17 +139,7 @@ def test_platform_error_envelope_and_grant_binding_remain_real(tmp_path,monkeypa
         native.task=task['id'];native.session=task['session_id']
         error={'native_error':'probe_failed','message':'synthetic native metadata error','capability_conclusion':'UNKNOWN'}
         monkeypatch.setattr(native,'research',lambda *a,**k:error)
-        with controller.grants.db() as db:
-            pass
-        resources=controller.resources(task['id'])
-        grant=controller.grants.prepare(task['id'],task['session_id'],'R',
-            {str(p):transport.sha(p) for p in resources.values()},['research'],{'operations':3,'seconds':30,'iterations':0})
-        args={'grant':grant['id'],'operation':'describe_path','arguments':{'paths':['solution']}}
-        before=app.state.tools.call('fluent_research',args,task_id=task['id'],session_id=task['session_id'],call_id='before')
-        assert not before['ok']
-        with controller.grants.db() as db:
-            assert db.execute('select count(*) from operations').fetchone()[0]==0
-        controller.grants.approve(grant['id'],grant['fingerprint'],task=task['id'],session=task['session_id'],actor='OFFLINE_TEST_HUMAN')
+        args={'operation':'get_state','arguments':{'paths':['setup.models']}}
         result=app.state.tools.call('fluent_research',args,task_id=task['id'],session_id=task['session_id'],call_id='one')
         assert result['ok'] is False and result['error']['code']=='probe_failed'
         wrong=app.state.tools.call('fluent_research',args,task_id=task['id'],session_id='WRONG',call_id='wrong')

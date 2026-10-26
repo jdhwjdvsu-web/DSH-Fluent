@@ -31,7 +31,7 @@ def test_bad_evidence_recovery_is_scoped_and_not_a_draft(env):
     result = app.state.tools.call('workbench_publish', {'stage': 'prior', 'content': content, 'evidence_event_ids': [own]},
         task_id=first['id'], session_id=first['session_id'], call_id='offline-valid-reference')
     assert result['ok'] is True
-    assert result['data']['status'] == 'AWAITING_HUMAN_REVIEW'
+    assert result['data']['status'] == 'CURRENT'
 
 
 def test_schema_error_exposes_field_not_raw_input(env):

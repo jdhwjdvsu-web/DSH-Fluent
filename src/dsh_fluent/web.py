@@ -29,10 +29,10 @@ from .experiment_orchestrator import (
     ResolvedExperiment,
 )
 from .planning import (
-    approve_plan,
-    approve_resolved_task,
-    assert_approval,
-    assert_resolved_approval,
+    prepare_plan,
+    prepare_resolved_task,
+    validate_plan_identity,
+    validate_resolved_plan,
     compile_experiment_spec,
     default_plan,
     normalize_plan,
@@ -40,10 +40,10 @@ from .planning import (
 )
 from .simulation_agent import SimulationAgent
 from .spec import ExperimentSpec, SpecError
-from .execution_approval import ExecutionApproval, seal_execution, require_execution_approval
+from .execution_validation import validate_experiment
 from .web_prior import (conditions_view, prior_view, require_review, generate_prior,
                         new_prior_record, invalidate_review)
-from .web_semantic import SemanticWebPriorService, ConfirmSemanticRequest
+from .web_semantic import SemanticWebPriorService, ConfigureSemanticRequest
 
 from .paths import ApplicationPaths, resource_root
 from .application_service import SimulationApplicationService
@@ -176,18 +176,12 @@ class PlanRequest(BaseModel):
     budget: BudgetRequest = Field(default_factory=BudgetRequest)
 
 
-class ApprovePlanRequest(BaseModel):
+class PreparePlanRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    approved_by: str = Field(default="local-user", min_length=1, max_length=120)
     plan_revision: int | None = Field(default=None, ge=1)
     planning_attempt_id: str | None = Field(default=None, max_length=120)
     conditions_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     prior_version: str | None = Field(default=None, max_length=120)
-
-
-class ConfirmConditionsRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class GeneratePriorRequest(BaseModel):
@@ -667,7 +661,7 @@ class WebRuntime:
         self.refresh_direct_task()
         if self.is_busy():
             raise RuntimeError("已有 Fluent 计算正在运行")
-        require_execution_approval(experiment, registry)
+        validate_experiment(experiment, registry)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.job_status = "running"
         self.started_at = _utc_now()
@@ -877,10 +871,10 @@ def create_app(
     def plan_path() -> Path:
         return runtime.output_dir / "experiment_plan.json"
 
-    def approval_path() -> Path:
-        return runtime.output_dir / "plan_approval.json"
+    def execution_plan_path() -> Path:
+        return runtime.output_dir / "execution_plan.json"
 
-    def v3_approval_context(graph_state: Mapping[str, Any]) -> dict[str, Any]:
+    def v3_plan_context(graph_state: Mapping[str, Any]) -> dict[str, Any]:
         return {
             "task_id": runtime.task_id,
             "conversation_revision": runtime.conversation_revision,
@@ -903,44 +897,42 @@ def create_app(
             save_plan(plan_path(), value)
         return value
 
-    def approval_state(
+    def prepared_plan_state(
         plan: dict[str, Any] | None,
         graph_state: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        approval = _read_json(approval_path())
-        if not models.profile or not approval:
+        prepared_plan = _read_json(execution_plan_path())
+        if not models.profile or not prepared_plan:
             return {"status": "required", "record": None}
         try:
-            require_review(runtime.output_dir, reviewed_conditions(graph_state), approval=approval)
-            if approval.get('approval_scope') == 'SEMANTIC_PRIOR_ONLY':
-                if approval.get('conditions_fingerprint') != reviewed_conditions(graph_state)['fingerprint']:
-                    raise PermissionError('Semantic approval is stale')
-                semantic_prior_service.verify_approval(approval, reviewed_conditions(graph_state))
-                return {'status': 'approved', 'record': approval}
-            is_v3_approval = bool(approval.get("payload", {}).get("agent_v3"))
-            if runtime.planning_mode == "agent_v3" and not is_v3_approval:
-                raise PermissionError("当前任务需要 V3 审批")
-            if runtime.planning_mode == "manual" and is_v3_approval:
-                raise PermissionError("当前任务需要手动方案审批")
-            if is_v3_approval:
-                if not approval.get("execution_approval"):
-                    raise PermissionError("旧 V3 审批缺少完整执行契约")
+            require_review(runtime.output_dir, reviewed_conditions(graph_state), prepared_plan=prepared_plan)
+            if prepared_plan.get('validation_scope') == 'SEMANTIC_PRIOR_ONLY':
+                if prepared_plan.get('conditions_fingerprint') != reviewed_conditions(graph_state)['fingerprint']:
+                    raise PermissionError('Semantic prepared_plan is stale')
+                semantic_prior_service.verify_frozen_prior(prepared_plan, reviewed_conditions(graph_state))
+                return {'status': 'ready', 'record': prepared_plan}
+            is_v3_plan = bool(prepared_plan.get("payload", {}).get("agent_v3"))
+            if runtime.planning_mode == "agent_v3" and not is_v3_plan:
+                raise PermissionError("当前任务需要 V3 配置校验")
+            if runtime.planning_mode == "manual" and is_v3_plan:
+                raise PermissionError("当前任务需要手动方案配置校验")
+            if is_v3_plan:
                 resolved = (graph_state or {}).get("resolved_task")
                 if not resolved:
                     raise PermissionError("V3 Graph State 不存在")
-                assert_resolved_approval(
+                validate_resolved_plan(
                     models.profile,
                     resolved,
-                    approval,
-                    v3_approval_context(graph_state or {}),
+                    prepared_plan,
+                    v3_plan_context(graph_state or {}),
                 )
             else:
                 if not plan:
                     raise PermissionError("实验方案不存在")
-                assert_approval(models.profile, plan, approval)
+                validate_plan_identity(models.profile, plan, prepared_plan)
         except (PermissionError, ValueError, KeyError):
-            return {"status": "stale", "record": approval}
-        return {"status": "approved", "record": approval}
+            return {"status": "stale", "record": prepared_plan}
+        return {"status": "ready", "record": prepared_plan}
 
     async def execute_planning_attempt(attempt_id: str) -> None:
         record = attempt_store.get(attempt_id)
@@ -1046,8 +1038,8 @@ def create_app(
         return record
 
     app = FastAPI(title="DSH Fluent Workbench", version=APPLICATION_VERSION)
-    from .pre_simulation.effusion_confirmation import mount_effusion_confirmation
-    mount_effusion_confirmation(app, output)
+    from .pre_simulation.effusion_configuration import mount_effusion_configuration
+    mount_effusion_configuration(app, output)
     app.state.fluent_runtime = runtime
     app.state.formal_workflow = app_formal
     app.state.semantic_prior_service = semantic_prior_service
@@ -1108,7 +1100,7 @@ def create_app(
                 '/api/effusion/approve/objective', '/api/effusion/approve/range', '/api/effusion/approve/convention'}:
             history_allowed = True  # explicit task-local review, never execution authority
         if productized and history_task_id and mutation and not history_allowed:
-            err = runtime_error('RUNTIME_RESTARTED', '历史任务为只读；执行前必须重新检查模型和审批。', '使用继续任务，重新读取 Case/Data 并审阅先验。')
+            err = runtime_error('RUNTIME_RESTARTED', '历史任务为只读；执行前必须重新检查模型和配置校验。', '使用继续任务，重新读取 Case/Data 并审阅先验。')
             return JSONResponse(status_code=409, content={'detail':err['message'], 'error':err})
         lease_acquired = False
         execution_route = request.url.path in {'/api/runs', '/api/direct-runs'} or request.url.path.endswith('/start-campaign')
@@ -1158,7 +1150,7 @@ def create_app(
             return JSONResponse(status_code=exc.status_code, content={'detail':exc.detail['message'], 'error':exc.detail})
         codes = {'/api/models/analyze':'MODEL_SCAN_FAILED','/api/agent/messages':'INTENT_PARSE_FAILED',
                  '/api/conditions/confirm':'CONDITIONS_STALE','/api/prior/generate':'PRIOR_GENERATION_FAILED',
-                 '/api/plans/approve':'APPROVAL_REQUIRED','/api/runs':'CAMPAIGN_START_FAILED'}
+                 '/api/plans/prepare':'PLAN_VALIDATION_REQUIRED','/api/runs':'CAMPAIGN_START_FAILED'}
         code = codes.get(request.url.path, 'EXECUTION_BINDING_FAILED')
         if not models.profile and request.url.path != '/api/models/analyze': code = 'MODEL_REQUIRED'
         detail = str(exc.detail)
@@ -1289,7 +1281,7 @@ def create_app(
         value = await create_new_task(request)
         from .history import atomic_json
         atomic_json(runtime.output_dir / 'continuation.json', {'continued_from_task_id':task_id,
-            'case_ref':original['lifecycle'].get('case_ref'), 'required_checks':['Case/Data','runtime context','approval validity','execution context']})
+            'case_ref':original['lifecycle'].get('case_ref'), 'required_checks':['Case/Data','runtime context','prepared_plan validity','execution context']})
         defaults['case_file'] = original['lifecycle'].get('case_ref') or ''
         return {**value, 'continued_from_task_id':task_id, 'requires_model_readback':True}
 
@@ -1393,7 +1385,7 @@ def create_app(
                 models.persist_selection(runtime.output_dir)
                 invalidate_review(runtime.output_dir, 'numerical_qualification_admission')
                 agent_graph.bind_registry(CapabilityRegistry(models.profile, models.catalog(), models.metrics()))
-            return {'admitted': admitted, 'requires_new_v3_proposal_and_cfd_approval': True}
+            return {'admitted': admitted, 'requires_validated_v3_execution_config': True}
         except (ValueError, OSError, KeyError) as exc:
             raise HTTPException(409, detail=str(exc)) from exc
 
@@ -1426,7 +1418,7 @@ def create_app(
                 agent_graph.bind_registry(CapabilityRegistry(models.profile, models.catalog(), models.metrics()))
             return {'admitted':{'adapter_sha256':admitted['adapter']['adapter_sha256'],
                                 'task_id':admitted['adapter']['task_id']},
-                    'requires_domain_prior_and_cfd_approval':True,'cfd_authorized':False}
+                    'requires_validated_domain_and_native_mapping':True}
         except (ValueError, OSError, KeyError) as exc:
             raise HTTPException(409, detail=str(exc)) from exc
 
@@ -1457,7 +1449,7 @@ def create_app(
                 models.persist_selection(runtime.output_dir)
                 invalidate_review(runtime.output_dir, 'read_only_run_diagnostics')
                 agent_graph.bind_registry(CapabilityRegistry(models.profile, models.catalog(), models.metrics()))
-            return {'derived_artifact': str(artifact), 'findings': summary, 'cfd_authorized': False,
+            return {'derived_artifact': str(artifact), 'findings': summary, 'solver_executed': False,
                     'requires_new_v3_review': True}
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(409, detail=str(exc)) from exc
@@ -1540,7 +1532,7 @@ def create_app(
             "conditions": conditions,
             "prior": prior_view(runtime.output_dir, conditions, busy=prior_busy()),
             "plan": plan,
-            "approval": approval_state(plan, graph_state),
+            "prepared_plan": prepared_plan_state(plan, graph_state),
             "agent": {**agent_graph.state_info(), "state": graph_state, "attempt": attempt},
             "mcp": {"endpoint": endpoint, **mcp},
             "defaults": defaults,
@@ -1548,8 +1540,8 @@ def create_app(
             "trials": trials,
         }
         if (output / 'admission_context.json').is_file():
-            from .pre_simulation.effusion_confirmation import EffusionConfirmationStore
-            document['effusion_admission'] = EffusionConfirmationStore(output).state()
+            from .pre_simulation.effusion_configuration import EffusionConfigurationStore
+            document['effusion_admission'] = EffusionConfigurationStore(output).state()
         document['lifecycle'] = project_lifecycle(document, runtime.output_dir, formal=formal, real_workflow=real_workflow)
         document['model_preset'] = raw_spec.get('ui_workflow') if real_workflow else None
         document['execution_jobs'] = [value for path in runtime.output_dir.rglob('trial_ledger/*/*.json')
@@ -1582,9 +1574,7 @@ def create_app(
             await build_live_state(request)
             if runtime.job_status in {'completed', 'failed'}:
                 registry.release(runtime.task_id, app_runtime.runtime_instance_id)
-        # Admission is a NEW task-local review, not a historical-result view.
-        # Keep general historical tasks read-only; this stage's middleware still
-        # forbids every mutation except the three explicit admission approvals.
+        # Keep historical task artifacts read-only; new task configuration is independent.
         if history_task_id and not (output / 'admission_context.json').is_file():
             value = registry.recover(history_task_id)
             value['history']['active_campaign'] = registry.active_campaign()
@@ -1592,8 +1582,8 @@ def create_app(
             return value
         return await build_live_state(request)
 
-    @app.post('/api/conditions/semantic-confirm')
-    async def confirm_semantic_conditions(request: Request, form: ConfirmSemanticRequest):
+    @app.post('/api/conditions/semantic-configure')
+    async def configure_semantic_conditions(request: Request, form: ConfigureSemanticRequest):
         if not runtime.can_control(request):
             raise HTTPException(status_code=403, detail='远程页面为只读')
         if control_lock.locked() or planning_busy() or models.busy or runtime.is_busy():
@@ -1602,33 +1592,10 @@ def create_app(
             try:
                 if await asyncio.to_thread(case_sha256, models.profile['case_file']) != models.profile['case_sha256']:
                     raise ValueError('Case changed; rescan before semantic confirmation')
-                semantic_prior_service.confirm(form)
+                semantic_prior_service.configure(form)
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
-            return {'confirmed': True, 'conditions': reviewed_conditions(await agent_graph.get_state(runtime.task_id))}
-
-    @app.post("/api/conditions/confirm")
-    async def confirm_conditions(request: Request, form: ConfirmConditionsRequest) -> dict:
-        if not runtime.can_control(request):
-            raise HTTPException(status_code=403, detail="远程页面为只读")
-        if control_lock.locked() or planning_busy() or models.busy or runtime.is_busy():
-            raise HTTPException(status_code=409, detail="请等待当前扫描、规划或运行完成")
-        async with control_lock:
-            graph_state = await agent_graph.get_state(runtime.task_id)
-            conditions = reviewed_conditions(graph_state)
-            if not conditions["can_confirm"] or form.fingerprint != conditions["fingerprint"]:
-                raise HTTPException(status_code=409, detail="条件已更新或尚未形成可执行任务，请刷新后确认")
-            try:
-                if await asyncio.to_thread(case_sha256, models.profile["case_file"]) != models.profile["case_sha256"]:
-                    raise ValueError("Case 已改变，请重新分析模型")
-            except (OSError, ValueError, RuntimeError) as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            from .history import atomic_json
-            atomic_json(runtime.output_dir / "conditions_confirmation.json", {
-                "fingerprint": conditions["fingerprint"], "identity": conditions["identity"],
-                "confirmed_at": _utc_now(), "confirmed_by": "local-user",
-            })
-            return {"confirmed": True, "conditions": reviewed_conditions(graph_state)}
+            return {'configured': True, 'conditions': reviewed_conditions(await agent_graph.get_state(runtime.task_id))}
 
     async def execute_prior(record: dict, conditions: dict, profile: dict, resolved: dict, directory: Path) -> None:
         from .history import atomic_json
@@ -1667,8 +1634,8 @@ def create_app(
         async with control_lock:
             graph_state = await agent_graph.get_state(runtime.task_id)
             conditions = reviewed_conditions(graph_state)
-            if conditions["status"] != "confirmed" or form.conditions_fingerprint != conditions["fingerprint"]:
-                raise HTTPException(status_code=409, detail="请先确认当前模型条件")
+            if conditions["status"] != "ready" or form.conditions_fingerprint != conditions["fingerprint"]:
+                raise HTTPException(status_code=409, detail="当前模型条件尚未通过校验")
             record = new_prior_record(conditions)
             from .history import atomic_json
             atomic_json(runtime.output_dir / "web_prior.json", record)
@@ -1683,7 +1650,7 @@ def create_app(
     @app.post("/api/plans")
     async def save_experiment_plan(request: Request, form: PlanRequest) -> dict[str, Any]:
         if real_workflow:
-            raise HTTPException(status_code=409, detail='真实闭环使用任务对话与正式先验审批，禁止回退到手动方案')
+            raise HTTPException(status_code=409, detail='真实闭环使用任务对话与正式先验配置校验，禁止回退到手动方案')
         if not runtime.can_control(request):
             raise HTTPException(status_code=403, detail="远程页面为只读")
         if runtime.is_busy() or models.busy or control_lock.locked():
@@ -1710,33 +1677,33 @@ def create_app(
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         graph_state = await agent_graph.get_state(runtime.task_id)
-        return {"saved": True, "plan": plan, "approval": approval_state(plan, graph_state)}
+        return {"saved": True, "plan": plan, "prepared_plan": prepared_plan_state(plan, graph_state)}
 
-    @app.post("/api/plans/approve")
-    async def approve_experiment_plan(
-        request: Request, form: ApprovePlanRequest
+    @app.post("/api/plans/prepare")
+    async def prepare_experiment_plan(
+        request: Request, form: PreparePlanRequest
     ) -> dict[str, Any]:
         if not runtime.can_control(request):
             raise HTTPException(status_code=403, detail="远程页面为只读")
         if control_lock.locked():
             raise HTTPException(status_code=409, detail="请等待当前操作完成")
         async with control_lock:
-            return await approve_experiment_plan_inner(request, form)
+            return await prepare_experiment_plan_inner(request, form)
 
-    async def approve_experiment_plan_inner(
-        request: Request, form: ApprovePlanRequest
+    async def prepare_experiment_plan_inner(
+        request: Request, form: PreparePlanRequest
     ) -> dict[str, Any]:
         if not runtime.can_control(request):
             raise HTTPException(status_code=403, detail="远程页面为只读")
         if runtime.is_busy() or models.busy:
             raise HTTPException(status_code=409, detail="请等待当前操作完成")
         if planning_busy():
-            raise HTTPException(status_code=409, detail="Agent 正在规划，不能审批旧状态")
+            raise HTTPException(status_code=409, detail="Agent 正在规划，不能配置校验旧状态")
         if (real_workflow and runtime.planning_mode != 'agent_v3'
                 and semantic_prior_service.conditions({}).get('planning_mode') != 'generic_semantic'):
             raise HTTPException(status_code=409, detail='真实闭环必须通过 Agent V3、正式先验与执行绑定')
         if not models.profile:
-            raise HTTPException(status_code=409, detail="没有可审批的实验方案")
+            raise HTTPException(status_code=409, detail="没有可配置校验的实验方案")
         try:
             graph_state = await agent_graph.get_state(runtime.task_id)
             review_binding = require_review(
@@ -1745,21 +1712,20 @@ def create_app(
             )
             conditions = reviewed_conditions(graph_state)
             if conditions.get('planning_mode') == 'generic_semantic':
-                frozen = await semantic_prior_service.freeze(conditions, form.approved_by)
-                record = {'approval_scope': 'SEMANTIC_PRIOR_ONLY', 'approved_by': form.approved_by,
-                    'fingerprint': frozen['frozen_prior_digest'], 'frozen_prior_id': frozen['frozen_prior_id'],
+                frozen = await semantic_prior_service.freeze(conditions)
+                record = {'validation_scope': 'SEMANTIC_PRIOR_ONLY', 'fingerprint': frozen['frozen_prior_digest'], 'frozen_prior_id': frozen['frozen_prior_id'],
                     'conditions_fingerprint': conditions['fingerprint'], 'web_review': review_binding,
                     'execution_ready': False, 'execution_blocker': frozen['execution_blocker']}
                 from .history import atomic_json
                 atomic_json(runtime.output_dir / 'frozen_prior.json', frozen)
-                atomic_json(approval_path(), record)
-                return {'approved': True, 'fingerprint': record['fingerprint'],
+                atomic_json(execution_plan_path(), record)
+                return {'ready': True, 'fingerprint': record['fingerprint'],
                         'execution_mode': 'SEMANTIC_PRIOR_ONLY', 'execution_ready': False}
             if runtime.planning_mode == "agent_v3":
                 resolved = (graph_state or {}).get("resolved_task")
                 if (
                     not graph_state
-                    or graph_state.get("status") not in {"awaiting_approval", "ready_to_run"}
+                    or graph_state.get("status") not in {"ready_to_run", "ready_to_run"}
                     or not resolved
                     or not resolved.get("executable")
                     or graph_state.get("validation_errors")
@@ -1768,57 +1734,43 @@ def create_app(
                         for issue in graph_state.get("active_issues", [])
                     )
                 ):
-                    raise ValueError("V3 规划尚未形成可执行且已验证的待审批任务")
+                    raise ValueError("V3 规划尚未形成可执行且已验证的待配置校验任务")
                 if (
                     form.plan_revision != int((graph_state or {}).get("plan_revision", 0))
                     or form.planning_attempt_id != (graph_state or {}).get("planning_attempt_id")
                 ):
-                    raise ValueError("审批请求不是当前 V3 revision/attempt，请刷新后重试")
-                record = approve_resolved_task(
+                    raise ValueError("配置校验请求不是当前 V3 revision/attempt，请刷新后重试")
+                record = prepare_resolved_task(
                     models.profile,
                     resolved,
-                    form.approved_by,
-                    v3_approval_context(graph_state),
+                                        v3_plan_context(graph_state),
                 )
                 registry = CapabilityRegistry(models.profile, models.catalog(), models.metrics())
                 experiment = application.compile_plan(
                     raw_spec, models.profile, resolved, registry, models.profile["endpoint"],
                     task_id=runtime.output_dir.name,
                 )
-                record["execution_approval"] = seal_execution(
-                    experiment, registry, approval_id=record["fingerprint"],
-                    approved_by=form.approved_by, mode="V3_APPROVED",
-                ).model_dump(mode="json")
+                validate_experiment(experiment, registry)
                 if formal is not None:
-                    compiled = await formal.approve(record, reviewed_conditions(graph_state), runtime.output_dir)
-                    record['execution_approval'] = compiled.experiment.execution_approval.model_dump(mode='json')
+                    await formal.prepare(record, reviewed_conditions(graph_state), runtime.output_dir)
             elif runtime.planning_mode == "manual":
                 plan = current_plan()
                 if plan is None:
-                    raise ValueError("没有可审批的手动实验方案")
-                record = approve_plan(models.profile, plan, form.approved_by)
+                    raise ValueError("没有可配置校验的手动实验方案")
+                record = prepare_plan(models.profile, plan)
             else:
                 raise ValueError("请先选择 Agent V3 或手动规划模式")
             from .history import atomic_json
             if review_binding:
                 record["web_review"] = review_binding
-            execution_seal = record.get("execution_approval")
-            if execution_seal:
-                baseline_binding = json.loads(execution_seal["payload_json"]).get("execution_binding")
-                if baseline_binding:
-                    atomic_json(runtime.output_dir / "execution_binding.json", baseline_binding)
-            atomic_json(approval_path(), record)
-            if runtime.planning_mode == "agent_v3" and graph_state.get("status") == "awaiting_approval":
-                graph_state = await agent_graph.approve(
-                    runtime.task_id, record["fingerprint"]
-                )
+            atomic_json(execution_plan_path(), record)
         except (PermissionError, RuntimeError, ValueError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {
-            "approved": True,
+            "ready": True,
             "fingerprint": record["fingerprint"],
             "agent_status": (graph_state or {}).get("status"),
-            "execution_mode": (record.get("execution_approval") or {}).get("mode", "MANUAL_LEGACY"),
+            "execution_mode": "VALIDATED_EXPERIMENT",
         }
 
     @app.post("/api/agent/messages", status_code=status.HTTP_202_ACCEPTED)
@@ -1863,7 +1815,7 @@ def create_app(
         if not runtime.can_control(request):
             raise HTTPException(status_code=403, detail="远程页面为只读")
         if prior_busy() or control_lock.locked():
-            raise HTTPException(status_code=409, detail="请等待先验推理或审批完成")
+            raise HTTPException(status_code=409, detail="请等待先验推理或配置校验完成")
         record = attempt_store.get(attempt_id)
         if record is None or record.get("task_id") != runtime.task_id:
             raise HTTPException(status_code=404, detail="规划 attempt 不存在")
@@ -1934,44 +1886,44 @@ def create_app(
                 if runtime.is_busy():
                     raise RuntimeError("已有计算正在运行")
                 plan = current_plan()
-                approval = _read_json(approval_path())
-                if approval is None:
+                prepared_plan = _read_json(execution_plan_path())
+                if prepared_plan is None:
                     raise PermissionError("请先保存并确认 Objective / Gate 实验方案")
                 graph_state = await agent_graph.get_state(runtime.task_id)
-                require_review(runtime.output_dir, reviewed_conditions(graph_state), approval=approval)
-                if approval.get('approval_scope') == 'SEMANTIC_PRIOR_ONLY':
-                    raise PermissionError('Semantic prior approval cannot authorize a campaign; execution mapping is unverified')
-                is_v3_approval = bool(approval.get("payload", {}).get("agent_v3"))
+                require_review(runtime.output_dir, reviewed_conditions(graph_state), prepared_plan=prepared_plan)
+                if prepared_plan.get('validation_scope') == 'SEMANTIC_PRIOR_ONLY':
+                    raise PermissionError('Semantic prior prepared_plan cannot authorize a campaign; execution mapping is unverified')
+                is_v3_plan = bool(prepared_plan.get("payload", {}).get("agent_v3"))
                 if runtime.planning_mode == "agent_v3":
                     if not form.start_request_id:
-                        raise PermissionError("V3 启动必须携带审批指纹作为幂等键")
-                    if not is_v3_approval:
-                        raise PermissionError("当前任务需要 V3 审批，禁止回退到手动方案")
+                        raise PermissionError("V3 启动必须携带独立请求 ID 作为幂等键")
+                    if not is_v3_plan:
+                        raise PermissionError("当前任务需要 V3 配置校验，禁止回退到手动方案")
                     if not graph_state or not graph_state.get("resolved_task"):
                         raise PermissionError("V3 ResolvedTaskObject 不存在")
                     if graph_state.get("status") != "ready_to_run":
-                        raise PermissionError("V3 任务尚未完成审批或当前状态不可执行")
+                        raise PermissionError("V3 任务尚未完成配置校验或当前状态不可执行")
                     if any(
                         issue.get("status") == "open" and issue.get("severity") == "blocking"
                         for issue in graph_state.get("active_issues", [])
                     ):
                         raise PermissionError("V3 任务仍存在阻断问题")
-                    assert_resolved_approval(
+                    validate_resolved_plan(
                         models.profile,
                         graph_state["resolved_task"],
-                        approval,
-                        v3_approval_context(graph_state),
+                        prepared_plan,
+                        v3_plan_context(graph_state),
                     )
                     resolved = graph_state["resolved_task"]
                     task_object = resolved["task"]
                     if form.case_file != models.profile["case_file"] or form.endpoint != models.profile["endpoint"]:
                         raise ValueError("模型或 MCP 地址已改变，请重新规划")
                     if form.target_trials != task_object["termination"]["max_trials"]:
-                        raise PermissionError("Trial 预算与已审批 V3 任务不一致")
+                        raise PermissionError("Trial 预算与已配置校验 V3 任务不一致")
                     if form.iterations != task_object["solver_requirements"]["iterations"]:
-                        raise PermissionError("求解迭代数与已审批 V3 任务不一致")
+                        raise PermissionError("求解迭代数与已配置校验 V3 任务不一致")
                     if await asyncio.to_thread(case_sha256, form.case_file) != models.profile["case_sha256"]:
-                        raise ValueError("Case SHA256 已变化，请重新分析和审批")
+                        raise ValueError("Case SHA256 已变化，请重新分析和配置校验")
                     registry = (formal.pending.registry if formal is not None and formal.pending else CapabilityRegistry(
                         models.profile, models.catalog(), models.metrics()
                     ))
@@ -1985,13 +1937,7 @@ def create_app(
                         form.endpoint,
                         task_id=runtime.output_dir.name,
                     )
-                    if not approval.get("execution_approval"):
-                        raise PermissionError("旧 V3 审批缺少完整执行契约，请重新审批")
-                    execution_approval = ExecutionApproval.model_validate(approval["execution_approval"])
-                    if execution_approval.approval_id != approval["fingerprint"]:
-                        raise PermissionError("完整执行契约与 V3 审批身份不一致")
-                    experiment = replace(experiment, execution_approval=execution_approval)
-                    require_execution_approval(experiment, registry)
+                    validate_experiment(experiment, registry)
                     runtime.objective_direction = experiment.semantic_spec.objective.direction
                     if formal is not None:
                         registry = formal.pending.registry
@@ -2008,9 +1954,9 @@ def create_app(
                     defaults.update(form.model_dump())
                     return {"accepted": True, "status": "running", "mode": "agent_v3"}
                 if runtime.planning_mode != "manual":
-                    raise PermissionError("请先选择并审批一种规划模式")
-                if is_v3_approval:
-                    raise PermissionError("当前任务是手动模式，禁止使用 V3 审批记录")
+                    raise PermissionError("请先选择并配置校验一种规划模式")
+                if is_v3_plan:
+                    raise PermissionError("当前任务是手动模式，禁止使用 V3 配置校验记录")
                 if plan is None:
                     raise PermissionError("实验方案不存在")
                 if not form.parameters:
@@ -2026,9 +1972,9 @@ def create_app(
                 )
                 if submitted != plan:
                     raise PermissionError(
-                        "提交内容与已审批方案不一致，请重新保存并确认"
+                        "提交内容与已配置校验方案不一致，请重新保存并确认"
                     )
-                catalog = await models.validate_approved_run(form, plan, approval)
+                catalog = await models.validate_planned_run(form, plan, prepared_plan)
                 spec = compile_experiment_spec(
                     raw_spec,
                     models.profile,
@@ -2051,7 +1997,7 @@ def create_app(
         request: Request, form: DirectRunRequest
     ) -> dict[str, Any]:
         if real_workflow:
-            raise HTTPException(status_code=409, detail='正式闭环使用已审批的 Campaign 和独立验证；单点入口未获本次预算授权')
+            raise HTTPException(status_code=409, detail='正式闭环使用已配置校验的 Campaign 和独立验证；单点入口不符合当前计算预算')
         if not runtime.can_control(request):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -2152,7 +2098,7 @@ def create_app(
         if action == 'intent': return await agent_message(request, AgentMessageRequest.model_validate(payload))
         if action == 'confirm-conditions': return await confirm_conditions(request, ConfirmConditionsRequest.model_validate(payload))
         if action == 'generate-prior': return await request_prior(request, GeneratePriorRequest.model_validate(payload))
-        if action == 'approve-prior': return await approve_experiment_plan(request, ApprovePlanRequest.model_validate(payload))
+        if action == 'approve-prior': return await prepare_experiment_plan(request, PreparePlanRequest.model_validate(payload))
         if action == 'start-campaign': return await start_run(request, RunRequest.model_validate(payload))
         if action == 'prepare-execution':
             if formal is not None:
@@ -2166,7 +2112,7 @@ def create_app(
                 except (PermissionError, ValueError) as exc:
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
                 return {'ready':True,'validation':validated}
-            return {'ready':True,'execution_mode':'V3_APPROVED', 'real_workflow':False}
+            return {'ready':True,'execution_mode':'V3_VALIDATED', 'real_workflow':False}
         raise HTTPException(status_code=409, detail='独立验证由正式 Campaign 自动执行；禁止重复复算')
 
     @app.get("/api/tasks/current/plan")
@@ -2221,7 +2167,7 @@ def create_app(
         ]
         trials = _trial_documents(runtime.output_dir)
         verification = _read_json(runtime.output_dir / "verification" / "result.json")
-        approval = _read_json(approval_path())
+        prepared_plan = _read_json(execution_plan_path())
         planning_attempts = [
             record for record in attempt_store.records.values()
             if record.get("task_id") == runtime.task_id
@@ -2249,7 +2195,7 @@ def create_app(
                 "physical_clarifications": category_counts["physical_clarification"],
                 "technical_hints": category_counts["technical_repair"],
                 "recorded_manual_contract_edits": 0,
-                "approved": bool(approval),
+                "ready": bool(prepared_plan),
                 "note": None if intervention_coverage_complete else (
                     "该任务早于结构化干预审计；零计数不能解释为没有人工技术提示"
                 ),

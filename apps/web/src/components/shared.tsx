@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react';
 import type {Stage} from '../api';
 export const stages:Stage[]=['prior','mapping','execution'];
-export const names={prior:'先验审阅',mapping:'映射审阅',execution:'执行审批'};
+export const names={prior:'先验审阅',mapping:'映射审阅',execution:'执行方案'};
 export const statusName:Record<string,string>={WAITING_FOR_ANALYSIS:'等待分析',AWAITING_REVIEW:'待人工审阅',REVIEWED:'已审阅',CHANGES_REQUESTED:'待补充研究',STALE:'版本已变化 · 需重新分析'};
 export const short=(s?:string|null)=>s?s.slice(0,12)+'…':'未提供';
 export function Icon({name}:{name:string}){return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name==='model'?<><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>:name==='agent'?<path d="M21 11.5A8.5 8.5 0 0 1 12.5 20a9 9 0 0 1-4-.9L3 21l1.9-5.5A9 9 0 1 1 21 11.5Z"/>:name==='monitor'?<path d="M3 12h4l3-7 4 14 3-7h4"/>:name==='results'?<path d="M4 20V4m0 16h16M8 16v-5m5 5V8m5 8V5"/>:name==='full'?<path d="M8 3H3v5m13-5h5v5m0 8v5h-5M3 16v5h5"/>:name==='panel'?<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></>:<path d="M5 12h14m-6-6 6 6-6 6"/>}</svg>}

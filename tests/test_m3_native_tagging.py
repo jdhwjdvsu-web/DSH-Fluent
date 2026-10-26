@@ -14,7 +14,7 @@ def fixture(tmp_path):
     a, _, values = adapter_fixture(tmp_path)
     a['qualification']['geometry_rule_version'] = pw.NATIVE_TAGGING_RULE_VERSION
     a['native_evidence_binding'] = dict(task_id=a['task_id'], case_sha256=a['case_sha256'],
-        source_input_sha256=a['source_input_sha256'], session_id='OFFLINE_SESSION', grant_id='OFFLINE_GRANT',
+        source_input_sha256=a['source_input_sha256'], session_id='OFFLINE_SESSION', context_id='OFFLINE_GRANT',
         generation=['OFFLINE_EPOCH', 1, 1, 3], code_sha256='c'*64, resource_sha256='d'*64,
         frame_sha256=pw.digest(a['frame']))
     values['axial_shift'] = .0003
@@ -96,7 +96,7 @@ def artifacts(tmp_path):
     a['qualification']['readback_sha256']=pw.digest(receipt)
     a.pop('adapter_sha256');a['adapter_sha256']=pw.digest(a)
     summary=dict(status='QUALIFIED_NONZERO_AND_RESTORE',solver_iterations=0,initialization_executed=False,
-        optuna_executed=False,cfd_authorized=False,source_case_unchanged=True,source_input_unchanged=True,
+        optuna_executed=False,solver_executed=False,source_case_unchanged=True,source_input_unchanged=True,
         zero_definition_exact=True,task_id=a['task_id'],source_case_sha256=a['case_sha256'],source_input_sha256=a['source_input_sha256'])
     restored=dict(passed=True,native_readback=a['model_state'],binding=a['native_evidence_binding'],
         native_tagging_verified=True,source_case_sha256=a['case_sha256'])
@@ -114,7 +114,7 @@ def test_native_admission_requires_external_trusted_registry(tmp_path):
     with pytest.raises(ValueError,match='Server-owned'):
         pq.admit(folder,allowed_root=tmp_path,profile=profile,task_id=a['task_id'])
     result=pq.admit(folder,allowed_root=tmp_path,profile=profile,task_id=a['task_id'],trusted_native_receipts=expected)
-    assert result['cfd_authorized_by_qualification'] is False
+    assert result['solver_executed_by_qualification'] is False
     assert 'native_meshes.json' not in result['artifact_sha256']
     assert result['adapter']['qualification']['geometry_rule_version']==pw.NATIVE_TAGGING_RULE_VERSION
 

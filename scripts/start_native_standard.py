@@ -11,7 +11,7 @@ import uvicorn
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=18815)
-    parser.add_argument('--approved-child',action='store_true',help=argparse.SUPPRESS)
+    parser.add_argument('--qualified-child',action='store_true',help=argparse.SUPPRESS)
     parser.add_argument('--workspace',type=Path)
     parser.add_argument('--resume-current',action='store_true',help='Reuse this candidate own workspace; never an external or 18811 workspace.')
     parser.add_argument('--open',action='store_true',help='Open the owned authenticated local page after startup.')
@@ -22,10 +22,10 @@ def main():
     with socket.socket() as probe:
         try:probe.bind(('127.0.0.1',args.port))
         except OSError:raise SystemExit('PORT_ALREADY_OWNED_NO_RESTART')
-    if args.approved_child:
+    if args.qualified_child:
         candidate=json.loads((ROOT.parent/'candidate.json').read_text(encoding='utf-8'))
         if candidate['status']!='BUILDING' or not candidate.get('owner') or candidate['tests']['status']!='PASS':
-            raise SystemExit('APPROVED_FROZEN_CANDIDATE_REQUIRED')
+            raise SystemExit('QUALIFIED_FROZEN_CANDIDATE_REQUIRED')
     if args.online:
         import hashlib
         assets=json.loads((ROOT.parent/'runtime-assets.json').read_text(encoding='utf-8'))
@@ -47,7 +47,7 @@ def main():
     evidence=ROOT/'evidence/ui-v05'/('native-'+run)
     app=create_app(ROOT,workspace,evidence,args.port,development=True,native_standard=True,offline_fixture=not args.online)
     # Native tools replace the custom P3 coding surface. Existing engineering
-    # tool implementations and R/D/E verification remain in the plugin.
+    # Tool implementations and scientific validation remain in the plugin.
     ticket=app.state.security.issue()
     receipt={'url':f'http://127.0.0.1:{args.port}/#access={ticket}','workspace':str(workspace),'port':args.port,'pid':os.getpid(),'fixture':not args.online,'profile':'simulation-agent-native-standard-v1'}
     (workspace/'launcher.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')

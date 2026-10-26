@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from ..execution_approval import digest
+from ..execution_validation import digest
 from .variables import _VARIABLES
 
 INTENT_CANONICALIZATION_VERSION = "1"

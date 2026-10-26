@@ -76,7 +76,7 @@ def admit_basic(directory, *, allowed_root, task_id, session_id, code_sha256, ge
         raise ValueError('BASIC_DESCRIPTOR_PROFILE_OR_SOURCE_CASE_DRIFT')
     return {'adapter':a,'profile':profile,'source_native_basic_validation':'PASS',
             'candidate_status':'PREPARED_FOR_GUARDED_EXECUTION','enhanced_geometry_analysis':'UNKNOWN',
-            'per_hole_mapping_verification':'NOT_VERIFIED','cfd_authorized':False,
+            'per_hole_mapping_verification':'NOT_VERIFIED','solver_executed':False,
             'artifacts':{name:str(folder/name) for name in names}}
 
 
@@ -91,13 +91,13 @@ def catalog_view(profile):
     signature = copy.deepcopy(profile.get('signature') or {})
     audit = {'geometry_rule_version': GEOMETRY_RULE_VERSION, 'groups': [],
              'blocked_count': 0, 'source_profile_modified': False,
-             'cfd_authorized': False, 'online_admission_performed': False}
+             'solver_executed': False, 'online_admission_performed': False}
     controls = signature.get('native_controls', {})
     if not isinstance(controls, dict):
         signature['native_controls'] = {}
         audit['blocked_count'] = 1
         audit['groups'].append({'status': 'INVALID_OR_UNVERIFIED_NONEXECUTABLE',
-                               'descriptor_available': False, 'cfd_authorized': False,
+                               'descriptor_available': False, 'solver_executed': False,
                                'reason': 'Native controls container is not a mapping'})
         return signature, audit
     groups = controls.get('position_groups', [])
@@ -105,13 +105,13 @@ def catalog_view(profile):
         controls['position_groups'] = []
         audit['blocked_count'] = 1
         audit['groups'].append({'status': 'INVALID_OR_UNVERIFIED_NONEXECUTABLE',
-                               'descriptor_available': False, 'cfd_authorized': False,
+                               'descriptor_available': False, 'solver_executed': False,
                                'reason': 'Position groups container is not a list'})
         return signature, audit
     current = []
     for ordinal, group in enumerate(groups):
         row = {'ordinal': ordinal, 'status': 'INVALID_OR_UNVERIFIED_NONEXECUTABLE',
-               'descriptor_available': False, 'cfd_authorized': False}
+               'descriptor_available': False, 'solver_executed': False}
         if isinstance(group, dict):
             qualification = group.get('qualification')
             row.update(adapter_sha256=group.get('adapter_sha256'),
@@ -132,7 +132,7 @@ def catalog_view(profile):
         else:
             current.append(checked)
             row.update(status='CURRENT_POLICY_DESCRIPTOR_VALID', descriptor_available=True,
-                       reason='Strict descriptor validation only; Task admission and execution approval still required')
+                       reason='Strict descriptor validation only; Task admission and execution configuration validation still required')
         audit['groups'].append(row)
     if 'position_groups' in controls:
         controls['position_groups'] = current
@@ -172,7 +172,7 @@ def admit(directory, *, allowed_root, profile, task_id, trusted_native_receipts=
     receipt=documents[names[2]]; geometry=documents[names[3]]; restored=documents[names[4]]; meshes=documents[names[5]]
     if (summary.get('status')!='QUALIFIED_NONZERO_AND_RESTORE' or summary.get('solver_iterations')!=0
             or summary.get('initialization_executed') is not False or summary.get('optuna_executed') is not False
-            or summary.get('cfd_authorized') is not False or summary.get('source_case_unchanged') is not True
+            or summary.get('solver_executed') is not False or summary.get('source_case_unchanged') is not True
             or summary.get('source_input_unchanged') is not True or summary.get('zero_definition_exact') is not True
             or adapter['task_id']!=task_id or summary.get('task_id')!=task_id
             or adapter['case_sha256']!=profile['case_sha256'] or summary.get('source_case_sha256')!=profile['case_sha256']
@@ -208,4 +208,4 @@ def admit(directory, *, allowed_root, profile, task_id, trusted_native_receipts=
     if case_sha256(profile['case_file'])!=adapter['case_sha256']:
         raise ValueError('Selected source Case changed')
     return {'adapter':adapter,'evidence_directory':str(folder),'artifact_sha256':hashes,
-            'cfd_authorized_by_qualification':False,'search_domain_approved':False}
+            'solver_executed_by_qualification':False,'search_domain_verified':False}

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastmcp import Client
 from dsh_fluent.controlled_load_attestation import AttestationValidator
-from dsh_fluent.execution_approval import digest
+from dsh_fluent.execution_validation import digest
 from dsh_fluent.metric_catalog import resolve_metrics
 from dsh_fluent.parameter_rules import resolve_parameters
 

@@ -447,14 +447,14 @@ class SolverPolicyBinding(StrictContract):
     planning_solver_preset: dict
     planning_solver_preset_digest: str
     planning_solver_scope: str
-    approved_execution_solver_policy: SolverExecutionPolicy
+    execution_solver_policy: SolverExecutionPolicy
     execution_solver_policy_digest: str
     execution_policy_source: dict
-    execution_approval_reference: dict
+    execution_configuration: dict
     legacy_scope_provenance: dict | None = None
     differences: list[dict]
     conflict_classification: Literal["MATCH", "ADVISORY_DIFFERENCE", "VALIDATION_CONFIG_LEAKAGE"]
-    resolution: Literal["REQUIRED_POLICY_MATCHED", "APPROVED_EXECUTION_POLICY_SELECTED", "VALIDATION_CONFIG_EXCLUDED"]
+    resolution: Literal["REQUIRED_POLICY_MATCHED", "VALIDATED_EXECUTION_POLICY_SELECTED", "VALIDATION_CONFIG_EXCLUDED"]
     resolution_basis: list[str]
 
 
@@ -517,7 +517,6 @@ class PriorValidation(StrictContract):
 class OptimizationTask(StrictContract):
     schema_version: Literal[1] = PRE_SIMULATION_SCHEMA_VERSION
     task_id: str = Field(min_length=1, max_length=120)
-    approval_id: str = Field(min_length=1, max_length=120)
     case_fingerprint: str = Field(min_length=1, max_length=256)
     profile_version: str = Field(min_length=1, max_length=100)
     prior: OptimizationPrior
@@ -533,7 +532,7 @@ class OptimizationTask(StrictContract):
     solver_execution_policy: SolverExecutionPolicy | None = None
 
     @model_validator(mode="after")
-    def approved_contract(self) -> OptimizationTask:
+    def validated_contract(self) -> OptimizationTask:
         if not self.prior_validation.valid:
             raise ValueError("OptimizationTask requires successful PriorValidation")
         if self.prior.profile_version != self.profile_version:

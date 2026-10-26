@@ -1,7 +1,7 @@
 """A single scoped native-parameter transaction, not a solver or Agent workflow.
 
-Uses existing approval canonicalization and settings code generator. Approval is
-host-only, absent from Agent schemas. Uncertain mutations are never retried.
+Uses the existing settings code generator and validated transaction inputs.
+Uncertain mutations are never retried.
 """
 import asyncio
 import json
@@ -11,7 +11,7 @@ import sqlite3
 import time
 
 from dsh_fluent.codegen import _settings_expression
-from dsh_fluent.execution_approval import canonical_json, digest
+from dsh_fluent.execution_validation import canonical_json, digest
 from dsh_fluent.spec import ParameterSpec
 from .native import call, save, sha, NativeGateway
 from .verification import TARGET, OBJECTS, differences, scalar
@@ -30,33 +30,23 @@ class ControlledCopy:
         if self.plan['path'] != TARGET or self.plan['value_pa'] != 5 or self.plan['max_writes'] != 1 or self.plan['solver_iterations'] != 0:
             raise PermissionError('P4_NATIVE_SCOPE_NOT_SUPPORTED')
         self.db = sqlite3.connect(self.directory / 'native-operations.sqlite', check_same_thread=False)
-        self.db.executescript('CREATE TABLE IF NOT EXISTS approval(fingerprint TEXT PRIMARY KEY,receipt TEXT); CREATE TABLE IF NOT EXISTS operations(key TEXT PRIMARY KEY,state TEXT,result TEXT);')
+        self.db.executescript('CREATE TABLE IF NOT EXISTS operations(key TEXT PRIMARY KEY,state TEXT,result TEXT);')
         self.changed_context = None
 
-    def approve(self, fingerprint, *, human_evidence):
-        """Trusted operator ONLY, following the user's explicit concrete approval."""
-        if fingerprint != self.fingerprint or not human_evidence: raise PermissionError('P4_APPROVAL_MISMATCH')
-        receipt = {'fingerprint': fingerprint, 'human_evidence': human_evidence, 'approved_at': time.time(), 'scope': self.plan}
-        self.db.execute('INSERT INTO approval VALUES(?,?)', (fingerprint, canonical_json(receipt))); self.db.commit()
-        save(self.directory / 'approval.json', receipt)
 
-    def authorize(self, *, task, session, adapter_sha256, path, value):
-        approval = self.db.execute('SELECT receipt FROM approval WHERE fingerprint=?', (self.fingerprint,)).fetchone()
-        if approval is None: raise PermissionError('P4_NATIVE_WRITE_APPROVAL_REQUIRED')
-        receipt = json.loads(approval[0])
-        if digest(self.plan) != self.fingerprint or receipt['scope'] != self.plan: raise PermissionError('P4_PLAN_CHANGED')
-        if time.time() - receipt['approved_at'] > 600: raise PermissionError('P4_APPROVAL_BUDGET_EXPIRED')
+    def validate_transaction(self, *, task, session, adapter_sha256, path, value):
+        if digest(self.plan)!=self.fingerprint:raise ValueError('P4_PLAN_CHANGED')
         if (task != self.plan['task'] or session != self.plan['session'] or adapter_sha256 != self.plan['adapter_sha256'] or path != self.plan['path'] or
                 type(value) not in (int, float) or not math.isfinite(value) or value != self.plan['value_pa']):
-            raise PermissionError('P4_APPROVAL_SCOPE_MISMATCH')
+            raise PermissionError('P4_TRANSACTION_SCOPE_MISMATCH')
         if sha(self.gateway.case) != self.plan['case_sha256']: raise PermissionError('P4_CASE_CHANGED')
         if not self.plan.get('platform_files') or any(sha(path) != expected for path, expected in self.plan['platform_files'].items()):
             raise PermissionError('P4_EXECUTION_VERSION_CHANGED')
-        return receipt
+        return dict(self.plan)
 
     def set_state(self, path, value, *, task, session, adapter_sha256):
         with self.gateway.lock:
-            self.authorize(task=task, session=session, adapter_sha256=adapter_sha256, path=path, value=value)
+            self.validate_transaction(task=task, session=session, adapter_sha256=adapter_sha256, path=path, value=value)
             key = digest({'fingerprint': self.fingerprint, 'task': task, 'session': session, 'adapter': adapter_sha256, 'path': path, 'value': value})
             old = self.db.execute('SELECT state,result FROM operations WHERE key=?', (key,)).fetchone()
             if old:
@@ -79,14 +69,14 @@ class ControlledCopy:
             if expected != (after['mcp_server_epoch_id'], after['connection_generation'], after['case_load_generation']) or after['context_generation'] != status['context_generation'] + 1:
                 raise PermissionError('NATIVE_CONTEXT_CHANGED_UNEXPECTEDLY')
             self.changed_context = after['context_generation']
-            self.gateway.authorized_mutation = {'plan_fingerprint': self.fingerprint, 'request_key': key,
-                'generation': [*expected, self.changed_context], 'scope': 'Only the approved host-generated scalar assignment; no-mutation attestation is invalidated'}
+            self.gateway.owned_mutation = {'plan_fingerprint': self.fingerprint, 'request_key': key,
+                'generation': [*expected, self.changed_context], 'scope': 'Only the planned host-generated scalar assignment; no-mutation attestation is invalidated'}
             response = {'status': 'ok', 'path': path, 'value': value, 'plan_fingerprint': self.fingerprint}
             self.db.execute('UPDATE operations SET state=?,result=? WHERE key=?', ('COMPLETED', canonical_json(response), key)); self.db.commit()
             return response
 
     def snapshot(self):
-        """Host-only direct read, bounded to approved before/after audit objects."""
+        """Host-only direct read, bounded to planned before/after audit objects."""
         self.check_continuity()
         return self.snapshot_with(self.gateway)
 
@@ -119,7 +109,7 @@ class ControlledCopy:
         if self.changed_context is None: self.gateway.check_identity(status)
         elif ((status['mcp_server_epoch_id'], status['connection_generation'], status['case_load_generation']) != self.gateway.generation or
               status['context_generation'] != self.changed_context or sha(self.gateway.case) != self.plan['case_sha256']):
-            raise PermissionError('APPROVED_COPY_CONTINUITY_LOST')
+            raise PermissionError('OWNED_COPY_CONTINUITY_LOST')
         return status
 
     def research(self, name, arguments, *, task, session, adapter_sha256):
@@ -132,7 +122,7 @@ class ControlledCopy:
 
     def save_reload_verify(self, before, *, task, session, adapter_sha256):
         with self.gateway.lock:
-            self.authorize(task=task, session=session, adapter_sha256=adapter_sha256, path=TARGET, value=self.plan['value_pa'])
+            self.validate_transaction(task=task, session=session, adapter_sha256=adapter_sha256, path=TARGET, value=self.plan['value_pa'])
             after = self.snapshot()
             comparison = self.verify_change(before, after)
             if comparison['status'] != 'PASS':

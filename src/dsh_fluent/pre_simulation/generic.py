@@ -66,7 +66,7 @@ class PriorSemanticGate:
             if descriptor.native_source.profile_version != version:
                 failures.append(descriptor.variable_id + ':STALE_DESCRIPTOR')
         return {'gate': 'PriorSemanticGate', 'version': 'generic-v1', 'passed': not failures,
-                'failures': failures, 'approval_scope': SCOPE, 'execution_authority_granted': False,
+                'failures': failures, 'validation_scope': SCOPE, 
                 'model_identity_scope': 'MODEL_PROFILE_SNAPSHOT_ONLY',
                 'active_case_identity_verified_by_this_gate': False,
                 'aggregate_profile_verification': profile.verification.value}
@@ -140,7 +140,7 @@ class GenericPriorOrchestrator:
             physics_features=features, candidate_variables=candidates, variable_routes=routes,
             feasible_ranges=ranges, capability_registry=snapshot, relation_candidates=rows,
             feature_registry_version=GenericFeatureRegistry.VERSION, missing_information=missing,
-            semantic_context={'approval_scope': SCOPE, 'execution_ready': False,
+            semantic_context={'validation_scope': SCOPE, 'execution_ready': False,
                 'model_semantic_profile': semantic.model_dump(mode='json'),
                 'objective': objective.model_dump(mode='json'),
                 'applicable_evidence': [e.model_dump(mode='json') for e in evidence
@@ -177,7 +177,7 @@ def validate_semantic_prior(prepared, prior):
         errors.append('SEMANTIC_CONTEXT_INVALID')
     if request.semantic_context.get('model_semantic_profile') != prepared.semantic_profile.model_dump(mode='json'):
         errors.append('SEMANTIC_PROFILE_CHANGED')
-    if request.semantic_context.get('approval_scope') != SCOPE or request.semantic_context.get('execution_ready') is not False:
+    if request.semantic_context.get('validation_scope') != SCOPE or request.semantic_context.get('execution_ready') is not False:
         errors.append('SEMANTIC_SCOPE_REQUIRED')
     if prior.profile_version != request.model_profile.profile_version:
         errors.append('STALE_PRIOR')

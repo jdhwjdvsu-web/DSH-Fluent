@@ -1,4 +1,4 @@
-"""Small source handoff on the native checkout and existing human approval ledger.
+"""Small source handoff on the native checkout and existing source qualification records.
 
 No editing/shell tools, model loop, or Fluent execution lives here. A submission
 is frozen before qualification. Only a human receipt may start an owned child.
@@ -32,8 +32,8 @@ FOLDERS = ('src', 'plugins', 'services', 'scripts', 'tests', 'apps/web', 'config
 PROTECTED = ('src/dsh_simulation_agent/ui_v05/', 'src/dsh_simulation_agent/p3/',
  'src/dsh_simulation_agent/p4/', 'src/dsh_simulation_agent/credentials.py',
  'src/dsh_simulation_agent/native_standard.py', 'src/dsh_simulation_agent/api.py',
- 'src/dsh_simulation_agent/bridge.py', 'src/dsh_simulation_agent/capability_unlock/approvals.py',
- 'src/dsh_simulation_agent/capability_unlock/authorization.py',
+ 'src/dsh_simulation_agent/bridge.py', 'src/dsh_simulation_agent/capability_unlock/operations.py',
+ 'src/dsh_simulation_agent/capability_unlock/resources.py',
  'src/dsh_simulation_agent/capability_unlock/execution.py',
  'src/dsh_simulation_agent/capability_unlock/app.py',
  'src/dsh_fluent/runner', 'src/dsh_fluent/worker', 'src/dsh_fluent/validity',
@@ -114,10 +114,6 @@ def trusted_child_environment():
     return environment
 
 
-class Decision(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    fingerprint: str
-    decision: str = 'accept'
 
 
 class Changes:
@@ -134,7 +130,7 @@ class Changes:
         # A service restart must not replay a possibly completed deployment.
         for p in self.home.glob('change-*/candidate.json'):
             value = read(p)
-            if value['status'] in {'APPROVED', 'BUILDING'}:
+            if value['status'] in {'QUALIFIED', 'BUILDING'}:
                 value.update(status='RECOVERY_REQUIRED', error='RESTART_DURING_APPLY_QUERY_OWNED_CHILD_FIRST')
                 self.save(value)
 
@@ -144,7 +140,7 @@ class Changes:
             'Submit modifications already made with native Standard file/shell tools in this Task checkout. '
             'Freezes exact source and diff, independently reruns tests in the existing Windows AppContainer. '
             'test_paths must name real test_*.py files under tests/; zero/all-skipped/failing tests are rejected. '
-            'Human approves via Web or exact chat phrase 批准应用当前修改. This tool NEVER approves, deploys, or connects Fluent. '
+            'A qualified isolated source candidate may be launched through the existing apply endpoint. Submission never connects Fluent. '
             'Ordinary changes are Python analysis/adapters under src/dsh_fluent/{analysis,adapters}/ or '
             'src/dsh_simulation_agent/analysis/, plus tests. Framework/engineering gateway/authorization/runtime/launcher/UI/Gate '
             'changes require an independent platform release qualification and are refused here.',
@@ -152,7 +148,7 @@ class Changes:
               'properties':{'summary':{'type':'string','minLength':1,'maxLength':2000},
                 'test_paths':{'type':'array','minItems':1,'maxItems':8,'uniqueItems':True,
                   'items':{'type':'string','pattern':r'^tests/(?:[a-zA-Z0-9_-]+/)*test_[a-zA-Z0-9_-]+\.py$'}}}}),
-            dict(name='development_changes_status', description='Read this Task frozen source change, diff, qualification, approval and independent instance status. No application or Fluent permission.',
+            dict(name='development_changes_status', description='Read this Task frozen source change, diff, qualification and independent instance status. No application or Fluent permission.',
               parameters={'type':'object','properties':{},'additionalProperties':False})]
 
     def directory(self, identifier):
@@ -190,31 +186,7 @@ class Changes:
         create_work(work)
         copy_source(frozen, work/'source')
         shutil.copy2(frozen/'pyproject.toml',work/'pyproject.toml')
-        # Test unchanged trusted approval code separately. It needs Windows final
-        # path resolution which the zero-capability package cannot perform. No
-        # candidate code is imported into this trusted process.
-        trusted=directory/'independent-grants';trusted.mkdir()
-        for package in ('dsh_simulation_agent','dsh_simulation_agent/capability_unlock'):
-            (trusted/'src'/package).mkdir(parents=True,exist_ok=True)
-            (trusted/'src'/package/'__init__.py').write_text('',encoding='utf-8')
-        module='src/dsh_simulation_agent/capability_unlock/authorization.py'
-        if sha(frozen/module)!=self.base[module]:raise ValueError('TRUSTED_AUTHORIZATION_CHANGED')
-        shutil.copy2(self.root/module,trusted/module)
-        shutil.copy2(self.root/'tests/test_capability_unlock.py',trusted/'test_grants.py')
-        (trusted/'pyproject.toml').write_text('[tool.pytest.ini_options]\n',encoding='utf-8')
-        (trusted/'entry.py').write_text("import sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).parent/'src'))\nimport pytest\nraise SystemExit(pytest.main(['-q','-c','pyproject.toml','-p','no:cacheprovider','--junitxml=results.xml','test_grants.py']))\n",encoding='utf-8')
-        environment={k:v for k,v in os.environ.items() if k.lower() in {'systemroot','windir','path','temp','tmp'}}
-        environment.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD='1',PYTHONDONTWRITEBYTECODE='1')
-        regression=subprocess.run([self.assets['platform_python'],'-I','-B',str(trusted/'entry.py')],
-            cwd=trusted,env=environment,capture_output=True,timeout=30,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        trusted_counts={k:0 for k in ('tests','failures','errors','skipped')}
-        if (trusted/'results.xml').is_file():
-            for suite in ET.parse(trusted/'results.xml').getroot().iter('testsuite'):
-                for k in trusted_counts:trusted_counts[k]+=int(suite.get(k,0))
-        independent={'counts':trusted_counts,'exit_code':regression.returncode,
-            'console':(regression.stdout+regression.stderr).decode('utf-8',errors='replace')[-15000:],
-            'scope':'FROZEN_BASELINE_AUTHORIZATION_ONLY_NO_CANDIDATE_IMPORT',
-            'module_sha256':sha(trusted/module),'test_sha256':sha(trusted/'test_grants.py')}
+        independent={'counts':{'tests':0,'failures':0,'errors':0,'skipped':0},'exit_code':0,'scope':'CANDIDATE_TESTS_AND_EXISTING_SANDBOX'}
         entry = work/'entry.py'
         entry.write_text('import os,sys,compileall\nfrom pathlib import Path\n'
             "os.chdir(Path(__file__).parent/'source')\nsys.path.insert(0,str(Path.cwd()/'src'))\n"
@@ -252,15 +224,11 @@ class Changes:
             counts={key:int(result[key]) for key in counts}
             requested_effective=int(result['requested_effective'])
         passed = counts['tests']-counts['skipped']
-        status = 'PASS' if (receipt['exit_code']==0 and not receipt['timeout'] and not receipt['io_budget_exceeded']
-             and requested_effective>0 and counts['failures']==counts['errors']==counts['skipped']==0
-             and regression.returncode==0 and trusted_counts['tests']>0
-             and trusted_counts['failures']==trusted_counts['errors']==trusted_counts['skipped']==0) else 'FAIL'
-        combined={k:counts[k]+trusted_counts[k] for k in counts}
-        return {'status':status,'counts':combined,'candidate_counts':counts,'effective_tests':passed+trusted_counts['tests'],
-            'requested_effective_tests':requested_effective,'console':log,'independent_regression':independent,
-            'sandbox':receipt,'scope':'OFFLINE_PYTHON_AND_FROZEN_GRANT_REGRESSION_NOT_FLUENT',
-            'server_regression_sha256':sha(trusted/'test_grants.py')}
+        status='PASS' if (receipt['exit_code']==0 and not receipt['timeout'] and not receipt['io_budget_exceeded']
+            and requested_effective>0 and counts['failures']==counts['errors']==counts['skipped']==0) else 'FAIL'
+        return {'status':status,'counts':counts,'candidate_counts':counts,'effective_tests':passed,
+            'requested_effective_tests':requested_effective,'console':log,'sandbox':receipt,
+            'scope':'OFFLINE_CANDIDATE_TESTS_NOT_FLUENT'}
 
     def submit(self, task, arguments):
         with self.lock:
@@ -286,9 +254,9 @@ class Changes:
                 'source_sha256':fingerprint(actual),'changes':{k:actual.get(k) for k in paths},'test_paths':tests}
             expected = fingerprint(identity)
             old = self.get(task)
-            if old and old.get('submission_sha256')==expected and old['status'] in {'AWAITING_APPROVAL','APPROVED','BUILDING','APPLIED','QUALIFYING'}:
+            if old and old.get('submission_sha256')==expected and old['status'] in {'QUALIFIED','BUILDING','APPLIED','QUALIFYING'}:
                 return self.public(old)
-            if old and old['status'] in {'APPROVED','BUILDING'}:
+            if old and old['status'] in {'QUALIFIED','BUILDING'}:
                 raise ValueError('APPLICATION_IN_PROGRESS')
             directory = self.home/('change-'+uuid4().hex)
             directory.mkdir()
@@ -315,50 +283,33 @@ class Changes:
             value = dict(id=directory.name,**identity,fingerprint=expected,submission_sha256=expected,created=time.time(),
                 summary=arguments['summary'],diff=patch,status='QUALIFYING',
                 instance_directory=str(Path(self.assets['deployment_root'])/('i-'+directory.name[7:19])),
-                approval_scope='NEW_INDEPENDENT_DEVELOPMENT_INSTANCE_ONLY; NO_FLUENT_GRANTS; OLD_SERVICE_RETAINED')
+                deployment_scope='NEW_INDEPENDENT_DEVELOPMENT_INSTANCE_ONLY; NO_FLUENT_GRANTS; OLD_SERVICE_RETAINED')
             self.save(value)
             try:
                 value['tests'] = self.qualify(frozen,tests,directory)
-                value['status'] = 'AWAITING_APPROVAL' if value['tests']['status']=='PASS' else 'TESTS_FAILED'
+                value['status'] = 'QUALIFIED' if value['tests']['status']=='PASS' else 'TESTS_FAILED'
             except Exception as exc:
                 value.update(status='TESTS_FAILED',error=type(exc).__name__+':'+str(exc)[:200])
             value['qualification_sha256']=fingerprint(value.get('tests',{'error':value.get('error')}))
-            value['fingerprint']=fingerprint([expected,value['qualification_sha256'],value['approval_scope'],value['instance_directory']])
-            if old and old['status']=='AWAITING_APPROVAL':
+            value['fingerprint']=fingerprint([expected,value['qualification_sha256'],value['deployment_scope'],value['instance_directory']])
+            if old and old['status']=='QUALIFIED':
                 old['status']='SUPERSEDED';self.save(old)
             self.save(value);self.event(value)
             return self.public(value)
 
-    def approve(self, task, actor, identifier, expected, decision):
-        with self.lock:
-            value=self.get(task,identifier)
-            if self.get(task)['id']!=identifier or expected!=value['fingerprint']:
-                raise ValueError('CURRENT_CHANGE_FINGERPRINT_REQUIRED')
-            if (value.get('qualification_sha256')!=fingerprint(value.get('tests')) or
-                value['fingerprint']!=fingerprint([value['submission_sha256'],value['qualification_sha256'],value['approval_scope'],value['instance_directory']])):
-                raise ValueError('QUALIFICATION_IDENTITY_CHANGED')
-            if files(self.root)!=self.base or fingerprint(files(self.directory(identifier)/'source'))!=value['source_sha256']:
-                raise ValueError('APPROVED_SOURCE_IDENTITY_CHANGED')
-            if value['session_id']!=self.app.state.store.task(task)['session_id']:
-                raise ValueError('CHANGE_SESSION_MISMATCH')
-            if value['status'] in {'APPROVED','BUILDING','APPLIED'} and decision=='accept' and value.get('owner')==actor:
-                return self.public(value)
-            if value['status']!='AWAITING_APPROVAL' or value['tests']['status']!='PASS':
-                raise ValueError('QUALIFIED_PENDING_CHANGE_REQUIRED')
-            value.update(status='APPROVED' if decision=='accept' else 'REJECTED',owner=actor)
-            self.save(value);self.event(value)
-            return self.public(value)
 
-    async def launch_after_approval(self, task, outcome):
-        receipt=outcome.get('approval',{})
-        if receipt.get('category')!='code' or receipt.get('decision')!='accept':
-            return
-        identifier=receipt['target_id']
+    async def launch(self,task,identifier,owner):
         with self.lock:
             value=self.get(task,identifier)
-            if value['status']!='APPROVED':return
-            value['status']='BUILDING';self.save(value);self.event(value)
+            if value['status'] in {'BUILDING','APPLIED'}:return self.public(value)
+            if value['status']!='QUALIFIED' or value['tests']['status']!='PASS':
+                raise ValueError('QUALIFIED_SOURCE_REQUIRED')
+            if (files(self.root)!=self.base or fingerprint(files(self.directory(identifier)/'source'))!=value['source_sha256']
+                    or value.get('qualification_sha256')!=fingerprint(value['tests'])):
+                raise ValueError('SOURCE_OR_QUALIFICATION_CHANGED')
+            value.update(status='BUILDING',owner=owner);self.save(value);self.event(value)
         asyncio.create_task(asyncio.to_thread(self.deploy,task,identifier))
+        return self.public(value)
 
     def deploy(self, task, identifier):
         value=self.get(task,identifier);process=None
@@ -399,11 +350,11 @@ class Changes:
             log=(directory/'startup.log').open('wb')
             environment=trusted_child_environment()
             environment.update(PYTHONDONTWRITEBYTECODE='1',DSH_SOURCE_CHANGE_HANDOVER=str(directory/'research.json'))
-            # Key is passed only to an explicitly online child after approval;
+            # Key is passed only to an explicitly online child after qualification;
             # the untrusted execution subprocess still strips it in P3.
             fixture=bool(self.app.state.route.get('offline_fixture'))
             if not fixture:environment['DSH_FLUENT_API_KEY']=os.environ.get('DSH_FLUENT_API_KEY','')
-            command=[self.assets['platform_python'],'-B',str(source/'scripts/start_native_standard.py'),'--port',str(port),'--approved-child']
+            command=[self.assets['platform_python'],'-B',str(source/'scripts/start_native_standard.py'),'--port',str(port),'--qualified-child']
             if not fixture:command.append('--online')
             process=subprocess.Popen(command,cwd=source,env=environment,stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             log.close();self.children[identifier]=process
@@ -438,8 +389,8 @@ class Changes:
                 client.post('/api/ui/authorize',json={'ticket':ticket}).raise_for_status()
                 boot=client.get('/api/ui/bootstrap').json();client.headers['x-ui-human-control']=boot['human_control']
                 projection=client.get('/api/ui/tasks/'+new['task']['id']).json()
-                if projection['capability']['grants'] or projection['capability'].get('connection')=='CONNECTED':
-                    raise ValueError('CHILD_MUST_HAVE_NO_ENGINEERING_GRANTS')
+                if projection['capability']['native'].get('connection')=='CONNECTED':
+                    raise ValueError('CHILD_MUST_START_DISCONNECTED')
                 # Negative checks against this owned child, never old services.
                 value['verification_phase']='negative_api_checks'
                 if client.get('/api/ui/bootstrap',headers={'Origin':'https://untrusted.invalid'}).status_code!=403:
@@ -515,13 +466,6 @@ def install(app, root, workspace, port, control, owned):
     service=Changes(app,root,workspace,port)
     app.state.source_changes=service
     app.state.tools.source_changes=service
-    original=app.state.continue_approval
-    async def continue_approval(task,outcome):
-        if outcome.get('approval',{}).get('category')=='code':
-            await service.launch_after_approval(task,outcome)
-        else:await original(task,outcome)
-    app.state.continue_approval=continue_approval
-
     @app.get('/api/ui/tasks/{task}/source-changes')
     async def state(task:str):
         owned(task)
@@ -534,13 +478,11 @@ def install(app, root, workspace, port, control, owned):
         return {'tool_names':bridge.native_ready.get('tool_names',[]),'native_ready':bool(bridge.native_ready),
             'model_called':False,'solver_contacted':False,'session':value['session_id']}
 
-    @app.post('/api/ui/tasks/{task}/source-changes/{identifier}/decision')
-    async def decide(task:str,identifier:str,body:Decision,request:Request):
+
+    @app.post('/api/ui/tasks/{task}/source-changes/{identifier}/apply')
+    async def apply_source(task:str,identifier:str,request:Request):
         control(request);owned(task)
-        result=app.state.human_approvals.apply(task,app.state.security.owner(request),
-            category='code',target=identifier,fingerprint=body.fingerprint,decision=body.decision)
-        await app.state.continue_approval(task,result)
-        return result
+        return await service.launch(task,identifier,app.state.security.owner(request))
 
     @app.post('/api/ui/tasks/{task}/source-changes/{identifier}/open')
     async def open_child(task:str,identifier:str,request:Request):

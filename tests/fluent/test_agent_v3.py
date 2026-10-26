@@ -30,8 +30,8 @@ from dsh_fluent.model_profile import UIParameter
 from dsh_fluent.planning_attempts import PlanningAttemptStore
 from dsh_fluent.task_schema import SimulationTaskObject
 from dsh_fluent.planning import (
-    approve_resolved_task,
-    assert_resolved_approval,
+    prepare_resolved_task,
+    validate_resolved_plan,
 )
 from dsh_fluent.metric_catalog import resolve_metrics
 from dsh_fluent.web import create_app
@@ -380,7 +380,7 @@ def test_multiturn_completes_an_initially_partial_task(tmp_path):
             task_id="task-1", conversation_revision=0, model_id="model-1",
             case_sha256="a" * 64, model_signature_sha256="b" * 64,
         )
-        assert second["status"] == "awaiting_approval"
+        assert second["status"] == "ready_to_run"
         assert second["research_question"] == original
         assert len(second["messages"]) >= 2
         await graph.close()
@@ -638,7 +638,7 @@ def test_langgraph_direct_and_checkpoint_recovery(tmp_path):
         fake = FakeRuntime(direct_task(), classification="DIRECT")
         graph, first = await run_graph(tmp_path, fake, registry)
         assert first["resolved_task"]["variables"][0]["binding"]["classification"] == "DIRECT"
-        assert first["status"] == "awaiting_approval"
+        assert first["status"] == "ready_to_run"
         await graph.close()
 
         restored = FluentAgentGraph(fake, model_id="fake/model", database_path=tmp_path / "checkpoints.sqlite3", output_dir_provider=lambda: tmp_path)
@@ -694,7 +694,7 @@ def test_geometry_unsupported_stops_before_approval(tmp_path):
         graph, result = await run_graph(tmp_path, fake, fan_registry())
         assert result["status"] == "geometry_unsupported"
         assert result["resolved_task"]["executable"] is False
-        assert result["approval_status"] == "required"
+        assert "approval_status" not in result
         await graph.close()
     asyncio.run(scenario())
 
@@ -717,7 +717,7 @@ def test_mapping_reviewer_repairs_deterministic_validation_errors(tmp_path):
     async def scenario():
         fake = ReviewingRuntime(fan_task())
         graph, result = await run_graph(tmp_path, fake, fan_registry())
-        assert result["status"] == "awaiting_approval"
+        assert result["status"] == "ready_to_run"
         assert result["mapping_revision_count"] == 1
         assert fake.calls.count("mapping_reviewer_agent") == 1
         assert result["mapping_review_issues"] == []
@@ -751,7 +751,7 @@ def test_fixed_condition_mismatch_blocks_and_run_readback_executes(tmp_path):
         fake = FakeRuntime(task, mapping=fan_mapping())
         registry = fan_registry_with_speed(30.0)
         graph, resolved = await run_graph(tmp_path / "executable", fake, registry)
-        assert resolved["status"] == "awaiting_approval"
+        assert resolved["status"] == "ready_to_run"
         template = json.loads(Path(SPEC).read_text(encoding="utf-8"))
         experiment = compile_resolved_experiment(
             template,
@@ -842,7 +842,7 @@ def test_transient_model_error_retries_once_within_node_budget(tmp_path):
     async def scenario():
         fake = TransientRuntime(fan_task(), mapping=fan_mapping())
         graph, result = await run_graph(tmp_path, fake, fan_registry())
-        assert result["status"] == "awaiting_approval"
+        assert result["status"] == "ready_to_run"
         assert fake.attempts >= 4
         audit = tmp_path / "planning_audit" / "untracked.jsonl"
         events = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
@@ -857,10 +857,10 @@ def test_approval_fingerprint_binds_mapping_and_registry_versions(tmp_path):
         fake = FakeRuntime(fan_task(), mapping=fan_mapping())
         graph, result = await run_graph(tmp_path, fake, fan_registry())
         context = {"task_id": "task-1", "conversation_revision": 0, "plan_revision": 1, "planning_attempt_id": "attempt-a"}
-        approval = approve_resolved_task(profile(), result["resolved_task"], "researcher", context)
-        assert_resolved_approval(profile(), result["resolved_task"], approval, context)
-        with pytest.raises(PermissionError, match="失效"):
-            assert_resolved_approval(
+        approval = prepare_resolved_task(profile(), result["resolved_task"], context)
+        validate_resolved_plan(profile(), result["resolved_task"], approval, context)
+        with pytest.raises(PermissionError, match="已变化"):
+            validate_resolved_plan(
                 profile(),
                 result["resolved_task"],
                 approval,
@@ -873,8 +873,8 @@ def test_approval_fingerprint_binds_mapping_and_registry_versions(tmp_path):
         ):
             changed = copy.deepcopy(result["resolved_task"])
             mutate(changed)
-            with pytest.raises(PermissionError, match="失效"):
-                assert_resolved_approval(profile(), changed, approval, context)
+            with pytest.raises(PermissionError, match="已变化"):
+                validate_resolved_plan(profile(), changed, approval, context)
         await graph.close()
     asyncio.run(scenario())
 
@@ -906,8 +906,8 @@ def test_proxy_result_generates_persisted_geometry_recommendation(tmp_path):
     async def scenario():
         fake = FakeRuntime(fan_task(), mapping=fan_mapping(), recommendation=recommendation)
         graph, result = await run_graph(tmp_path, fake, fan_registry())
-        approval = approve_resolved_task(profile(), result["resolved_task"], "researcher")
-        approved = await graph.approve("task-1", approval["fingerprint"])
+        approval = prepare_resolved_task(profile(), result["resolved_task"])
+        approved = await graph.get_state("task-1")
         assert approved["status"] == "ready_to_run"
         final = await graph.record_experiment_result("task-1", {
             "campaign_id": "campaign-1", "completed_trials": 3,
@@ -931,8 +931,8 @@ def test_no_feasible_result_never_generates_geometry_recommendation(tmp_path):
     async def scenario():
         fake = FakeRuntime(fan_task(), mapping=fan_mapping())
         graph, result = await run_graph(tmp_path, fake, fan_registry())
-        approval = approve_resolved_task(profile(), result["resolved_task"], "researcher")
-        await graph.approve("task-1", approval["fingerprint"])
+        approval = prepare_resolved_task(profile(), result["resolved_task"])
+
         final = await graph.record_experiment_result("task-1", {
             "completed_trials": 3, "feasible_trials": 0, "failed_trials": 0,
             "best_result": None,
@@ -997,7 +997,7 @@ def test_web_api_exposes_graph_state_resolved_task_and_reset(tmp_path, monkeypat
         response = client.post("/api/agent/messages", json={"message": "优化入口速度"})
         assert response.status_code == 202
         attempt = wait_for_attempt(client, response.json()["attempt_id"])
-        assert attempt["status"] == "awaiting_approval"
+        assert attempt["status"] == "ready_to_run"
         assert client.get("/api/state").json()["task"]["planning_mode"] == "agent_v3"
         state = client.get("/api/agent/state").json()
         assert state["agent"]["framework"] == "langgraph"
@@ -1049,7 +1049,7 @@ def test_v3_incomplete_task_cannot_fall_back_to_manual_approval(tmp_path, monkey
         state = client.get("/api/state").json()
         assert state["task"]["planning_mode"] == "agent_v3"
         assert state["plan"] is not None
-        blocked = client.post("/api/plans/approve", json={"approved_by": "researcher"})
+        blocked = client.post("/api/plans/prepare", json={})
         assert blocked.status_code == 409
         assert "V3 规划尚未" in blocked.json()["detail"]
 
@@ -1140,7 +1140,7 @@ def test_failed_attempt_can_retry_and_transient_call_is_audited(tmp_path, monkey
         retried = client.post(f"/api/agent/attempts/{first['attempt_id']}/retry")
         assert retried.status_code == 202
         second = wait_for_attempt(client, retried.json()["attempt_id"])
-        assert second["status"] == "awaiting_approval"
+        assert second["status"] == "ready_to_run"
         audit = Path(app.state.fluent_runtime.output_dir) / "planning_audit" / f"{second['attempt_id']}.jsonl"
         events = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
         assert events
@@ -1175,21 +1175,21 @@ def test_v3_start_uses_revision_gate_and_idempotency_key(tmp_path, monkeypatch):
         }).status_code == 200
         submitted = client.post("/api/agent/messages", json={"message": "优化入口速度", "input_category": "initial_request"})
         attempt = wait_for_attempt(client, submitted.json()["attempt_id"])
-        assert attempt["status"] == "awaiting_approval"
+        assert attempt["status"] == "ready_to_run"
         graph_state = client.get("/api/agent/state").json()["state"]
-        stale = client.post("/api/plans/approve", json={
-            "approved_by": "researcher",
+        stale = client.post("/api/plans/prepare", json={
+
             "plan_revision": graph_state["plan_revision"] + 1,
             "planning_attempt_id": graph_state["planning_attempt_id"],
         })
         assert stale.status_code == 409
-        approved = client.post("/api/plans/approve", json={
-            "approved_by": "researcher",
+        approved = client.post("/api/plans/prepare", json={
+
             "plan_revision": graph_state["plan_revision"],
             "planning_attempt_id": graph_state["planning_attempt_id"],
         })
         assert approved.status_code == 200
-        assert approved.json()["execution_mode"] == "V3_APPROVED"
+        assert approved.json()["execution_mode"] == "VALIDATED_EXPERIMENT"
         fingerprint = approved.json()["fingerprint"]
         app.state.fluent_runtime.start_resolved = AsyncMock(return_value=None)
         run = {
@@ -1199,15 +1199,9 @@ def test_v3_start_uses_revision_gate_and_idempotency_key(tmp_path, monkeypatch):
             "endpoint": "http://localhost:18000/mcp",
             "start_request_id": fingerprint,
         }
-        approval_file = app.state.fluent_runtime.output_dir / "plan_approval.json"
+        approval_file = app.state.fluent_runtime.output_dir / "execution_plan.json"
         record = json.loads(approval_file.read_text(encoding="utf-8"))
-        assert record["execution_approval"]["mode"] == "V3_APPROVED"
-        prior_only = {key: value for key, value in record.items() if key != "execution_approval"}
-        approval_file.write_text(json.dumps(prior_only), encoding="utf-8")
-        rejected = client.post("/api/runs", json=run)
-        assert rejected.status_code == 409
-        assert app.state.fluent_runtime.start_resolved.await_count == 0
-        approval_file.write_text(json.dumps(record), encoding="utf-8")
+        assert 'execution_approval' not in record
         first = client.post("/api/runs", json=run)
         assert first.status_code == 202
         second = client.post("/api/runs", json=run)

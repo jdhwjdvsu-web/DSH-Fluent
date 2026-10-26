@@ -14,7 +14,7 @@ from dsh_fluent.position_qualification import admit_basic
 from dsh_fluent.codegen import build_design_point_code
 from dsh_fluent.spec import DesignPointSpec
 from dsh_simulation_agent.capability_unlock.native import OwnedNative
-from dsh_simulation_agent.capability_unlock.authorization import sha
+from dsh_simulation_agent.capability_unlock.resources import sha
 from dsh_simulation_agent.capability_unlock.execution import ExecutionBroker
 
 
@@ -69,7 +69,7 @@ def basic(tmp_path):
         return dict(value=v,evidence=str(p),sha256=sha(p))
     n.host=host
     resources=dict(case=str(case),input=str(source))
-    result=n.basic_snapshot(resources=resources,code_identity='a'*64,grant_id='OFFLINE_NOT_APPROVAL')
+    result=n.basic_snapshot(resources=resources,code_identity='a'*64,context_id='OFFLINE_NOT_APPROVAL')
     values={p['key'].split('native_position_',1)[1].rsplit('_',1)[0]:p['default_value'] for p in result['parameters']}
     entry=n.basic_records[result['snapshot_id']]
     admitted=admit_basic(entry['folder'],allowed_root=tmp_path,task_id=n.task,session_id=n.session,
@@ -80,7 +80,7 @@ def basic(tmp_path):
 def test_real_collector_and_admission_unknown_enhanced_is_not_mapping_pass(basic):
     n,r,e,a,values,resources,v=basic
     assert r['native_basic_validation']=='PASS'
-    assert a['cfd_authorized'] is False and a['per_hole_mapping_verification']=='NOT_VERIFIED'
+    assert a['solver_executed'] is False and a['per_hole_mapping_verification']=='NOT_VERIFIED'
     assert len(r['parameters'])==4 and r['enhanced_geometry_analysis']=='UNKNOWN'
     assert a['adapter']['state']['holes_setup']['injection_hole']==v['model']['model_setup']['injection'][0]['holes_setup']['injection_hole']
     from dsh_fluent.metric_catalog import resolve_metrics
@@ -153,9 +153,9 @@ def test_compiler_stage_real_contract_and_runtime_code(basic,tmp_path,monkeypatc
         'solver_requirements':{'initialization':'hybrid','iterations':10,'residual_thresholds':{'continuity':.001},'mass_balance_required':True},
         'termination':{'max_trials':2,'max_wall_time_seconds':120}}
     plan=broker.compile_basic(n.task,n.session,r['snapshot_id'],proposal,{**values,'axial_shift':.0001},120)
-    assert plan['evaluations']==2 and plan['iterations']==20 and plan['status']=='QUALIFIED_NOT_APPROVED'
+    assert plan['evaluations']==2 and plan['iterations']==20 and plan['status']=='QUALIFIED'
     _,experiment,registry=broker.plans[plan['id']]
-    assert experiment.execution_approval is None and experiment.native_spec.connection.job_endpoint.endswith('18831/mcp')
+    assert not hasattr(experiment,"execution_approval") and experiment.native_spec.connection.job_endpoint.endswith('18831/mcp')
     native=experiment.native_spec
     code=build_design_point_code(native,DesignPointSpec(name='baseline',values=native.design_points[0].values))
     assert 'read_input_file(' not in code

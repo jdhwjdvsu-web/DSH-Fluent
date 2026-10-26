@@ -113,7 +113,7 @@ class ResearchTools(P3Tools):
         if name == 'research_read':
             document = args['document']
             if document == 'index':
-                return {'documents': list(self.documents), 'cases': list(self.cases), 'execution_authority': 'NONE',
+                return {'documents': list(self.documents), 'cases': list(self.cases), 'solver_executed': False,
                         'native_limits': self.policy(), 'tool_order': 'AGENT_CHOICE'}
             if document not in self.documents: raise ValueError('DOCUMENT_NOT_AVAILABLE')
             path = Path(self.documents[document]); text = path.read_text(encoding='utf-8')
@@ -176,12 +176,12 @@ class ResearchTools(P3Tools):
             record = {'version': 'p5-proposal-' + uuid4().hex, 'task': task['task'], 'session': session[0],
                       'proposal': proposal, 'case_sha256': sha(self.cases[proposal['case_id']]),
                       'references': {r: self.references[r] for r in proposal['evidence_ids']},
-                      'state': 'CONTENT_SEALED_NOT_EXECUTION_APPROVED', 'new_trial_count': 0,
-                      'prior_fusion_execution_authority': 'NONE_UNTIL_ORIGINAL_POLICY_AND_FREEZE_VALIDATION',
+                      'state': 'CONTENT_SEALED_NOT_SIMULATED', 'new_trial_count': 0,
+                      'prior_fusion_scope': 'SCIENTIFIC_PRIOR_ONLY',
                       'V4': 'NOT_VERIFIED'}
             record['payload_sha256'] = hashlib.sha256(canonical(record)).hexdigest()
             path = self.evidence / 'proposals' / (record['version'] + '.json'); save_new(path, record)
             return {'version': record['version'], 'payload_sha256': record['payload_sha256'], 'file_sha256': sha(path),
                     'path': str(path), 'state': record['state'], 'execution_authorized': False,
-                    'next_gate': 'Independent qualification, original PriorFusion/PriorFreezeStore, concrete human execution approval'}
+                    'next_gate': 'Independent qualification, original PriorFusion/PriorFreezeStore, validated execution inputs, Gate and budgets'}
         raise ValueError('P5_TOOL_NOT_ALLOWED')

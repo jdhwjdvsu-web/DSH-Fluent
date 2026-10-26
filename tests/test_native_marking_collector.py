@@ -4,7 +4,7 @@ import io
 import json
 from types import SimpleNamespace as NS
 import pytest
-from test_m3_report_platform_contract import platform,prepare,invoke,approve
+from test_m3_report_platform_contract import platform,invoke
 from test_m3_report_fidelity import owned,identity
 from dsh_simulation_agent.capability_unlock import native
 
@@ -23,37 +23,18 @@ def test_collector_runs_fixed_read_body_and_preserves_error(owned,monkeypatch,tm
     monkeypatch.setattr(native,'call',call)
     owned.gateway.generation=['fixture-epoch',1,1]
     case=tmp_path/'case';case.write_bytes(b'OFFLINE_ONLY')
-    result=owned.marking_inspect(resources={'case':case},code_identity='c'*64,grant_id='OFFLINE')
+    result=owned.marking_inspect(resources={'case':case},code_identity='c'*64,context_id='OFFLINE')
     assert result['qualified'] is False and result['face_id_association']=='UNKNOWN'
     assert result['observations']['errors'][0]['message']=='OFFLINE_FIELD_UNAVAILABLE'
     assert result['receipt_sha256'] in owned.marking_observations
     raw=json.loads(native.Path(result['raw_path']).read_text())
     assert raw['mutates_model'] is False
     assert result['binding']['resource_sha256']['case']==native.sha(case)
-    with pytest.raises(ValueError,match='PHASE'):owned.marking_inspect(resources={},code_identity='c'*64,grant_id='OFFLINE',phase='execute')
+    with pytest.raises(ValueError,match='PHASE'):owned.marking_inspect(resources={},code_identity='c'*64,context_id='OFFLINE',phase='execute')
 
 
-def test_collector_tool_enforces_real_grants_and_rejects_arbitrary_inputs(platform,monkeypatch):
-    app,task,c=platform;calls=[]
-    monkeypatch.setattr(c.native,'marking_inspect',lambda **kw:calls.append(kw) or {'qualified':False})
-    g=prepare(c,task,['research'],budget=1);args={'grant':g['id'],'phase':'metadata'}
-    assert not invoke(app,task,'fluent_native_marking_inspect',args)['ok'] and not calls
-    approve(c,task,g)
-    assert not invoke(app,task,'fluent_native_marking_inspect',{**args,'code':'anything'})['ok']
-    assert not invoke(app,task,'fluent_native_marking_inspect',args,session='FOREIGN')['ok']
-    result=invoke(app,task,'fluent_native_marking_inspect',args)
-    assert result['ok'] and not result['data']['qualified'] and len(calls)==1
-    assert calls[0]['resources']==c.resources(task['id']) and calls[0]['code_identity']==c.code_identity()
-    assert invoke(app,task,'fluent_native_marking_inspect',args)['ok'] and len(calls)==1
-    assert not invoke(app,task,'fluent_native_marking_inspect',args,key='overbudget')['ok']
 
 
-def test_wrong_scope_never_calls_collector(platform,monkeypatch):
-    app,task,c=platform
-    monkeypatch.setattr(c.native,'marking_inspect',lambda **kw:pytest.fail('scope bypass'))
-    g=prepare(c,task,['inspect']);approve(c,task,g)
-    result=invoke(app,task,'fluent_native_marking_inspect',{'grant':g['id'],'phase':'metadata'})
-    assert not result['ok'] and 'OPERATION_NOT_APPROVED' in result['error']['message']
 
 
 @pytest.mark.parametrize('available',[True,False])
@@ -79,7 +60,7 @@ def test_surface_collection_public_request_shapes_do_not_invent_face_ids(owned,m
         return {'status':'ok','stdout':out.getvalue()}
     monkeypatch.setattr(native,'call',call);owned.gateway.generation=['fixture-epoch',1,1]
     case=tmp_path/'case';case.write_bytes(b'OFFLINE_ONLY')
-    result=owned.marking_inspect(resources={'case':case},code_identity='c'*64,grant_id='FIXTURE',phase='surface')
+    result=owned.marking_inspect(resources={'case':case},code_identity='c'*64,context_id='FIXTURE',phase='surface')
     assert not result['qualified']
     assert result['observations']['surface_samples']['wall-liner']['unique_values']==([1] if available else [])
     assert result['observations']['surface_samples']['wall-liner-cold']['unique_values']==([-1] if available else [])
@@ -114,10 +95,10 @@ def test_official_ascii_observation_export_is_fixed_and_never_qualification(owne
     case=tmp_path/'case';case.write_bytes(b'OFFLINE_ONLY')
     if not available:
         with pytest.raises(Exception,match='NATIVE_TAG_EXPORT_UNAVAILABLE'):
-            owned.marking_inspect(resources={'case':case},code_identity='c'*64,grant_id='FIXTURE',phase='tag_export')
+            owned.marking_inspect(resources={'case':case},code_identity='c'*64,context_id='FIXTURE',phase='tag_export')
         assert not calls
         return
-    result=owned.marking_inspect(resources={'case':case},code_identity='c'*64,grant_id='FIXTURE',phase='tag_export')
+    result=owned.marking_inspect(resources={'case':case},code_identity='c'*64,context_id='FIXTURE',phase='tag_export')
     assert len(calls)==2 and not result['qualified'] and result['model_modified'] is False
     assert result['observations']['export_executed'] is True
     assert all(v['native_face_identity']=='UNKNOWN' and len(v['sha256'])==64 for v in result['export_artifacts'].values())

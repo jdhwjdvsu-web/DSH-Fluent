@@ -49,7 +49,7 @@ from .variables import (
     registry_snapshot,
 )
 from .execution_inputs import snapshot_execution_inputs
-from ..execution_approval import digest
+from ..execution_validation import digest
 from .evidence import evidence_catalog, EVIDENCE_POLICY_VERSION
 from .relations import PhysicsRelationRegistry
 
@@ -91,9 +91,9 @@ def registry_for_profile(profile: ModelProfile) -> CapabilityRegistry:
                               parameters, metrics)
 
 
-def adapt_approved_incidence_task(
+def adapt_incidence_task(
     resolved: ResolvedTaskObject, registry: CapabilityRegistry, profile: ModelProfile,
-    *, approved_case_fingerprint: str, max_trials: int | None = None,
+    *, case_fingerprint: str, max_trials: int | None = None,
 ) -> SimulationTaskObject:
     """Bridge an already-approved V3 angle proxy to the server-owned V1 mapping.
 
@@ -101,7 +101,7 @@ def adapt_approved_incidence_task(
     The old executable mapping is validated against the current Case and checked
     against the registered replacement at representative points; it is never run.
     """
-    if approved_case_fingerprint != profile.case_fingerprint:
+    if case_fingerprint != profile.case_fingerprint:
         raise PlanningContractError("Approved V3 Case fingerprint differs from current ModelProfile")
     if (not resolved.executable or resolved.validation_errors or len(resolved.task.variables) != 1
             or len(resolved.variables) != 1 or len(resolved.mappings) != 1):
@@ -203,13 +203,13 @@ class PreSimulationWorkflow:
         atomic_json(self.root / 'generic_reasoner_audit.json', self.reasoner.last_audit)
         return pending
 
-    def freeze_semantic(self, pending, *, approved_by, conditions_digest, current_profile, current_intent,
+    def freeze_semantic(self, pending, *, conditions_digest, current_profile, current_intent,
                         model_definition_provenance=None):
         """Explicit advisory receipt. No execution inputs or binding are generated."""
         from .generic import digest, SCOPE, BLOCKER
         from uuid import uuid4
-        if not approved_by.strip() or not conditions_digest:
-            raise ValueError('Explicit user approval and condition binding required')
+        if not conditions_digest:
+            raise ValueError('Current condition binding required')
         if current_profile != pending.request.model_profile or current_intent != pending.request.user_intent:
             raise ValueError('STALE_SEMANTIC_CONTEXT')
         if (digest(pending.request.model_dump(mode='json')) != pending.context_digest
@@ -224,17 +224,17 @@ class PreSimulationWorkflow:
             raise ValueError('; '.join(validation.errors))
         payload = {'context_digest': pending.context_digest, 'conditions_digest': conditions_digest,
             'request': pending.request.model_dump(mode='json'), 'prior': pending.prior.model_dump(mode='json'),
-            'validation': validation.model_dump(mode='json'), 'approved_by': approved_by,
+            'validation': validation.model_dump(mode='json'),
             'model_definition_provenance': provenance,
             'reasoner_provenance': pending.reasoner_provenance,
             'reasoner_provenance_digest': pending.reasoner_provenance_digest,
             'evidence_digest': digest([e.model_dump(mode='json') for e in pending.prepared.evidence]),
             'source_registry_digest': pending.prepared.source_registry_digest,
             'bound_registry_digest': pending.prepared.relations.digest,
-            'approval_scope': SCOPE, 'execution_ready': False, 'execution_blocker': BLOCKER}
+            'validation_scope': SCOPE, 'execution_ready': False, 'execution_blocker': BLOCKER}
         receipt = {'frozen_prior_id': 'semantic-frozen-' + uuid4().hex,
                    'frozen_prior_digest': digest(payload), 'payload': payload,
-                   'approval_scope': SCOPE, 'execution_ready': False, 'execution_blocker': BLOCKER}
+                   'validation_scope': SCOPE, 'execution_ready': False, 'execution_blocker': BLOCKER}
         atomic_json(self.root / 'semantic_frozen_priors' / (receipt['frozen_prior_id'] + '.json'), receipt)
         return receipt
 
@@ -309,18 +309,17 @@ class PreSimulationWorkflow:
             "optimization_prior": prior.model_dump(mode="json"),
             "solver_preset": preset.model_dump(mode="json"),
             "validation": validation.model_dump(mode="json"),
-            "approval_status": "PENDING",
             "validation_track": {"effectiveness_status": "NOT_EXECUTED", "generalization_status": "NOT_EVALUATED",
                                  "numerical_resolution": "IMPROVEMENT_NOT_RESOLVED", "improvement_verified": False},
         })
         return pending
 
-    async def approve_and_compile(
-        self, pending: PendingPreSimulationPlan, *, approved_by: str, approval_id: str,
+    async def validate_and_compile(
+        self, pending: PendingPreSimulationPlan, *,
         template: Mapping[str, Any], connect_kwargs: dict,
     ) -> CompiledPreSimulationExperiment:
         if not pending.validation.valid:
-            raise PermissionError("PriorValidator did not pass; approval is blocked")
+            raise PermissionError("PriorValidator did not pass; compilation is blocked")
         if digest(pending.v3_task.model_dump(mode="json")) != pending.planning_task_sha256:
             raise PermissionError("Task changed after physics planning; replan is required")
         current = await self.inspector.inspect(pending.case_file, pending.endpoint, connect_kwargs)
@@ -330,7 +329,6 @@ class PreSimulationWorkflow:
         frozen = self.freeze_store.freeze(
             pending.prior, pending.solver_preset, pending.profile,
             pending.registry_snapshot, pending.routes,
-            approved_by=approved_by, approval_id=approval_id,
             current_case_fingerprint=fingerprint,
             validator=PriorValidator(self.mappings, self.relations),
             execution_inputs=snapshot_execution_inputs(
@@ -341,12 +339,9 @@ class PreSimulationWorkflow:
             frozen, pending.profile, pending.case_file, pending.v3_task,
             template, pending.registry, pending.endpoint, relations=self.relations,
         )
-        atomic_json(self.root / "approval_audit.json", {
+        atomic_json(self.root / "prior_validation_audit.json", {
             "frozen_prior_version": frozen.prior_version,
             "frozen_prior_sha256": frozen.payload_sha256,
-            "approval_id": approval_id,
-            "approved_by": approved_by,
-            "approval_status": frozen.approval_status,
             "optimization_task": compiled.task.model_dump(mode="json"),
             "case_fingerprint": fingerprint,
         })
@@ -367,7 +362,7 @@ class PreSimulationWorkflow:
         self, compiled: CompiledPreSimulationExperiment, output_dir: Path,
         registry: CapabilityRegistry, *, native_runner_factory=None,
     ) -> dict:
-        """Resume a frozen task without another LLM call or mutable re-approval."""
+        """Resume a frozen task without another LLM call or mutable reconfiguration."""
         try:
             summary = await run_frozen_optimization(
                 compiled, output_dir, registry,
@@ -390,7 +385,7 @@ class PreSimulationWorkflow:
         atomic_json(self.root / "result_analysis.json", analysis)
         atomic_json(self.root / "final_audit.json", {
             "planning_audit": str(self.root / "planning_audit.json"),
-            "approval_audit": str(self.root / "approval_audit.json"),
+            "prior_validation_audit": str(self.root / "prior_validation_audit.json"),
             "frozen_prior_version": compiled.frozen_prior_version,
             "trial_history": summary.get("trials", []),
             "gate_counts": summary.get("gate_counts", {}),

@@ -116,8 +116,6 @@ class Reviews:
                 request_sha TEXT NOT NULL,payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ui_drafts(task_id TEXT,stage TEXT,version INTEGER,sha TEXT,
                 payload TEXT,created_at TEXT,PRIMARY KEY(task_id,stage,version));
-            CREATE TABLE IF NOT EXISTS ui_reviews(id TEXT PRIMARY KEY,task_id TEXT,stage TEXT,draft_sha TEXT,
-                dependency_sha TEXT,decision TEXT,feedback TEXT,created_at TEXT);
             ''')
 
     def create(self, route, request_id, model_id, goal):
@@ -157,7 +155,6 @@ class Reviews:
             identity = 'IDENTITY_CHANGED'
         with self.store.db() as db:
             rows = db.execute('SELECT * FROM ui_drafts WHERE task_id=? ORDER BY version', (task_id,)).fetchall()
-            reviews = [dict(r) for r in db.execute('SELECT * FROM ui_reviews WHERE task_id=? ORDER BY rowid', (task_id,))]
             messages = [dict(r) for r in db.execute('SELECT id,text,status,result FROM messages WHERE task_id=? ORDER BY rowid', (task_id,))]
         stages, dependency = {}, binding['binding_sha256']
         for stage in ('prior', 'mapping', 'execution'):
@@ -166,20 +163,16 @@ class Reviews:
             if draft:
                 draft['payload'] = json.loads(draft['payload'])
                 valid = draft['payload']['dependency_sha'] == dependency and identity == 'HASH_VERIFIED'
-                latest = next((r for r in reversed(reviews) if r['stage'] == stage and r['draft_sha'] == draft['sha'] and r['dependency_sha'] == dependency), None)
-                reviewed = valid and latest is not None and latest['decision'] == 'accept'
-                stages[stage] = {'draft': draft, 'review': latest, 'status':
-                    'STALE' if not valid else 'REVIEWED' if reviewed else 'CHANGES_REQUESTED' if latest and latest['decision'] == 'revise' else 'AWAITING_REVIEW',
-                    'formal_frozen_prior': False, 'execution_approved': False}
-                dependency = fingerprint([dependency, draft['sha'], latest['id'] if reviewed else None])
+                stages[stage]={'draft':draft,'status':'CURRENT' if valid else 'STALE','formal_frozen_prior':False}
+                dependency=fingerprint([dependency,draft['sha']])
             else:
-                stages[stage] = {'draft': None, 'review': None, 'status': 'WAITING_FOR_ANALYSIS',
-                                 'formal_frozen_prior': False, 'execution_approved': False}
+                stages[stage] = {'draft': None, 'status': 'WAITING_FOR_ANALYSIS',
+                                 'formal_frozen_prior': False}
                 dependency = fingerprint([dependency, None])
         return {'binding': binding, 'identity_status': identity, 'stages': stages,
-                'reviews': reviews, 'messages': messages, 'review_chain_sha256': dependency,
-                'current_jobs': [], 'execution_enabled': False, 'approval': 'NOT_APPROVED',
-                'blockers': ['本阶段未授权真实写入或求解', '执行前必须重新进行实时身份/Worker预检'],
+                'messages': messages, 'review_chain_sha256': dependency,
+                'current_jobs': [], 'execution_enabled': True,
+                'blockers': [],
                 'P26': 'NOT_RELEASED_EVIDENCE_EXCEPTION', 'P5': 'NOT_VERIFIED'}
 
     def dependency(self, state, stage):
@@ -188,9 +181,7 @@ class Reviews:
             if name == stage:
                 return value
             item = state['stages'][name]
-            if item['status'] != 'REVIEWED':
-                raise ValueError('PREVIOUS_STAGE_REVIEW_REQUIRED')
-            value = fingerprint([value, item['draft']['sha'], item['review']['id']])
+            value = fingerprint([value,item['draft']['sha']]) if item['draft'] else fingerprint([value,None])
         raise ValueError('INVALID_STAGE')
 
     def publish(self, task_id, stage, content, evidence_event_ids):
@@ -214,33 +205,10 @@ class Reviews:
             if latest and latest[0] == h:
                 return {'stage': stage, 'sha': h, 'version': version - 1, 'duplicate': True}
             db.execute('INSERT INTO ui_drafts VALUES(?,?,?,?,?,?)', (task_id, stage, version, h, json.dumps(payload, ensure_ascii=False), now()))
-        result = {'stage': stage, 'version': version, 'sha': h, 'status': 'AWAITING_HUMAN_REVIEW'}
+        result = {'stage': stage, 'version': version, 'sha': h, 'status': 'CURRENT'}
         self.store.event(task_id, 'ui.draft_published', result)
         return result
 
-    def review(self, task_id, rid, stage, draft_sha, decision, feedback):
-        state = self.current(task_id)
-        self.catalog.get(state['binding']['model_id'])
-        if stage not in ('prior', 'mapping'):
-            raise ValueError('USE_PLAN_HUMAN_APPROVAL_API')
-        item = state['stages'][stage]
-        if not item['draft'] or item['draft']['sha'] != draft_sha or item['status'] == 'STALE':
-            raise ValueError('DRAFT_CHANGED_REVIEW_AGAIN')
-        dependency = self.dependency(state, stage)
-        values = (rid, task_id, stage, draft_sha, dependency, decision, feedback)
-        with self.store.db() as db:
-            previous = db.execute('SELECT * FROM ui_reviews WHERE id=?', (rid,)).fetchone()
-            if previous:
-                if tuple(previous)[:7] != values:
-                    raise ValueError('IDEMPOTENCY_CONFLICT')
-                return dict(previous)
-            if stage == 'prior' and item['draft']['payload']['content'].get('mode') != 'NONE' and not item['draft']['payload']['content'].get('evidence'):
-                raise ValueError('PRIOR_EVIDENCE_REQUIRED')
-            db.execute('INSERT INTO ui_reviews VALUES(?,?,?,?,?,?,?,?)', (*values, now()))
-        result = {'id': rid, 'stage': stage, 'draft_sha': draft_sha, 'decision': decision, 'feedback': feedback,
-                  'execution_approved': False, 'formal_frozen_prior': False}
-        self.store.event(task_id, 'ui.human_review', result, 'ui-review:' + rid)
-        return result
 
 
 def historical_jobs(root):

@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from .history import atomic_json, utc_now
 from .runner import DuplicateTrialError, FluentExperimentRunner, FluentStateUncertainError
-from .execution_approval import digest
+from .execution_validation import digest
 from .spec import ExperimentSpec
 from .validity import evaluate_result_gate
 

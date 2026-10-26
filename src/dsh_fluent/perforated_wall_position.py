@@ -432,7 +432,7 @@ def validate_adapter(value, *, require_qualification=True):
         binding = value.get('native_evidence_binding') or {}
         if (binding.get('task_id') != value['task_id'] or binding.get('case_sha256') != value['case_sha256']
                 or binding.get('source_input_sha256') != value.get('source_input_sha256')
-                or not binding.get('session_id') or not binding.get('grant_id')
+                or not binding.get('session_id')
                 or not binding.get('generation')
                 or any(not re.fullmatch('[0-9a-f]{64}', str(binding.get(k, '')))
                        for k in ('code_sha256', 'resource_sha256', 'frame_sha256'))):
@@ -652,7 +652,7 @@ def parameters(signature):
                 collection_path='setup.boundary_conditions.perforated_wall',object_name=str(adapter['index']),
                 property_path='model_setup.injection',unit=unit,hard_min=1e-12 if field.endswith('pitch') else -1e6,
                 hard_max=1e6,recommended_min=None,recommended_max=None,default_value=default,step=0,
-                description='原生双端点位置阵列适配；四变量须完整联动；数值软件保护限不是物理域，禁止据此提出范围；几何边界和执行预算必须另行审批；不是倾角/入口方向代理。',
+                description='原生双端点位置阵列适配；四变量须完整联动；数值软件保护限不是物理域，禁止据此提出范围；几何边界和执行预算必须另行配置校验；不是倾角/入口方向代理。',
                 rule_id='perforated_wall_'+field,native_control={**adapter,'field':field}))
     return result
 
@@ -751,7 +751,7 @@ def validate_basic_adapter(value):
             or q.get('enhanced_geometry_analysis') not in {'PASS','WARNING','UNKNOWN'}
             or q.get('per_hole_mapping_verification')!='NOT_VERIFIED'
             or b.get('task_id')!=a['task_id'] or b.get('case_sha256')!=a['case_sha256']
-            or not b.get('session_id') or not b.get('generation') or not b.get('grant_id')
+            or not b.get('session_id') or not b.get('generation')
             or any(not re.fullmatch('[0-9a-f]{64}',str(b.get(k,''))) for k in
                    ('code_sha256','resource_sha256','frame_sha256','raw_receipt_sha256'))
             or b['frame_sha256']!=digest(a['frame'])

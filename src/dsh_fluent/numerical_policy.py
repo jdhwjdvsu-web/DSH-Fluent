@@ -66,7 +66,7 @@ def admit_qualification(directory, *, allowed_root, profile):
         documents[name], hashes[name] = json.loads(raw), hashlib.sha256(raw).hexdigest()
     review, summary = documents['review.json'], documents['qualification_summary.json']
     if (summary.get('status') != 'QUALIFIED_SINGLE_VALUE_AND_RELOAD' or summary.get('solver_iterations') != 0
-            or summary.get('cfd_authorized') is not False or review.get('cfd_authorized') is not False
+            or summary.get('solver_executed') is not False or review.get('solver_executed') is not False
             or review.get('scope') != 'zero_iteration_single_value_qualification'
             or review.get('source_case_sha256') != profile['case_sha256']
             or summary.get('source_case_sha256') != profile['case_sha256']
@@ -85,10 +85,10 @@ def admit_qualification(directory, *, allowed_root, profile):
     if (role not in POLICY_IDS or summary.get('role') != role or accepted.get('role') != role
             or not readback_matches(role, summary.get('value'), review['value'])
             or not readback_matches(role, accepted.get('approved_value'), review['value'])
-            or accepted.get('solver_iterations') != 0 or accepted.get('cfd_authorized') is not False):
+            or accepted.get('solver_iterations') != 0 or accepted.get('solver_executed') is not False):
         raise ValueError('Single-value qualification role/value/scope mismatch')
     for candidate in (before, restored, accepted['before'], accepted['after']):
-        if candidate.get('role') != role or candidate.get('native_path') != '.'.join(CONTROL_PATHS[role]) or candidate.get('solver_iterations') != 0 or candidate.get('cfd_authorized') is not False:
+        if candidate.get('role') != role or candidate.get('native_path') != '.'.join(CONTROL_PATHS[role]) or candidate.get('solver_iterations') != 0 or candidate.get('solver_executed') is not False:
             raise ValueError('Candidate snapshot is not the fixed zero-iteration semantic control')
         fields = {key: val for key, val in candidate.items() if key != 'candidate_snapshot_sha256'}
         if digest(fields) != candidate['candidate_snapshot_sha256'] or digest(candidate['protected_configuration']) != candidate['protected_sha256']:
@@ -117,7 +117,7 @@ def admit_qualification(directory, *, allowed_root, profile):
         'baseline_value': review['reviewed_baseline_value'], 'qualification_sha256': digest(hashes)})
     return {'policy': policy, 'evidence_directory': str(folder), 'artifact_sha256': hashes,
             'native_range_status': before['range_status'], 'qualification_status': summary['status'],
-            'protected_configuration_sha256': before['protected_sha256'], 'cfd_authorized_by_qualification': False}
+            'protected_configuration_sha256': before['protected_sha256'], 'solver_executed_by_qualification': False}
 
 
 def solve_lines(raw):

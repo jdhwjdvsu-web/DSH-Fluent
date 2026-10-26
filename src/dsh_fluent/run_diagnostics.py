@@ -278,7 +278,7 @@ def diagnose_job(job_directory, *, profile, config, allowed_root):
     residuals = residual_windows(parsed, config, spec["solver"].get("residual_thresholds") or {})
     metrics = metric_windows(result, spec, config)
     metrics['native_metric_binding'] = verify_metric_binding(spec, profile)
-    output = {"version": VERSION, "derived_read_only": True, "changes_gate": False, "cfd_authorized": False,
+    output = {"version": VERSION, "derived_read_only": True, "changes_gate": False, "solver_executed": False,
               "source_job_id": job["job_id"], "source_case_sha256": case_sha, "sources": sources,
               "window_config": config, "residuals": residuals, "metrics": metrics,
               "native_residual_monitor_configuration": monitor or {"status": "UNKNOWN_NO_BOUND_NATIVE_CONFIGURATION"},
@@ -288,7 +288,7 @@ def diagnose_job(job_directory, *, profile, config, allowed_root):
                   "already_executed_policy": native_policy,
                   "new_untried_qualified_policies": [q["policy"] for q in profile.get("numerical_qualifications", []) if q["policy"] != native_policy],
                   "automatic_recommendation": "NONE_DIAGNOSTICS_DO_NOT_PROVE_EFFECT_OF_OTHER_POLICIES",
-                  "requires": "V3 evidence-based proposal, native qualification and new human CFD approval; no domain inferred from accepted single value"},
+                  "requires": "V3 evidence-based proposal, native qualification and validated CFD experiment configuration; no domain inferred from accepted single value"},
               "trusted_optimization_result": False, "independent_repeatability": "NOT_PROVEN"}
     output["diagnostic_sha256"] = digest(output)
     return output
@@ -309,5 +309,5 @@ def planning_summary(diagnostic):
             "mass_relative_error_summary": metrics.get("mass_relative_error_summary"),
             "stationarity_acceptance": metrics.get("stationarity_acceptance", "UNKNOWN"),
             "dpm": diagnostic["dpm"], "stabilization_review": diagnostic["stabilization_review"],
-            "read_only": True, "changes_gate": False, "cfd_authorized": False,
+            "read_only": True, "changes_gate": False, "solver_executed": False,
             "independent_repeatability": "NOT_PROVEN", "physical_validity": "NOT_PROVEN_BY_DIAGNOSTICS"}

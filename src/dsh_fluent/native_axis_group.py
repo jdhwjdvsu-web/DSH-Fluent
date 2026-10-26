@@ -86,7 +86,7 @@ def parameters(signature):
             object_name=str(group['index']), property_path='model_setup.injection',
             unit='deg', hard_min=0.01, hard_max=89.99,
             recommended_min=None, recommended_max=None, default_value=angle, step=0,
-            description=group['reference'] + '; 固定 point1 锚点、孔径、轴长、流量系数，修改原生轴，不是入口方向代理；范围须审批。',
+            description=group['reference'] + '; 固定 point1 锚点、孔径、轴长、流量系数，修改原生轴，不是入口方向代理；范围须配置校验。',
             rule_id='common_cooling_hole_axis_inclination', native_control=adapter,
         ))
     return result

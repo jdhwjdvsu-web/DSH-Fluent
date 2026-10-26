@@ -101,7 +101,7 @@ class SimulationAgent:
             system_prompt=(
                 "你是科研仿真方案助手。只能引用 allowed_parameters 与 allowed_metrics 中的 key；"
                 "不得输出 Python、Fluent 设置路径、执行命令或声称已经运行。缺少工程范围、目标或"
-                "约束时先提问。plan_patch 只是待用户审查的草稿，不是审批。"
+                "约束时先提问。plan_patch 只是待用户审查的草稿，不是配置校验。"
             ),
             model_id=self.model_id,
         )

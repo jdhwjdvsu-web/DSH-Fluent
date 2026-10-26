@@ -15,7 +15,6 @@ from dsh_fluent.experiment_orchestrator import (
 )
 from dsh_fluent.mapping_schema import ResolvedTaskObject
 from dsh_fluent.metric_catalog import resolve_metrics
-from dsh_fluent.execution_approval import seal_execution
 
 from .test_agent_v3 import fan_mapping, fan_registry, fan_task
 from .test_planning import SPEC, model_signature, profile
@@ -164,9 +163,6 @@ def test_proxy_runs_through_existing_optuna_and_verification_with_fake_runner(tm
     experiment = compile_resolved_experiment(
         template, approved_profile, resolved, registry, "http://localhost:18000/mcp"
     )
-    experiment = replace(experiment, execution_approval=seal_execution(
-        experiment, registry, approval_id="offline-test", approved_by="tester", mode="V3_APPROVED",
-    ))
     NativeRunner.calls = []
     summary = asyncio.run(run_resolved_optimization(
         experiment, tmp_path, registry, native_runner_factory=NativeRunner

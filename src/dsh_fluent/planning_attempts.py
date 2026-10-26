@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 ACTIVE_ATTEMPT_STATUSES = {"queued", "running", "cancelling"}
 TERMINAL_ATTEMPT_STATUSES = {
-    "awaiting_approval",
+    "ready_to_run",
     "needs_information",
     "human_review_required",
     "geometry_unsupported",

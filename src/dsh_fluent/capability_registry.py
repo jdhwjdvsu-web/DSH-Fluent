@@ -215,7 +215,7 @@ class CapabilityRegistry:
                     'sample_interval': {'minimum': 1, 'maximum': 10000},
                     'total_iterations_maximum': 10000,
                     'maximum_reacting_samples': 1000,
-                    'instruction': 'Defaults are not convergence evidence. V3 may propose a different bounded stage budget for human approval; no residual/Gate relaxation and no runtime Codex continuation.'},
+                    'instruction': 'Defaults are not convergence evidence. V3 may propose a different bounded stage budget within the configured compute budget; no residual/Gate relaxation and no runtime Codex continuation.'},
                 "recommended_defaults": {
                     "initialization": "hybrid",
                     "cold_iterations": 300,
@@ -231,7 +231,7 @@ class CapabilityRegistry:
                 },
                 "contract": (
                     "The planning agent copies the protected initialization/ignition fields; stage counts "
-                    "may be proposed within configurable_stage_budget for explicit human approval. "
+                    "may be proposed within configurable_stage_budget within the configured compute budget. "
                     "Cold solve, ignition patch, reacting solve, evidence capture and Gate are one "
                     "native Runner contract; no external stage orchestration is permitted."
                 ),
@@ -245,7 +245,7 @@ class CapabilityRegistry:
             "initial_solution_contract": {
                 "default": "case_only",
                 "paired_data_presence_is_not_execution_binding": True,
-                "paired_data_execution_requires": "explicit approved thermal_guard initial data binding",
+                "paired_data_execution_requires": "validated thermal_guard initial Data binding",
                 "scientific_companion_inventory_is_initial_solution": False,
             },
             "existing_reports": sorted(reports, key=lambda item: (item["kind"], item["name"])),
@@ -262,7 +262,7 @@ class CapabilityRegistry:
             "qualified_numerical_policy_catalog": [
                 {'policy': item['policy'], 'qualification_status': item['qualification_status'],
                  'native_range_status': item['native_range_status'],
-                 'contract': 'Only this qualified value, not a discovered range. Requires new V3 proposal and human CFD approval; applied/read back/protected before initialization in one atomic native Runner transaction. No physical/randomization/monitor/Gate changes.'}
+                 'contract': 'Only this qualified value, not a discovered range. Requires a validated V3 experiment configuration; applied/read back/protected before initialization in one atomic native Runner transaction. No physical/randomization/monitor/Gate changes.'}
                 for item in self.profile.get('numerical_qualifications', [])],
             "native_perforated_model_flags": signature.get('native_controls', {}).get('model_flags', {}),
             "native_position_arrays": signature.get('native_controls', {}).get('position_arrays', []),
@@ -271,9 +271,9 @@ class CapabilityRegistry:
                 {'index':a['index'], 'surface':a['surface'], 'layout':a['layout'],
                  'frame':a['frame'], 'task_id':a['task_id'], 'case_sha256':a['case_sha256'],
                  'adapter_sha256':a['adapter_sha256'], 'qualification':a['qualification'],
-                 'search_domain_approved':False,
+                 'search_domain_verified':False,
                  'required_linked_variables':['axial_shift','axial_pitch','circumferential_shift','circumferential_pitch'],
-                 'instruction':'Native position controls, NOT CAD remeshing or inclination proxy. All four DIRECT components together; propose bounds from paired wall evidence then request human domain/prior/baseline execution approval. No trusted convergence implied.'}
+                 'instruction':'Native position controls, NOT CAD remeshing or inclination proxy. All four DIRECT components together; propose bounds from paired wall evidence then validate the design domain, prior and baseline execution configuration. No trusted convergence implied.'}
                 for a in signature.get('native_controls', {}).get('position_groups', [])],
             "wall_thermal_conditions": [
                 {'surface': b['name'], 'thermal': b.get('definition', {}).get('thermal'), 'verification': 'NATIVE_SETTINGS_READBACK'}

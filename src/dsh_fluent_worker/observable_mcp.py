@@ -236,26 +236,13 @@ def create_server(endpoint: str = "http://127.0.0.1:18000/mcp"):
 
     @server.tool(name="qualify_numerical_single_value", description="Reviewed fixed semantic single-value acceptance only; never initialization/iteration/Case save; source reload recovery required")
     async def qualify_numerical_single_value(role: str, value: bool | float,
-            expected_snapshot_sha256: str, approval: dict) -> dict:
+            expected_snapshot_sha256: str) -> dict:
         import asyncio
         import json
         from dsh_fluent.native_numerical_qualification import qualify_single_value
         if not ledger.attestation or not backend.is_connected():
             return {"status": "error", "error_code": "attestation_unavailable"}
         proof, solver_ref = ledger.attestation, ledger.solver_ref
-        expected = {"scope": "zero_iteration_single_value_qualification", "role": role,
-                    "value": value, "source_case_sha256": proof.target_case_sha256}
-        try:
-            if any(approval.get(key) != val for key, val in expected.items()):
-                raise ValueError("Review is not bound to this qualification scope/value/source Case")
-            if not approval.get('approved_by') or not approval.get('planning_attempt_id'):
-                raise ValueError("Delegated human review provenance required")
-            canonical = {key: val for key, val in approval.items() if key != 'fingerprint'}
-            review_sha = hashlib.sha256(json.dumps(canonical, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()).hexdigest()
-            if approval.get('fingerprint') != review_sha:
-                raise ValueError("Qualification review fingerprint mismatch")
-        except Exception as exc:
-            return {"status": "error", "error_code": "qualification_review_invalid", "message": str(exc)}
         lock = backend._pyfluent._lock
         try:
             await asyncio.wait_for(lock.acquire(), timeout=1.0)
@@ -270,11 +257,11 @@ def create_server(endpoint: str = "http://127.0.0.1:18000/mcp"):
             if backend._pyfluent._solver is not solver_ref:
                 raise RuntimeError("Solver reference changed during qualification")
             return {"status": "ok", "qualification": result, "source_load_proof_before_change": proof.to_dict(),
-                    "review": approval, "case_identity_assurance_after_change": "MUTATED_RELOAD_REQUIRED"}
+                    "case_identity_assurance_after_change": "MUTATED_RELOAD_REQUIRED"}
         except Exception as exc:
             ledger.invalidate()
             return {"status": "error", "error_code": "single_value_qualification_failed", "message": str(exc),
-                    "solver_iterations": 0, "cfd_authorized": False, "recovery": "NEW_OWNED_SOURCE_CASE_LOAD_REQUIRED"}
+                    "solver_iterations": 0, "solver_executed": False, "recovery": "NEW_OWNED_SOURCE_CASE_LOAD_REQUIRED"}
         finally:
             lock.release()
 

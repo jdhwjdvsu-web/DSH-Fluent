@@ -16,7 +16,7 @@ const context=await browser.newContext({viewport:{width:1920,height:1080},storag
 const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try{
  await page.goto(origin+'/#access='+ticket,{waitUntil:'networkidle'});
- await page.getByRole('button',{name:'准备连接与读取授权',exact:true}).waitFor();
+ await page.getByRole('button',{name:'连接并读取模型',exact:true}).waitFor();
  assert.equal(new URL(page.url()).searchParams.get('task'),expected.task.id);
  const state=await page.evaluate(async id=>({
    task:await(await fetch('/api/ui/tasks/'+id)).json(),models:await(await fetch('/api/ui/models')).json(),
@@ -26,7 +26,6 @@ try{
  assert.equal(state.task.binding.model_id,expected.caseWithInput.model_id);
  assert.deepEqual(state.task.model_resources.resources,expected.caseWithInput.resources);
  assert.equal(state.models.models.length,4);
- assert.equal(state.capability.grants[0].status,'AWAITING_APPROVAL');
  assert.equal(state.capability.native.connection,'NOT_CONNECTED');
  assert.deepEqual(errors,[]);
  await page.screenshot({path:join(repair,'after-powershell51-cold-restart.png')});

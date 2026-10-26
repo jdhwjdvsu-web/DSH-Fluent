@@ -1,0 +1,49 @@
+"""Durable operation reservations and compute accounting for experiment tasks."""
+from contextlib import contextmanager
+from pathlib import Path
+import json
+import sqlite3
+import threading
+from .resources import canonical, digest, BeforeMutationError
+
+class Operations:
+    def __init__(self, workspace):
+        self.path=Path(workspace)/'operations.sqlite'
+        self.lock=threading.RLock()
+        with self.db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS operations(task TEXT,key TEXT,request TEXT,operation TEXT,iterations INTEGER,state TEXT,result TEXT,PRIMARY KEY(task,key))')
+
+    @contextmanager
+    def db(self):
+        with sqlite3.connect(self.path,timeout=30) as db:
+            db.row_factory=sqlite3.Row
+            yield db
+
+    def execute(self,task,key,operation,request,action,*,iterations=0,iteration_limit=100000,parent_key=None):
+        if type(iterations) is not int or iterations<0 or iterations>iteration_limit:
+            raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
+        request_sha=digest([request,operation,iterations])
+        with self.lock:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                old=db.execute('SELECT * FROM operations WHERE task=? AND key=?',(task,key)).fetchone()
+                if old:
+                    if old['request']!=request_sha:raise ValueError('IDEMPOTENCY_CONFLICT')
+                    if old['state']!='COMPLETED':raise ValueError('OPERATION_UNCERTAIN_NO_REPLAY')
+                    return json.loads(old['result'])
+                active=db.execute("SELECT key,operation FROM operations WHERE task=? AND state IN ('RUNNING','UNCERTAIN')",(task,)).fetchall()
+                if parent_key is not None and not any(r['key']==parent_key and r['operation']=='adapter_test' for r in active):
+                    raise ValueError('ADAPTER_PARENT_RESERVATION_REQUIRED')
+                if any(r['key']!=parent_key or r['operation']!='adapter_test' for r in active):
+                    raise ValueError('PREVIOUS_OPERATION_UNCERTAIN_STOP')
+                used=db.execute('SELECT COALESCE(SUM(iterations),0) FROM operations WHERE task=?',(task,)).fetchone()[0]
+                if used+iterations>iteration_limit:raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
+                db.execute("INSERT INTO operations VALUES(?,?,?,?,?,'RUNNING',NULL)",(task,key,request_sha,operation,iterations))
+            try:
+                result=action();encoded=canonical(result)
+            except BaseException as exc:
+                state='REJECTED_SAFE' if isinstance(exc,BeforeMutationError) else 'FAILED_READ' if operation in {'research','inspect','development'} else 'UNCERTAIN'
+                with self.db() as db:db.execute('UPDATE operations SET state=? WHERE task=? AND key=?',(state,task,key))
+                raise
+            with self.db() as db:db.execute("UPDATE operations SET state='COMPLETED',result=? WHERE task=? AND key=?",(encoded,task,key))
+            return result

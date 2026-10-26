@@ -41,7 +41,6 @@ class JobSpec:
     baseline_fingerprint: str
     timeout: float
     experiment_spec: dict[str, Any] = field(default_factory=dict)
-    execution_approval: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> JobSpec:
@@ -91,7 +90,6 @@ class JobSpec:
             baseline_fingerprint=strings["baseline_fingerprint"],
             timeout=timeout,
             experiment_spec=experiment_spec,
-            execution_approval=raw.get('execution_approval'),
         )
 
     @property
@@ -101,8 +99,6 @@ class JobSpec:
     @property
     def payload_sha256(self) -> str:
         payload = asdict(self)
-        if self.execution_approval is None:
-            payload.pop('execution_approval')  # Preserve legacy Job identity hashes.
         canonical = json.dumps(
             payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
         )

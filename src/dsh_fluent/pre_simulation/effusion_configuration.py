@@ -1,7 +1,7 @@
-"""Explicit, task-bound Effusion approvals. No default choice, solver or LLM.
+"""Explicit, task-bound Effusion configurations. No default choice, solver or LLM.
 
-UI confirmation is a proposal/approval record, not native mapping qualification.
-The original Case/Data and definition hashes are rechecked on every approval.
+Each configuration is a scientific input record, not native mapping qualification.
+The original Case/Data and definition hashes are rechecked on every configuration.
 """
 from __future__ import annotations
 
@@ -54,36 +54,32 @@ def objective_candidates(profile, *, source_file):
     return rows
 
 
-class ObjectiveApprovalRequest(StrictContract):
+class ObjectiveConfigurationRequest(StrictContract):
     context_digest: str
     metric_id: str
     direction: str
     zone_or_surface: list[str]
     unit: str
-    explicit_confirmation: bool = Field(default=False, strict=True)
 
 
-class RangeApprovalRequest(StrictContract):
+class RangeConfigurationRequest(StrictContract):
     context_digest: str
     lower: float
     upper: float
     unit: str
     range_source: str = Field(min_length=4, max_length=2000)
     source_kind: str
-    explicit_confirmation: bool = Field(default=False, strict=True)
 
     @field_validator("lower", "upper", mode="before")
     @classmethod
     def strict_numbers(cls, value):
-        return _number(value, "approved bound")
+        return _number(value, "configured bound")
 
 
-class ConventionApprovalRequest(StrictContract):
+class ConventionConfigurationRequest(StrictContract):
     context_digest: str
     convention_digest: str
-    explicit_confirmation: bool = Field(default=False, strict=True)
     mapping_test_angle: float | None = None
-    authorize_no_solve_smoke: bool = Field(default=False, strict=True)
 
     @field_validator("mapping_test_angle", mode="before")
     @classmethod
@@ -91,12 +87,14 @@ class ConventionApprovalRequest(StrictContract):
         return None if value is None else _number(value, "mapping test angle")
 
 
-class EffusionConfirmationStore:
+class EffusionConfigurationStore:
     def __init__(self, directory):
         self.directory = Path(directory)
 
     def read(self, name):
-        return json.loads((self.directory/name).read_text(encoding="utf-8"))
+        path=self.directory/name
+        if name.endswith('_configuration.json') and not path.exists():return {}
+        return json.loads(path.read_text(encoding="utf-8"))
 
     def context(self):
         return self.read("admission_context.json")
@@ -113,24 +111,22 @@ class EffusionConfirmationStore:
 
     def _save(self, name, payload, context):
         now = datetime.now(timezone.utc).isoformat()
-        record = {"status": "APPROVED", "approval_id": "human-effusion-"+uuid4().hex,
-                  "approved_at": now, "approval_source": "EXPLICIT_LOCAL_UI_CONFIRMATION",
+        record = {"status": "CONFIGURED", "configuration_id": "effusion-config-"+uuid4().hex,
+                  "created_at": now,
                   "context_digest": context["context_digest"], "payload": payload}
         record["digest"] = digest(record)
-        # Retain previous approvals; no silent replacement or loss of provenance.
+        # Retain previous configurations; no silent replacement or loss of provenance.
         target = self.directory/name
         if target.exists():
             old = self.read(name)
-            if old.get("status") == "APPROVED":
-                atomic_json(self.directory/"approval_history"/(old["approval_id"]+".json"), old)
+            if old.get("status") == "CONFIGURED":
+                atomic_json(self.directory/"configuration_history"/(old["configuration_id"]+".json"), old)
         atomic_json(target, record)
         return record
 
-    def approve_objective(self, request):
-        r = ObjectiveApprovalRequest.model_validate(request)
+    def configure_objective(self, request):
+        r = ObjectiveConfigurationRequest.model_validate(request)
         c = self.check_context(r.context_digest)
-        if r.explicit_confirmation is not True:
-            raise ValueError("OBJECTIVE_EXPLICIT_CONFIRMATION_REQUIRED")
         rows = self.read("objective_candidates.json")["candidates"]
         selected = next((item for item in rows if item["metric_id"] == r.metric_id), None)
         if selected is None:
@@ -139,62 +135,60 @@ class EffusionConfirmationStore:
             raise ValueError("OBJECTIVE_DIRECTION_REQUIRED")
         if r.unit != selected["unit"] or r.zone_or_surface != selected["zone_or_surface"]:
             raise ValueError("OBJECTIVE_UNIT_OR_SURFACE_MISMATCH")
-        return self._save("objective_approval.json", {"metric": r.metric_id, "direction": r.direction,
+        return self._save("objective_configuration.json", {"metric": r.metric_id, "direction": r.direction,
             "zone_or_surface": r.zone_or_surface, "unit": r.unit, "report_spec": selected["report_spec"],
             "physical_meaning": selected["physical_meaning"]}, c)
 
-    def approve_range(self, request):
-        r = RangeApprovalRequest.model_validate(request)
+    def configure_range(self, request):
+        r = RangeConfigurationRequest.model_validate(request)
         c = self.check_context(r.context_digest)
-        if r.explicit_confirmation is not True:
-            raise ValueError("RANGE_EXPLICIT_CONFIRMATION_REQUIRED")
         bounds = NumericRange(lower=r.lower, upper=r.upper, unit=r.unit)
         if bounds.unit != "deg" or not 0 < bounds.lower <= bounds.upper < 90:
             raise ValueError("NONDEGENERATE_DEG_RANGE_REQUIRED")
         if r.source_kind not in ("USER_PROJECT_DESIGN_REQUIREMENT", "REVIEWED_ENGINEERING_LIMIT"):
             raise ValueError("REFERENCE_FILES_OR_LLM_CANNOT_DEFINE_HARD_RANGE")
-        return self._save("angle_range_approval.json", {"feasible_range": bounds.model_dump(),
+        return self._save("angle_range_configuration.json", {"feasible_range": bounds.model_dump(),
             "range_source": r.range_source, "source_kind": r.source_kind,
-            "geometry_qualification": "PENDING; human hard-domain approval does not certify native feasibility",
+            "geometry_qualification": "PENDING; hard-domain configuration does not certify native feasibility",
             "range_digest": digest({"bounds": bounds.model_dump(), "source": r.range_source, "kind": r.source_kind})}, c)
 
-    def approve_convention(self, request):
-        r = ConventionApprovalRequest.model_validate(request)
+    def configure_convention(self, request):
+        r = ConventionConfigurationRequest.model_validate(request)
         c = self.check_context(r.context_digest)
         convention = self.read("hole_mapper_v2.json")
-        if not r.explicit_confirmation or r.convention_digest != convention["convention_digest"]:
-            raise ValueError("CONVENTION_EXPLICIT_CONFIRMATION_REQUIRED")
-        if r.authorize_no_solve_smoke:
+        if r.convention_digest != convention["convention_digest"]:
+            raise ValueError("CONVENTION_DIGEST_MISMATCH")
+        if r.mapping_test_angle is not None:
             if r.mapping_test_angle is None or not 0 < r.mapping_test_angle < 90:
                 raise ValueError("EXPLICIT_MAPPING_TEST_ANGLE_REQUIRED")
-        return self._save("angle_convention_approval.json", {"convention_digest": r.convention_digest,
+        return self._save("angle_convention_configuration.json", {"convention_digest": r.convention_digest,
             "definition": ANGLE_DEFINITION, "normal_provenance": convention["normal_provenance"],
-            "mapping_test_angle": r.mapping_test_angle, "authorize_no_solve_smoke": r.authorize_no_solve_smoke,
+            "mapping_test_angle": r.mapping_test_angle,
             "no_solve_policy": ["NO_INITIALIZE", "NO_ITERATE", "NO_SOLVE", "WORKING_COPY_ONLY"],
             "nearest_policy": NearestPolicy().__dict__}, c)
 
     def state(self):
         context = self.context()
-        approvals = {k: self.read(f) for k, f in (("objective", "objective_approval.json"),
-                    ("range", "angle_range_approval.json"), ("convention", "angle_convention_approval.json"))}
+        configurations = {k: self.read(f) for k, f in (("objective", "objective_configuration.json"),
+                    ("range", "angle_range_configuration.json"), ("convention", "angle_convention_configuration.json"))}
         integrity = True
         try:
             self.check_context(context["context_digest"])
         except (ValueError, OSError):
             integrity = False
-        for approval in approvals.values():
-            if approval.get("status") == "APPROVED":
-                integrity = integrity and approval.get("context_digest") == context["context_digest"]
-                integrity = integrity and approval.get("digest") == digest({k: v for k, v in approval.items() if k != "digest"})
-        approved = all(v.get("status") == "APPROVED" for v in approvals.values()) and integrity
+        for configuration in configurations.values():
+            if configuration.get("status") == "CONFIGURED":
+                integrity = integrity and configuration.get("context_digest") == context["context_digest"]
+                integrity = integrity and configuration.get("digest") == digest({k: v for k, v in configuration.items() if k != "digest"})
+        configured = all(v.get("status") == "CONFIGURED" for v in configurations.values()) and integrity
         formal_intent = None
-        if approved:
+        if configured:
             formal_intent = {"variable": "effusion_hole_angle", "unit": "deg",
-                "objective": approvals["objective"]["payload"],
-                "feasible_range": approvals["range"]["payload"],
+                "objective": configurations["objective"]["payload"],
+                "feasible_range": configurations["range"]["payload"],
                 "fixed_conditions": ["35_holes", "hole_positions", "hole_diameters", "Cd", "baseline_tangential_azimuth",
                                      "mesh", "FGM", "DPM", "materials", "main_flow_conditions", "coolant_conditions", "combustion_setup"],
-                "constraints": [], "approval_ids": [v["approval_id"] for v in approvals.values()],
+                "constraints": [], "configuration_ids": [v["configuration_id"] for v in configurations.values()],
                 "context_digest": context["context_digest"]}
             formal_intent["user_intent_digest"] = digest(formal_intent)
         native = self.read("runtime_tagging_audit.json")
@@ -206,59 +200,53 @@ class EffusionConfirmationStore:
             and native.get("context_digest") == context["context_digest"]
             and native.get("case_sha256") == context["case_sha256"])
         from .effusion_semantic import read_semantic_view
-        semantic = read_semantic_view(self.directory, context["context_digest"]) if approved else None
+        semantic = read_semantic_view(self.directory, context["context_digest"]) if configured else None
         return {"context": context, "objective_candidates": self.read("objective_candidates.json"),
             "range_candidates": self.read("angle_range_candidates.json"), "mapper": self.read("hole_mapper_v2.json"),
-            "references": self.read("reference_v2_comparison.json"), "approvals": approvals,
-            "integrity_verified": integrity, "approval_prerequisites_passed": approved,
+            "references": self.read("reference_v2_comparison.json"), "configurations": configurations,
+            "integrity_verified": integrity, "configuration_prerequisites_passed": configured,
             "formal_user_intent": formal_intent, "native_qualified": native_qualified,
-            "model_inspector_admitted": approved and native_qualified,
+            "model_inspector_admitted": configured and native_qualified,
             "prior_reasoner_admitted": bool(semantic),
             "semantic_prior": semantic,
             "native_mapping_smoke": self.read("native_mapping_smoke.json"),
             "prior_status": "FROZEN" if semantic else "NOT_EVALUATED", "no_current_task_solve": True,
-            "next_step": "NATIVE_HOLE_FOOTPRINT_UNVERIFIED" if semantic else "NATIVE_MAPPING_QUALIFICATION_REQUIRED" if approved else "EXPLICIT_APPROVALS_REQUIRED"}
+            "next_step": "NATIVE_HOLE_FOOTPRINT_UNVERIFIED" if semantic else "NATIVE_MAPPING_QUALIFICATION_REQUIRED" if configured else "SCIENTIFIC_CONFIGURATION_REQUIRED"}
 
 
-def mount_effusion_confirmation(app, directory):
+def mount_effusion_configuration(app, directory):
     """Task-local real web routes; browser is read-only off loopback.
 
-    Agents must not submit this approval endpoint on a human's behalf. Tests
-    exercise it only with isolated fixture contexts.
+    Configuration records supply scientific inputs; they are not approval receipts.
     """
     from fastapi import HTTPException, Request
     from fastapi.responses import JSONResponse
     directory = Path(directory)
     if not (directory/"admission_context.json").is_file():
         return
-    store = EffusionConfirmationStore(directory)
+    store = EffusionConfigurationStore(directory)
 
-    @app.middleware("http")
-    async def no_solve_stage(request: Request, call_next):
-        if request.method != "GET" and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/effusion/"):
-            return JSONResponse(status_code=403, content={"detail": "EFFUSION_ZERO_SIM_STAGE: only explicit admission approvals are writable; solve/iterate/initialize/Optuna/agent mutations forbidden"})
-        return await call_next(request)
 
     @app.get("/api/effusion/admission")
     async def state():
         return store.state()
 
-    @app.post("/api/effusion/approve/{kind}")
-    async def approve(kind: str, request: Request):
+    @app.post("/api/effusion/configure/{kind}")
+    async def configure(kind: str, request: Request):
         host = request.client.host if request.client else ""
         try:
             local = ipaddress.ip_address(host).is_loopback
         except ValueError:
             local = host == "testclient"  # in-process fixture transport, not a routable hostname
         if not local:
-            raise HTTPException(403, "Approval requires the user's local UI")
+            raise HTTPException(403, "Configuration endpoint is local only")
         if request.headers.get("Origin") not in (None, str(request.base_url).rstrip("/")):
-            raise HTTPException(403, "CROSS_ORIGIN_APPROVAL_FORBIDDEN")
-        action = {"objective": store.approve_objective, "range": store.approve_range, "convention": store.approve_convention}.get(kind)
+            raise HTTPException(403, "CROSS_ORIGIN_CONFIGURATION_FORBIDDEN")
+        action = {"objective": store.configure_objective, "range": store.configure_range, "convention": store.configure_convention}.get(kind)
         if action is None:
-            raise HTTPException(404, "Unknown approval kind")
+            raise HTTPException(404, "Unknown configuration kind")
         try:
             result = action(await request.json())
-            return {"approval": result, "state": store.state()}
+            return {"configuration": result, "state": store.state()}
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc

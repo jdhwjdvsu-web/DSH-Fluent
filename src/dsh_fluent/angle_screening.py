@@ -10,7 +10,7 @@ import json
 import math
 from pathlib import Path
 
-from .execution_approval import digest
+from .execution_validation import digest
 from .iteration_extension import IterationExtensionPolicy
 from .scientific_validation import usable
 

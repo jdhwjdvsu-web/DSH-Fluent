@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from .execution_approval import require_execution_approval
+from .execution_validation import validate_experiment
 from .experiment_orchestrator import compile_resolved_experiment, run_resolved_optimization
 from .history import atomic_json
 from .optimizer import run_optimization
@@ -37,7 +37,7 @@ class SimulationApplicationService:
         return compile_resolved_experiment(*args, **kwargs)
 
     def validate_execution(self, experiment, registry):
-        return require_execution_approval(experiment, registry)
+        return validate_experiment(experiment, registry)
 
     async def execute_resolved(self, experiment, directory, registry, *,
                                formal=None, conditions=None, native_runner_factory=None):
@@ -49,7 +49,7 @@ class SimulationApplicationService:
                 raise ValueError("Formal workflow owns its runner configuration")
             compiled = getattr(formal, "compiled", None)
             bound_experiment = getattr(compiled, "experiment", None)
-            if bound_experiment is None or self.validate_execution(bound_experiment, registry) != experiment.execution_approval:
+            if bound_experiment is None or self.validate_execution(bound_experiment, registry) != self.validate_execution(experiment, registry):
                 raise PermissionError("Formal workflow differs from the submitted approved experiment")
             summary = await formal.run(conditions, output)
         else:

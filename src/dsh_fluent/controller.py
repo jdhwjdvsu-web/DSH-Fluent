@@ -33,8 +33,8 @@ class FluentJobController:
             raise ValueError("Job Controller requires an optimization block")
         self.spec = spec
         self.execution_context = execution_context
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(spec, execution_context)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(spec, execution_context)
         self.output_dir = Path(output_dir)
         if campaign_spec is not None and (
             campaign_spec.execution_contract != spec.execution_contract
@@ -48,8 +48,8 @@ class FluentJobController:
         self.client = FluentJobClient(spec, client_factory=client_factory)
 
     async def open_session(self) -> None:
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(self.spec, self.execution_context)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(self.spec, self.execution_context)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         await self.client.open_session()
 
@@ -60,8 +60,8 @@ class FluentJobController:
         name: str,
         artifact_stem: str | None = None,
     ) -> dict[str, Any]:
-        from .execution_approval import require_fixed_position_approval
-        require_fixed_position_approval(self.spec, self.execution_context, parameters)
+        from .execution_validation import validate_fixed_position
+        validate_fixed_position(self.spec, self.execution_context, parameters)
         del artifact_stem
         optimization = self.spec.optimization
         assert optimization is not None
@@ -95,11 +95,6 @@ class FluentJobController:
                     "timeout": optimization.trial_timeout_seconds,
                     "experiment_spec": self.spec.to_dict(),
                 }
-                if self.execution_context is not None:
-                    experiment, registry = self.execution_context
-                    from .execution_approval import require_execution_approval
-                    job_spec['execution_approval'] = require_execution_approval(
-                        experiment, registry).model_dump(mode='json')
                 submitted = await self.client.submit_point(job_spec)
                 job_id = submitted["job_id"]
                 ledger.transition(

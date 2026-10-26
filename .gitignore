@@ -1,0 +1,12 @@
+workspace/
+evidence/
+__pycache__/
+*.py[cod]
+node_modules/
+apps/web/dist/
+*.egg-info/
+config/dsh/model.json
+config/dsh/network.json
+config/dsh/security/
+.pytest_cache/
+.env*

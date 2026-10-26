@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 import shutil
 from uuid import uuid4
-from .authorization import digest, sha, safe_path
+from .resources import digest, sha, safe_path
 from ..tools import obj, STRING
 from ..p3.sandbox import create_work, execute, no_reparse_tree
 
 P={'project':{'type':'string','pattern':'^dev-[a-f0-9]{32}$'}}
 DEFINITIONS=[
- ('development_source_catalog','List eligible platform source paths for isolated maintenance; no Fluent or resource grant needed.',obj()),
+ ('development_source_catalog','List eligible platform source paths for isolated maintenance.',obj()),
  ('development_source_read','Read an eligible current source or this project candidate, with SHA and revisions.',obj({**P,'path':STRING},['project','path'])),
  ('development_source_edit','Edit only an isolated candidate with compare-and-swap SHA. Preserve live service and original source.',obj({**P,'path':STRING,'expected_sha256':STRING,'content':{'type':'string','maxLength':48000}},['project','path','expected_sha256','content'])),
  ('development_source_test','Run candidate syntax/tests or React typecheck/build in existing zero-network P3 AppContainer (30 s, 512 MiB). No host fallback.',obj({**P,'suite':{'enum':['python','web','scripts']}},['project','suite'])),

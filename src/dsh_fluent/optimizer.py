@@ -360,8 +360,8 @@ def _enqueue_prior_points(study, spec, target):
     points = prior.get("initial_points", [])
     if not points:
         return 0
-    if not prior.get("approval_id") or not prior.get("frozen_prior_sha256"):
-        raise ValueError("Warm start requires frozen prior approval metadata")
+    if not prior.get("frozen_prior_sha256"):
+        raise ValueError("Warm start requires frozen prior identity metadata")
     total = contract.get("task", {}).get("termination", {}).get("max_trials", target)
     if len(points) > min(total, prior.get("initial_point_budget", 0)):
         raise ValueError("Initial points exceed frozen/total Trial budget")

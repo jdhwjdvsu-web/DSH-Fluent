@@ -36,7 +36,7 @@ def test_existing_runner_adapter_and_gate_exact_pair_or_stop(monkeypatch,tmp_pat
     exp=experiment();events=[]
     approval=NS(model_dump=lambda **_:dict(scope='OFFLINE_ONLY_NO_REAL_APPROVAL'))
     module=__import__('dsh_simulation_agent.capability_unlock.execution',fromlist=['x'])
-    monkeypatch.setattr(module,'require_execution_approval',lambda *_:approval)
+    monkeypatch.setattr(module,'validate_experiment',lambda *_:{})
     class Adapter:
         def __init__(self,*a,**kw):events.append('adapter')
         async def open_session(self):
@@ -67,12 +67,6 @@ def test_existing_runner_adapter_and_gate_exact_pair_or_stop(monkeypatch,tmp_pat
     assert events.count('candidate')==(0 if scenario in {'baseline_gate_failure','baseline_exception','open_exception'} else 1)
 
 
-def test_fixed_pair_still_requires_existing_full_approval_before_adapter(monkeypatch,tmp_path):
-    exp=experiment();called=[]
-    monkeypatch.setattr(experiment_orchestrator,'MappingRunnerAdapter',lambda *a,**k:called.append(1))
-    with pytest.raises(PermissionError):
-        asyncio.run(ExecutionBroker._run_fixed_pair(exp,tmp_path,None,ExecutionBroker.fixed_pair(exp,[{'x':0.},{'x':.1}]),None))
-    assert called==[] and not list(tmp_path.iterdir())
 
 
 def staged(monkeypatch,tmp_path,admission_override=None):

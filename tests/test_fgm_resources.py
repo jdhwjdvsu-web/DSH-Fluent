@@ -11,7 +11,7 @@ from dsh_simulation_agent.ui_v05.app import create_app
 from dsh_simulation_agent.ui_v05.source_changes import copy_source
 from dsh_simulation_agent.capability_unlock import combustion_resources as cr
 from dsh_simulation_agent.capability_unlock.native import OwnedNative
-from dsh_simulation_agent.capability_unlock.authorization import BeforeMutationError
+from dsh_simulation_agent.capability_unlock.resources import BeforeMutationError
 
 ROOT=Path(__file__).resolve().parents[1]
 BASE='http://127.0.0.1:18821'
@@ -58,12 +58,9 @@ def test_import_freezes_four_resource_identity_without_touching_old_task(env):
     task=c.post('/api/ui/tasks',json=dict(request_id=uuid4().hex,model_id=new['model_id'],goal='OFFLINE_NEW_BUNDLE')).json()['task']
     controller=app.state.capability;resources=controller.resources(task['id'])
     assert set(resources)=={'case','combustion_table'}
-    grant=controller.grants.prepare(task['id'],task['session_id'],'R',
-        {p:cr.sha(p) for p in resources.values()},['connect'],{'operations':1,'seconds':30,'iterations':0})
-    assert TSHA in grant['payload']['files'].values()
-    controller.grants.approve(grant['id'],grant['fingerprint'],task=task['id'],session=task['session_id'],actor='OFFLINE_FIXTURE_ONLY')
+    assert TSHA==cr.sha(resources['combustion_table'])
     Path(resources['combustion_table']).write_bytes(TABLE+b'CHANGED')
-    with pytest.raises(ValueError):controller.grants.check(grant['id'],task['id'],task['session_id'],'connect')
+    with pytest.raises(ValueError):controller.resources(task['id'])
     assert controller.native.status['connection']=='NOT_CONNECTED'
 
 
@@ -157,5 +154,5 @@ def test_existing_child_handover_preserves_table_hash_not_old_grants(scoped_pair
         bound=app.state.capability.resources(task['id'])
         assert cr.validate_bundle(bound['case'],bound['combustion_table'])['sha256']==TSHA
         assert cr.sha(table)==TSHA
-        with app.state.capability.grants.db() as db:assert db.execute('SELECT COUNT(*) FROM grants').fetchone()[0]==0
+        assert 'grants' not in app.state.capability.status(task['id'])
         assert app.state.capability.native.status['connection']=='NOT_CONNECTED'

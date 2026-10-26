@@ -89,13 +89,9 @@ try{
  const created=await(await creation).json();result.task=created.task;
  assert.equal(created.binding.model_id,inputId);
  await page.waitForFunction(id=>new URL(location.href).searchParams.get('task')===id,created.task.id);
- await page.getByRole('button',{name:'准备连接与读取授权',exact:true}).waitFor();
- await page.getByRole('button',{name:'准备连接与读取授权',exact:true}).click();
- await page.getByText(/R · AWAITING_APPROVAL/).waitFor({timeout:20000});
+ await page.getByRole('button',{name:'连接并读取模型',exact:true}).waitFor();
  result.capability=await page.evaluate(async id=>(await(await fetch('/api/ui/tasks/'+id+'/capability')).json()),created.task.id);
  assert.equal(result.capability.model.model_id,inputId);
- assert.equal(result.capability.grants.at(-1).status,'AWAITING_APPROVAL');
- assert.equal(Object.keys(result.capability.grants.at(-1).payload.files).length,2);
  assert.equal(result.capability.native.connection,'NOT_CONNECTED');
  await page.reload({waitUntil:'networkidle'});
  assert.equal(new URL(page.url()).searchParams.get('task'),created.task.id);

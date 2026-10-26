@@ -3,42 +3,13 @@ import copy,contextlib,io,json
 from types import SimpleNamespace as NS
 import pytest
 from test_m3_report_fidelity import owned,identity
-from test_m3_report_platform_contract import platform,prepare,invoke,approve
 from test_m3_native_tagging import fixture as adapter_fixture
 from dsh_simulation_agent.capability_unlock import native
-from dsh_simulation_agent.capability_unlock.authorization import OPERATIONS,validate_initialization_contract,BeforeMutationError
+from dsh_simulation_agent.capability_unlock.resources import BeforeMutationError
 from dsh_simulation_agent.capability_unlock.research_session import native_input
 
-def contract():
-    return {'initialization_probe':{'method':'hybrid','max_internal_iterations':10,
-        'generation':['fixture-epoch',1,1],**{k:'a'*64 for k in ['source_receipt_sha256',
-        'holes_sha256','protected_state_sha256','initialization_state_sha256']}},
-        'operation_limits':{'initialization_probe':1}}
 
-@pytest.mark.parametrize('mutation',['level','combined_operations','operations_budget','seconds','iterations',
- 'domain','extra_contract','limit','method','internal','bool_internal','receipt','generation','unknown_hash','extra_parameter'])
-def test_contract_cannot_expand_initialization_scope(mutation):
-    c=contract();level='D';ops=['initialization_probe'];b=dict(operations=1,seconds=600,iterations=0);d={}
-    if mutation=='level':level='RD'
-    if mutation=='combined_operations':ops.append('development')
-    if mutation=='operations_budget':b['operations']=2
-    if mutation=='seconds':b['seconds']=601
-    if mutation=='iterations':b['iterations']=1
-    if mutation=='domain':d={'x':[0,1]}
-    if mutation=='extra_contract':c['code']='arbitrary'
-    if mutation=='limit':c['operation_limits']['initialization_probe']=2
-    if mutation=='method':c['initialization_probe']['method']='patch'
-    if mutation=='internal':c['initialization_probe']['max_internal_iterations']=21
-    if mutation=='bool_internal':c['initialization_probe']['max_internal_iterations']=True
-    if mutation=='receipt':c['initialization_probe']['source_receipt_sha256']=''
-    if mutation=='generation':c['initialization_probe']['generation']=['wrong-shape']
-    if mutation=='unknown_hash':c['initialization_probe']['holes_sha256']='UNKNOWN'
-    if mutation=='extra_parameter':c['initialization_probe']['python']='arbitrary'
-    with pytest.raises(ValueError):validate_initialization_contract(level,ops,b,d,c)
 
-def test_d_only_contract_and_rd_exclusion():
-    validate_initialization_contract('D',['initialization_probe'],dict(operations=1,seconds=600,iterations=0),{},contract())
-    assert 'initialization_probe' in OPERATIONS['D'] and 'initialization_probe' not in OPERATIONS['RD']|OPERATIONS['R']|OPERATIONS['E']
 
 @pytest.fixture
 def native_setup(owned,monkeypatch,tmp_path):
@@ -127,47 +98,3 @@ def test_after_dispatch_failure_closes_owned_session_and_is_not_safe_rejection(n
     with pytest.raises(Exception) as exc:item.initialization_probe(resources=resources,code_identity='c'*64,contract=spec)
     assert not isinstance(exc.value,BeforeMutationError)
     assert state['calls']==['initialize'] and state['close']==1
-
-def test_platform_approval_idempotency_and_single_operation_limit(platform,monkeypatch):
-    app,task,c=platform;calls=[]
-    monkeypatch.setattr(c.native,'initialization_probe',lambda **kw:calls.append(kw) or {'status':'INITIALIZED_NOT_QUALIFIED'})
-    g=prepare(c,task,['initialization_probe'],budget=1,level='D',contract=contract());args={'grant':g['id']}
-    assert not invoke(app,task,'fluent_initialization_probe',args)['ok'] and not calls
-    approve(c,task,g)
-    assert not invoke(app,task,'fluent_initialization_probe',{**args,'method':'arbitrary'})['ok']
-    assert not invoke(app,task,'fluent_initialization_probe',args,session='OTHER')['ok']
-    assert invoke(app,task,'fluent_initialization_probe',args)['ok'] and len(calls)==1
-    assert invoke(app,task,'fluent_initialization_probe',args)['ok'] and len(calls)==1
-    assert not invoke(app,task,'fluent_initialization_probe',args,key='second')['ok'] and len(calls)==1
-
-def test_uncertain_probe_cannot_replay_with_same_or_new_key(platform,monkeypatch):
-    app,task,c=platform;calls=[]
-    def fail(**kw):calls.append(1);raise RuntimeError('OFFLINE_AFTER_DISPATCH')
-    monkeypatch.setattr(c.native,'initialization_probe',fail)
-    g=prepare(c,task,['initialization_probe'],budget=1,level='D',contract=contract());approve(c,task,g)
-    args={'grant':g['id']}
-    for key in ['one','one','second']:
-        assert not invoke(app,task,'fluent_initialization_probe',args,key=key)['ok']
-    assert len(calls)==1
-    with c.grants.db() as db:assert db.execute('select state from operations').fetchone()[0]=='UNCERTAIN'
-
-@pytest.mark.parametrize('level,ops',[('R',['research']),('RD',['inspect']),('D',['development']),('E',['trial'])])
-def test_other_operations_never_dispatch_initialization(platform,monkeypatch,level,ops):
-    app,task,c=platform
-    monkeypatch.setattr(c.native,'initialization_probe',lambda **kw:pytest.fail('scope bypass'))
-    extra={k:{} for k in ('case','data','mapping','objective','gate','solver','reviews','verification')} if level=='E' else None
-    g=prepare(c,task,ops,level=level,contract=extra);approve(c,task,g)
-    assert not invoke(app,task,'fluent_initialization_probe',{'grant':g['id']})['ok']
-
-def test_adapter_mediation_cannot_smuggle_initialization(platform,monkeypatch):
-    import dsh_simulation_agent.capability_unlock.tools as tools
-    app,task,c=platform
-    checkout=c.root.parent/'dev'/task['id'];project=checkout/'offline-adapter';project.mkdir(parents=True)
-    (project/'adapter.py').write_text('# OFFLINE NOT EXECUTED\n')
-    monkeypatch.setattr(c.native,'initialization_probe',lambda **kw:pytest.fail('adapter bypass'))
-    def run(runtime,workspace,evidence,source,payload,mediate):
-        return mediate({'operation':'fluent_initialization_probe','arguments':{}},'OFFLINE_ADAPTER_SHA')
-    monkeypatch.setattr(tools,'run_adapter',run)
-    g=prepare(c,task,['adapter_test'],level='D');approve(c,task,g)
-    r=invoke(app,task,'fluent_adapter_test',{'grant':g['id'],'project':'offline-adapter','payload':{}})
-    assert not r['ok'] and 'ADAPTER_OPERATION_NOT_REGISTERED' in r['error']['message']

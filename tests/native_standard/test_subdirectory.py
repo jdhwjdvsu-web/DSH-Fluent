@@ -1,3 +1,5 @@
+import pytest
+pytestmark=pytest.mark.network
 from test_native_integration import client,model,task,prompt,wait,events,results,save
 
 def test_native_shell_subdirectory_matches_actual_pytest_collection(client,model):
