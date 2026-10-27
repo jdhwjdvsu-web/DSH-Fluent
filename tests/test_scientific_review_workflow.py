@@ -49,6 +49,34 @@ def test_review_binding_version_rejection_and_material_change(dev,monkeypatch):
     assert c.post('/api/ui/tasks/'+t['id']+'/goal',headers=h,json={'goal':'mutate bound goal'}).status_code==409
 
 
+@pytest.mark.parametrize('stage',['prior','mapping'])
+def test_resubmission_after_revision_request_restores_human_review(dev,monkeypatch,stage):
+    app,c,h=dev;model=upload(c,h).json()['model'];task=create(c,h,model['model_id'])
+    async def idle(value,message):app.state.store.set_message(message.message_id,'agent_idle')
+    monkeypatch.setattr(app.state,'run_message',idle)
+    if stage=='mapping':
+        prior=publish(app,task,'prior',{'mode':'NONE','physical_facts':['OFFLINE']})
+        assert accept(c,h,task,'prior',prior['sha']).status_code==200
+        content={'plan_object':{'proposal':{'variables':[{'id':'x','minimum':-45,'maximum':45}],
+                    'objective':{'unit':'K'},'solver_requirements':{'iterations':800}},'bindings':{'x':{}}}}
+    else:content={'mode':'NONE','physical_facts':['OFFLINE'],'constraints':['finite']}
+    original=publish(app,task,stage,content)
+    assert accept(c,h,task,stage,original['sha'],'revise').status_code==200
+    resubmitted=publish(app,task,stage,{**content,'summary':'Revised presentation'})
+    assert resubmitted['sha']!=original['sha'] and resubmitted['version']==original['version']+1
+    state=app.state.reviews.current(task['id'])
+    assert state['stages'][stage]['status']=='AWAITING_REVIEW'
+    assert state['stages'][stage]['review'] is None and not state['execution_enabled']
+    # Repeated evidence/wording refresh must not create endless review versions.
+    again=publish(app,task,stage,{**content,'summary':'Technical refresh'})
+    assert again['duplicate'] and again['sha']==resubmitted['sha']
+    assert accept(c,h,task,stage,original['sha']).status_code==409
+    assert accept(c,h,task,stage,resubmitted['sha']).status_code==200
+    final=publish(app,task,stage,{**content,'summary':'Another technical refresh'})
+    assert final['duplicate'] and final['sha']==resubmitted['sha']
+    assert app.state.reviews.current(task['id'])['stages'][stage]['status']=='REVIEWED'
+
+
 @pytest.mark.parametrize('scenario',['pass','baseline_fail','resource_recovery'])
 def test_three_ui_reviews_auto_submit_monitor_results_and_gate(dev,thermal,tmp_path,monkeypatch,scenario):
     baseline_pass=scenario!='baseline_fail'

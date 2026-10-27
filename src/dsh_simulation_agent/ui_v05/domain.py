@@ -265,13 +265,22 @@ class Reviews:
             else:
                 material={k:content.get(k) for k in ('plan_object','compiled_contract')}
 
-            h = fingerprint([state['binding']['binding_sha256'],stage,dependency,material])
-            latest = db.execute('SELECT sha FROM ui_drafts WHERE task_id=? AND stage=? ORDER BY version DESC LIMIT 1', (task_id, stage)).fetchone()
-            if latest and latest[0] == h:
+            material_sha = fingerprint([state['binding']['binding_sha256'],stage,dependency,material])
+            payload['material_sha256'] = material_sha
+            h = material_sha
+            latest = db.execute('SELECT sha,payload FROM ui_drafts WHERE task_id=? AND stage=? ORDER BY version DESC LIMIT 1', (task_id, stage)).fetchone()
+            same_material = latest and json.loads(latest['payload']).get('material_sha256',latest['sha']) == material_sha
+            rejected = state['stages'][stage].get('status') == 'CHANGES_REQUESTED'
+            if same_material and not rejected:
                 # Refresh technical handles/evidence without invalidating human decisions.
                 db.execute('UPDATE ui_drafts SET payload=? WHERE task_id=? AND stage=? AND sha=?',
-                           (json.dumps(payload,ensure_ascii=False),task_id,stage,h))
-                return {'stage': stage, 'sha': h, 'version': version - 1, 'duplicate': True}
+                           (json.dumps(payload,ensure_ascii=False),task_id,stage,latest['sha']))
+                return {'stage': stage, 'sha': latest['sha'], 'version': version - 1, 'duplicate': True}
+            if rejected:
+                # A requested revision must be reviewable again, even when the
+                # author resubmits unchanged scientific content. Bind the new
+                # submission to that rejection; never erase or reuse its decision.
+                h = fingerprint([material_sha,state['stages'][stage]['review']['id']])
             db.execute('INSERT INTO ui_drafts VALUES(?,?,?,?,?,?)', (task_id, stage, version, h, json.dumps(payload, ensure_ascii=False), now()))
         result = {'stage': stage, 'version': version, 'sha': h, 'status': 'AWAITING_REVIEW'}
         self.store.event(task_id, 'ui.draft_published', result)
