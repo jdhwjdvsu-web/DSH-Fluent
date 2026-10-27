@@ -14,6 +14,19 @@ async def reset_model_tasks(app, controller, model_id, owner):
         tasks = [r[0] for r in rows if app.state.reviews.binding(r[0])['model_id'] == model_id]
     ids = set(tasks)
     sessions = [(key, value) for key, value in controller.native_sessions.items() if key[0] in ids] if controller else []
+    # The broker stores (plan, experiment, registry), not a plan dictionary.
+    # Validate cache entries and other metadata before deleting any task data.
+    plan_ids = []
+    if controller:
+        with controller.execution.lock:
+            for plan_id, entry in controller.execution.plans.items():
+                if not isinstance(entry, tuple) or len(entry) != 3 or not isinstance(entry[0], dict) or 'task' not in entry[0]:
+                    raise ValueError('INVALID_PLAN_CACHE_NO_RESET')
+                if entry[0]['task'] in ids:
+                    plan_ids.append(plan_id)
+    model = app.state.catalog.get(model_id, verify=False)
+    pointer = app.state.catalog.workspace / 'migration.json'
+    pointer_value = json.loads(pointer.read_text(encoding='utf-8')) if pointer.exists() else None
 
     def check_idle():
         if not controller:
@@ -72,22 +85,18 @@ async def reset_model_tasks(app, controller, model_id, owner):
             for task in tasks:
                 db.execute('DELETE FROM operations WHERE task=?', (task,))
         broker = controller.execution
-        for plan_id, plan in list(broker.plans.items()):
-            if plan['task'] in ids:
+        with broker.lock:
+            for plan_id in plan_ids:
                 broker.plans.pop(plan_id, None)
                 broker.admissions.pop(plan_id, None)
 
-    model = app.state.catalog.get(model_id, verify=False)
     for key in ('snapshot', 'snapshot_sha256', 'parameter_count', 'native_summary'):
         model.pop(key, None)
     model.update(connection='NOT_CONNECTED', loaded=False, native_evidence='NO_NATIVE_SCAN',
                  physical_validity='NOT_VERIFIED', execution_ready=False)
     app.state.catalog.scans.pop(model_id, None)
     app.state.catalog.profiles.save(model)
-    pointer = app.state.catalog.workspace / 'migration.json'
-    if pointer.exists():
-        value = json.loads(pointer.read_text(encoding='utf-8'))
-        if value.get('task') in ids:
-            value.pop('task')
-            pointer.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+    if pointer_value and pointer_value.get('task') in ids:
+        pointer_value.pop('task')
+        pointer.write_text(json.dumps(pointer_value, ensure_ascii=False, indent=2), encoding='utf-8')
     return {'cleared_tasks': tasks, 'model_id': model_id, 'model_files_preserved': True}

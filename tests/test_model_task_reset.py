@@ -114,3 +114,47 @@ def test_reset_is_repeatable_and_does_not_start_any_software(dev):
     assert reset(c,h,model).status_code==200
     assert reset(c,h,model).json()['cleared_tasks']==[]
     assert app.state.bridges=={} and app.state.capability.native_sessions=={}
+
+
+def test_prepared_plan_tuple_is_cleared_without_touching_other_model(dev):
+    app,c,h=dev;first=upload(c,h).json()['model']
+    second=upload(c,h,body=HDF+b'OTHER PLAN').json()['model']
+    task=create(c,h,first['model_id']);other=create(c,h,second['model_id'])
+    broker=app.state.capability.execution
+    # Match ExecutionBroker.stage_qualified's real cache representation, including
+    # opaque compiled experiment/registry objects rather than dictionary mocks.
+    def cached(identifier,current):
+        return ({'id':identifier,'task':current['id'],'session':current['session_id'],
+                 'payload':{'native_spec':{'solver':{},'reports':[],'objective':{}}}},NS(),NS())
+    broker.plans['prepared']=cached('prepared',task)
+    broker.plans['other']=cached('other',other)
+    broker.admissions.update(prepared=object(),other=object())
+    r=reset(c,h,first)
+    assert r.status_code==200,r.text
+    assert set(broker.plans)=={'other'} and set(broker.admissions)=={'other'}
+    assert c.get('/api/ui/tasks/'+other['id']).status_code==200
+    assert reset(c,h,first).status_code==200  # No tasks, but another plan still exists.
+
+
+@pytest.mark.parametrize('entry',[{},({'task':'x'},),('bad',None,None),({},None,None)])
+def test_bad_plan_cache_is_rejected_before_task_or_sdk_deletion(dev,entry):
+    app,c,h=dev;model=upload(c,h).json()['model'];task=create(c,h,model['model_id'])
+    folder=app.state.store.root/'tasks'/task['id'];folder.mkdir(parents=True)
+    marker=folder/'native-session-created';marker.write_text('OFFLINE')
+    app.state.store.message(task['id'],'old-message','PRESERVE ON PREFLIGHT FAILURE')
+    app.state.capability.execution.plans['malformed']=entry
+    r=reset(c,h,model)
+    assert r.status_code==409 and r.json()['code']=='INVALID_PLAN_CACHE_NO_RESET'
+    assert app.state.store.task(task['id'])['stopped']==0
+    assert app.state.store.get_message('old-message')['text']=='PRESERVE ON PREFLIGHT FAILURE'
+    assert marker.exists()
+
+
+def test_old_event_stream_ends_normally_when_reset_removes_task(dev,monkeypatch):
+    app,c,h=dev;model=upload(c,h).json()['model'];task=create(c,h,model['model_id'])
+    def removed(*args,**kwargs):raise KeyError('TASK_NOT_FOUND')
+    monkeypatch.setattr(app.state.store,'events',removed)
+    with c.stream('GET','/api/agent-v1/tasks/'+task['id']+'/stream') as response:
+        assert response.status_code==200
+        assert list(response.iter_text())==[]
+    assert c.get('/api/agent-v1/tasks/'+task['id']+'/events').status_code==404

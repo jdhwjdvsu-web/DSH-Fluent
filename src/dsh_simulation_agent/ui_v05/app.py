@@ -353,7 +353,13 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         owned(task_id)
         if after < 0:
             raise HTTPException(422, 'INVALID_CURSOR')
-        return {'events': [public_row(r) for r in app.state.store.events(task_id, after)]}
+        try:
+            rows = app.state.store.events(task_id, after)
+        except KeyError as exc:
+            if exc.args != ('TASK_NOT_FOUND',):
+                raise
+            raise HTTPException(404, 'TASK_NOT_FOUND') from None
+        return {'events': [public_row(r) for r in rows]}
 
     @app.get('/api/agent-v1/tasks/{task_id}/stream')
     async def stream(task_id: str, request: Request, after: int = 0):
@@ -371,7 +377,12 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                     security.owner(request)
                 except HTTPException:
                     return  # Expired/revoked browser authority cannot keep reading SSE.
-                rows = app.state.store.events(task_id, cursor)
+                try:
+                    rows = app.state.store.events(task_id, cursor)
+                except KeyError as exc:
+                    if exc.args != ('TASK_NOT_FOUND',):
+                        raise
+                    return  # Reset removed this task; end the old SSE normally.
                 for row in rows:
                     cursor = row['id']
                     yield f"id: {cursor}\nevent: agent\ndata: {json.dumps(public_row(row), ensure_ascii=False)}\n\n"
