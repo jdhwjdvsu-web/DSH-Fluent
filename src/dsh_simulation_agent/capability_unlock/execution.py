@@ -46,12 +46,15 @@ class ExecutionBroker:
         import psutil
         c=self.controller;path=c.root.parent/'worker-runtime.json'
         raw=json.loads(path.read_text(encoding='utf-8'))
+        assets_path=c.root.parent/'runtime-assets.json'
+        assets=json.loads(assets_path.read_text(encoding='utf-8')) if assets_path.is_file() else {}
+        jobs=Path(assets.get('primary_jobs_root',c.root.parent/'jobs-autonomous')).resolve()
         proc=psutil.Process(raw['pid'])
         if (Path(raw['source']).resolve()!=c.root.resolve() or
                 abs(proc.create_time()-raw['create_time'])>.01 or
                 Path(proc.exe()).resolve()!=Path(raw['python']).resolve() or
                 proc.cmdline()!=raw['command'] or
-                Path(raw['jobs_root']).resolve()!=c.root.parent/'jobs-autonomous' or
+                Path(raw['jobs_root']).resolve()!=jobs or
                 raw['endpoint']!='http://127.0.0.1:'+str(raw['port'])+'/mcp'):
             raise ValueError('DEDICATED_WORKER_IDENTITY_MISMATCH')
         safe_path(c.root.parent,path,exists=True)

@@ -30,7 +30,10 @@ def main():
         import hashlib
         assets=json.loads((ROOT.parent/'runtime-assets.json').read_text(encoding='utf-8'))
         qualification=json.loads(Path(assets['qualification']).read_text(encoding='utf-8'))
-        if qualification.get('status')!='PASS' or any(hashlib.sha256((ROOT.parent/path).read_bytes()).hexdigest()!=h for path,h in qualification['files'].items()):raise SystemExit('NATIVE_EXECUTION_SECURITY_QUALIFICATION_REQUIRED')
+        def qualified_file(path):
+            p=Path(path)
+            return ROOT/Path(*p.parts[1:]) if not p.is_absolute() and p.parts[0]=='source' else ROOT.parent/p
+        if qualification.get('status')!='PASS' or any(hashlib.sha256(qualified_file(path).read_bytes()).hexdigest()!=h for path,h in qualification['files'].items()):raise SystemExit('NATIVE_EXECUTION_SECURITY_QUALIFICATION_REQUIRED')
         from dsh_simulation_agent.credentials import load_into_environment
         load_into_environment(ROOT/'config/dsh/model.json')
     if args.online and not os.environ.get('DSH_FLUENT_API_KEY'):raise SystemExit('MODEL_CREDENTIAL_MISSING; use an owned local hidden credential launcher, never paste a key into chat.')

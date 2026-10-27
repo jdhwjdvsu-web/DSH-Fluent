@@ -22,6 +22,7 @@ def test_real_connection_method_needs_no_grant_and_preserves_budget(tmp_path,mon
     case=work/'copy.cas.h5';case.write_bytes(b'OFFLINE_CASE')
     item=OwnedNative(tmp_path,work,out,'NEVER_RUN')
     launched=[]
+    monkeypatch.setattr(module,'discovery',lambda:{'processes':[]})
     monkeypatch.setattr(module,'socket',NS(socket=lambda *a,**kw:Socket()))
     monkeypatch.setattr(module.threading,'Timer',Timer)
     monkeypatch.setattr(module.subprocess,'Popen',lambda *a,**kw:launched.append(a) or NS(pid=1,poll=lambda:None))

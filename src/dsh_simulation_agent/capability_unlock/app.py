@@ -31,6 +31,10 @@ class Controller:
         self.operations=Operations(workspace)
         self.native_sessions={}
         self.resource_lock=threading.RLock()
+        self.connection_lock=threading.Lock()
+        assets_path=self.root.parent/'runtime-assets.json'
+        assets=json.loads(assets_path.read_text(encoding='utf-8')) if assets_path.is_file() else {}
+        self.single_solver_seat=(assets.get('primary_source')==str(self.root) and assets.get('primary_workspace')==str(self.workspace) and assets.get('max_native_sessions')==1)
         self.app=None
         self.tools=None
         from .execution import ExecutionBroker
@@ -61,6 +65,35 @@ class Controller:
         from .resources import BeforeMutationError
         if any(r['task']==task and r['status']=='RUNNING' for r in self.execution.runs.values()):
             raise BeforeMutationError('TASK_EXECUTION_ACTIVE_NO_DISCONNECT')
+        if self.native_for(task).unsaved_changes:
+            raise BeforeMutationError('UNSAVED_NATIVE_STATE_PRESERVED')
+
+    def connect_native(self,task,session,bound,seconds=600):
+        from .resources import NativeResourceConflict
+        native=self.native_for(task,session)
+        if self.app.state.store.task(task)['route']!=self.app.state.route:
+            from .resources import BeforeMutationError
+            raise BeforeMutationError('HISTORICAL_TASK_USE_CURRENT_MODEL_TASK')
+        with self.connection_lock:
+            for (other_task,other_session),other in list(self.native_sessions.items()):
+                if not self.single_solver_seat:break
+                if other is native or other.gateway is None:continue
+                with self.app.state.store.db() as db:
+                    messages=db.execute("SELECT 1 FROM messages WHERE task_id=? AND status IN ('running','queued','enqueued')",(other_task,)).fetchone()
+                with self.operations.db() as db:
+                    pending=db.execute("SELECT 1 FROM operations WHERE task=? AND state IN ('RUNNING','UNCERTAIN')",(other_task,)).fetchone()
+                active=any(r['task']==other_task and r['status']=='RUNNING' for r in self.execution.runs.values())
+                if messages or pending or active or other.unsaved_changes:
+                    raise NativeResourceConflict(owner={'task':other_task,'session':other_session,
+                        'active':bool(messages or pending or active),'unsaved_changes':other.unsaved_changes},
+                        requested={'task':task,'session':session})
+                try:other.release_idle()
+                except Exception as exc:
+                    raise NativeResourceConflict(owner={'task':other_task,'session':other_session,'release_error':str(exc)},
+                        requested={'task':task,'session':session}) from exc
+                self.app.state.store.event(other_task,'ui.native.idle_released',{'next_task':task,'normal_release':True})
+            extra={'combustion_table':bound['combustion_table']} if bound.get('combustion_table') else {}
+            return native.connect(bound['case'],task=task,session=session,seconds=seconds,data=bound.get('data'),**extra)
 
     def resource_context(self, task, session):
         current = self.app.state.store.task(task)
@@ -99,6 +132,7 @@ class Controller:
         current = self.app.state.store.task(task)
         native=dict(self.native_for(task,current['session_id']).status)
         return {'configuration':'DEVELOPMENT_ONLY','native':native,
+                'current_runtime':current['route']==self.app.state.route,
                 'model':self.model_state(self.app.state.reviews.binding(task)['model_id'],task),
                 'development':'NATIVE_STANDARD_WORKSPACE_WRITE' if self.app.state.route.get('native_standard') else 'APPCONTAINER_AVAILABLE' if self.tools and self.tools.development else 'SECURITY_CHECK_REQUIRED',
                 'ordinary_tools':'AUTONOMOUS_PROFILE_CAPABILITIES',

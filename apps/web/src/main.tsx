@@ -45,6 +45,7 @@ function App(){
   const create=()=>{void startChat(goal).catch(()=>{})};
   const loadModel=()=>guard(async()=>{
     let id=state?.binding.model_id===selected?taskId:undefined;
+    if(!id){const existing=tasks.find(t=>t.model_id===selected&&t.current_runtime);if(existing){id=existing.task_id;await resume(id!)}}
     if(!id)id=await createTask(goal.trim()||'读取当前 Fluent 模型，核实模型条件与能力；不修改参数、不初始化、不求解。');
     setPage('agent');setRightOpen(true);
     const capability=await api('/api/ui/tasks/'+id+'/capability');

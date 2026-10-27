@@ -7,7 +7,7 @@ export function DevelopmentPanel({task,model,onModel}:{task?:string;model?:Model
  useEffect(()=>{let active=true;const update=()=>void api(path).then(value=>{if(active){setState(value);if(value.model)onModel(value.model)}}).catch(e=>{if(active)setError(String(e))});update();const timer=setInterval(update,5000);return()=>{active=false;clearInterval(timer)}},[path]);
  async function act(operation:string){setBusy(true);setError('');try{await post(`/api/ui/tasks/${task}/capability/${operation}`);await load()}catch(e){setError(String(e))}finally{setBusy(false)}}
  return <section className="card below development-panel" data-testid="development-resources" data-model-id={model?.model_id||''}>
- <div className="cardhead"><strong>Fluent 实验副本</strong>{task&&<div className="hrow"><button className="btn gold sm" disabled={busy} onClick={()=>void act('connect')}>连接与读取</button><button className="btn sm" disabled={busy} onClick={()=>void act('disconnect')}>断开连接</button></div>}</div>
+ <div className="cardhead"><strong>Fluent 实验副本</strong>{task&&<div className="hrow"><button className="btn gold sm" disabled={busy||state?.current_runtime===false} onClick={()=>void act('connect')}>连接与读取</button><button className="btn sm" disabled={busy} onClick={()=>void act('disconnect')}>断开连接</button></div>}</div>
  <div className="cardbody"><p>连接：{state?.native?.connection||'NOT_CONNECTED'} · 原生扫描：{state?.native?.native_scan||'NOT_RUN'}</p>
  {model&&<p>{model.name}<br/>Case SHA256：<code>{model.case_sha256}</code></p>}
  <p>保留独立副本、参数校验、计算预算、Gate 与真实结果验证。</p>

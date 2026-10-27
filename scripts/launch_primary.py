@@ -18,9 +18,10 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT.parent
-WORK = ROOT / 'workspace/ui-v05/primary-isolated-20261027'
+ASSETS = json.loads((RUN/'runtime-assets.json').read_text(encoding='utf-8'))
+WORK = Path(ASSETS.get('primary_workspace',ROOT/'workspace/ui-v05/primary-isolated-20261027'))
 PORT = 18838
-EVIDENCE = RUN / 'evidence/primary-isolated-20261027'
+EVIDENCE = RUN / 'evidence/primary'
 EVIDENCE.mkdir(parents=True,exist_ok=True)
 sys.path.insert(0, str(ROOT / 'src'))
 from dsh_simulation_agent.lease import WorkspaceLease
@@ -80,6 +81,11 @@ def main():
     lock.acquire()
     try:
         assets = read(RUN / 'runtime-assets.json')
+        from dsh_simulation_agent.ui_v05.source_changes import files,fingerprint
+        source_files=files(ROOT)
+        qualification=read(RUN/'primary-release.json')
+        if qualification.get('status')!='PASS' or qualification.get('source_sha256')!=fingerprint(source_files):
+            raise RuntimeError('INDEPENDENT_PLATFORM_RELEASE_QUALIFICATION_REQUIRED')
         python = assets['platform_python']
         environment = trusted_child_environment()
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -93,10 +99,12 @@ def main():
             process = spawn(worker_command, 'worker', environment)
             wait_ready(process, 18839)
             worker = {**identity(process, worker_command), 'python': python, 'source': str(ROOT),
-                      'jobs_root': str(RUN / 'jobs-autonomous'), 'endpoint': 'http://127.0.0.1:18839/mcp',
+                      'jobs_root': str(Path(assets.get('primary_jobs_root',RUN/'jobs-autonomous'))), 'endpoint': 'http://127.0.0.1:18839/mcp',
                       'port': 18839, 'source_files': {str(p.relative_to(ROOT)): sha(p)
                           for p in (ROOT / 'src').rglob('*.py') if '__pycache__' not in p.parts}}
             worker_file.write_text(json.dumps(worker, indent=2), encoding='utf-8')
+        if any(sha(ROOT/rel)!=expected for rel,expected in worker['source_files'].items()):
+            raise RuntimeError('LIVE_WORKER_SOURCE_CHANGED_RELEASE_REQUIRED')
         command = [python, '-I', '-B', '-X', 'utf8', str(ROOT / 'scripts/start_native_standard.py'),
                    '--port', str(PORT), '--workspace', str(WORK), '--online']
         manifest = RUN / 'primary-runtime.json'
@@ -108,14 +116,34 @@ def main():
             process = spawn(command, 'web', environment)
             wait_ready(process, PORT)
             record = {'source': str(ROOT), 'workspace': str(WORK), 'port': PORT,
+                      'source_files':source_files,
                       'web': identity(process, command)}
             manifest.write_text(json.dumps(record, indent=2), encoding='utf-8')
+        if record.get('source_files')!=source_files or Path(record['source']).resolve()!=ROOT:
+            raise RuntimeError('LIVE_WEB_SOURCE_CHANGED_RELEASE_REQUIRED')
         private = read(WORK / '.local-launch.json')
         if private['port'] != PORT:
             raise RuntimeError('PRIMARY_WORKSPACE_PORT_CHANGED')
-        with httpx.Client(trust_env=False, timeout=5) as client:
+        with httpx.Client(trust_env=False, timeout=5, headers={'Origin':f'http://127.0.0.1:{PORT}'}) as client:
             response = client.get(f'http://127.0.0.1:{PORT}/')
             response.raise_for_status()
+            from fastmcp import Client
+            import asyncio
+            async def worker_health():
+                async with Client(worker['endpoint'],timeout=10) as remote:
+                    value=await remote.call_tool('worker_health',{})
+                    return json.loads(next(item.text for item in value.content if hasattr(item,'text')))
+            health=asyncio.run(worker_health())
+            if not health.get('healthy'):raise RuntimeError('WORKER_NOT_HEALTHY')
+            retained=read(WORK/'migration.json') if (WORK/'migration.json').exists() else {}
+            ticket=client.post(f'http://127.0.0.1:{PORT}/internal/ui-ticket',
+                headers={'authorization':'Bearer '+private['admin']},json={'owner':retained.get('owner')})
+            ticket.raise_for_status()
+            client.post(f'http://127.0.0.1:{PORT}/api/ui/authorize',json={'ticket':ticket.json()['ticket']}).raise_for_status()
+            if retained.get('task'):
+                task_response=client.get(f'http://127.0.0.1:{PORT}/api/ui/tasks/'+retained['task'])
+                task_response.raise_for_status();projection=task_response.json()
+                if projection['binding']['model_id']!=retained['selected_model']:raise RuntimeError('PRIMARY_TASK_MODEL_MISMATCH')
             if not args.no_browser:
                 # The launch ticket is local and short lived; it is never logged.
                 retained = read(WORK / 'migration.json') if (WORK / 'migration.json').exists() else {}

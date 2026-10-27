@@ -1,0 +1,6 @@
+@echo off
+cd /d "%~dp0current"
+echo DSH-Fluent current Git:
+git rev-parse --short HEAD
+"D:\dsh-fluent\workspace\chat-apply\dev-20261023T150855Z-bf985a92\envs\python\Scripts\python.exe" -I -B -X utf8 "%~dp0current\scripts\launch_primary.py"
+if errorlevel 1 pause

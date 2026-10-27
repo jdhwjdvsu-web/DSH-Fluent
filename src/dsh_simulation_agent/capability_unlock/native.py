@@ -24,6 +24,16 @@ class NativeOperationError(ValueError):
                          ' receipt_sha256=' + diagnostic['raw_sha256'] + ']')
 
 
+from .resources import BeforeMutationError
+
+
+class NativeConnectError(BeforeMutationError):
+    def __init__(self, code, diagnostic):
+        self.code=code
+        self.native_diagnostic=diagnostic
+        super().__init__(code)
+
+
 def exception_chain(exc):
     result, seen = [], set()
     while exc is not None and id(exc) not in seen and len(result) < 8:
@@ -134,6 +144,8 @@ class OwnedNative:
         self.connect_lock = threading.Lock()
         self.cleanup_lock = threading.Lock()
         self.closing = False
+        self.unsaved_changes = False
+        self.loading_inputs = False
 
 
 
@@ -171,12 +183,21 @@ class OwnedNative:
                         owner={'task':self.task,'session':self.session,'case':str(existing.case)},
                         requested={'task':task,'session':session,'case':str(Path(case).resolve())})
                 return dict(self.status)
+            # This configured Student installation has one observed solver seat.
+            # Never attach to or terminate a process merely to obtain its seat.
+            if 'student' in os.environ.get('AWP_ROOT261','').lower():
+                occupied=discovery()['processes']
+                if occupied:
+                    raise NativeConnectError('FLUENT_LICENSE_SESSION_BUSY',
+                        {'phase':'resource_preflight','processes':occupied,
+                         'next_action':'Wait for a verified normal owner release; do not repeat connect or adopt an unknown session.'})
         with self.lock:
             safe_path(self.workspace,case,exists=True)
             if data:safe_path(self.workspace,data,exists=True)
             run = self.workspace / ('native-' + uuid4().hex)
             out = self.evidence / run.name
             run.mkdir(); out.mkdir()
+            self.unsaved_changes=False
             self.runtime_directory=run
             self.combustion_table=combustion_table
             with socket.socket() as sock:
@@ -214,7 +235,9 @@ class OwnedNative:
                 time.sleep(.1)
             identity=asyncio.run(gateway.initialize())
             if data:
-                self.host('import json\nsolver.settings.file.read_data(file_name='+repr(str(data))+')\nprint("UNLOCK_RESULT="+json.dumps({"data_loaded":True}))\n',mutates=True)
+                self.loading_inputs=True
+                try:self.host('import json\nsolver.settings.file.read_data(file_name='+repr(str(data))+')\nprint("UNLOCK_RESULT="+json.dumps({"data_loaded":True}))\n',mutates=True)
+                finally:self.loading_inputs=False
 
             with self.lock:
                 if time.time()>=self.runtime_deadline or self.gateway is not gateway or process.poll() is not None:
@@ -222,12 +245,23 @@ class OwnedNative:
                 self.status={'connection':'CONNECTED','native_scan':'CONNECTED_NOT_SCANNED','case_copy':str(case),
                              'case_sha256':sha(case),'task':task,'session':session,'identity':identity,
                              'identity_assurance':'CONTROLLED_ATTESTED','direct_session_identity':'UNKNOWN',
-                             'solver_iterations_requested':0,'resource_seconds':seconds}
+                             'solver_iterations_requested':0,'resource_seconds':seconds,'unsaved_changes':False}
                 self.status['combustion_table']=table_identity
                 self.status['physical_model_ready']='NOT_VERIFIED'
                 return self.status
-        except BaseException:
-            self.close();raise
+        except Exception as exc:
+            self.close()
+            if self.status.get('cleanup_unconfirmed'):raise
+            licensed=[]
+            for path in run.rglob('licdebug*FLUENT*'):
+                if 'Maximum licensed number of demo users already reached' in path.read_text(errors='replace'):
+                    licensed.append(str(path))
+            code='FLUENT_LICENSE_IN_USE' if licensed else 'OWNED_CONTROLLED_CONNECT_FAILED'
+            diagnostic={'phase':'connect','upstream_error':type(exc).__name__+': '+str(exc)[:500],
+                        'license_logs':licensed,'observer_log':str(out/'stderr.log'),
+                        'cleanup_confirmed':True,'next_action':'Inspect owned logs and retry only after resource state changes.'}
+            save(out/'connect-failure.json',diagnostic)
+            raise NativeConnectError(code,diagnostic) from exc
 
     def reserve_runtime(self, seconds):
         """Apply the computation's finite runtime budget for the current task."""
@@ -278,6 +312,9 @@ class OwnedNative:
         """Private trusted-host entry; never an Agent schema or generated Python sink."""
         gateway=self.require(self.task,self.session)
         with gateway.lock:
+            if mutates and not self.loading_inputs:
+                self.unsaved_changes=True
+                self.status['unsaved_changes']=True
             if gateway.requests>=100:raise ValueError('NATIVE_REQUEST_BUDGET_EXHAUSTED')
             gateway.requests+=1
             phase = 'identity_before'
@@ -895,18 +932,31 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
         if before!=after:
             raise ValueError('INDEPENDENT_RELOAD_MISMATCH')
         self.status.update(case_copy=str(output),case_sha256=sha(output),native_scan='INDEPENDENT_RELOAD_VERIFIED')
+        self.unsaved_changes=False
+        self.status['unsaved_changes']=False
         return {'readback_equal':True,'evidence':str(folder/'full-protected-readback.json'),'output_case':str(output),'sha256':sha(output),
                 'scope':'FULL_SETUP_REPORTS_ACTIVE_METHODS_CONTROLS_RESIDUAL_PERSISTENCE','tagged_face_per_hole':'NOT_VERIFIED'}
 
-    def close(self):
+    def release_idle(self):
+        """Normal release only after caller checked Task/Job and pending writes."""
+        from .resources import NativeResourceConflict
+        with self.connect_lock:
+            if self.unsaved_changes:raise ValueError('UNSAVED_NATIVE_STATE_PRESERVED')
+            gateway=self.require(self.task,self.session)
+            with gateway.lock:
+                gateway.check_identity(asyncio.run(call(gateway.endpoint,'session_status',{})))
+            self.close(normal_only=True)
+            if self.status.get('cleanup_unconfirmed'):raise ValueError('OWNED_CLEANUP_UNCONFIRMED_NO_NEW_CONNECTION')
+
+    def close(self, *, normal_only=False):
         # Cleanup is a resource obligation, required even when the compute budget has expired.
         with self.lock, self.cleanup_lock:
             self.closing=True
-            try:self._close_owned()
+            try:self._close_owned(normal_only=normal_only)
             finally:
                 self.closing=False
 
-    def _close_owned(self):
+    def _close_owned(self, *, normal_only=False):
         children=[]
         if self.proc and self.proc.poll() is None:
             try:
@@ -914,11 +964,18 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
                 if parent.create_time()==self.process_created:
                     children=[(p.pid,p.create_time()) for p in parent.children(recursive=True)]
             except psutil.Error:pass
+        gateway=self.gateway
+        if normal_only and gateway:
+            try:
+                result=asyncio.run(call(gateway.endpoint,'disconnect',{},timeout=30))
+                if result.get('status')!='ok':raise ValueError('NORMAL_DISCONNECT_NOT_CONFIRMED')
+            except Exception:
+                self.status['cleanup_unconfirmed']=['MCP disconnect not confirmed; session preserved']
+                return
         if self.timer:
             self.timer.cancel()
-        gateway=self.gateway
         self.gateway=None
-        if gateway:
+        if gateway and not normal_only:
             try:asyncio.run(call(gateway.endpoint,'disconnect',{},timeout=30))
             except Exception:pass
         if self.proc and self.proc.poll() is None:
@@ -933,6 +990,10 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
             try:
                 child=psutil.Process(pid)
                 if child.create_time()!=created:continue
+                if normal_only and any(word in child.name().lower() for word in ('fluent','cortex','fl_mpi')):
+                    try:child.wait(timeout=5)
+                    except psutil.TimeoutExpired:unconfirmed.append(pid)
+                    continue
                 child.terminate()
                 try:child.wait(timeout=2)
                 except psutil.TimeoutExpired:child.kill();child.wait(timeout=2)

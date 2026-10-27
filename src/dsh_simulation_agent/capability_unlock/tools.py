@@ -275,8 +275,7 @@ class UnlockTools(WorkbenchTools):
                 elif name=='fluent_connect':
                     operation='connect'
                     def action():
-                        table_kwargs={'combustion_table':bound['combustion_table']} if bound.get('combustion_table') else {}
-                        return native.connect(bound['case'],task=task_id,session=session_id,seconds=600,data=bound.get('data'),**table_kwargs)
+                        return c.connect_native(task_id,session_id,bound)
                 elif name=='fluent_research':
                     operation='research';action=lambda:native.research(arguments['operation'],arguments['arguments'],task_id,session_id)
                 elif name=='fluent_report_diagnose':
@@ -386,7 +385,7 @@ class UnlockTools(WorkbenchTools):
                     'recoverable':True,'capability_conclusion':'UNKNOWN','schema':data.get('schema'),
                     **({'native_diagnostic':data['native_diagnostic']} if 'native_diagnostic' in data else {})})
         except Exception as exc:
-            fatal=any(word in str(exc) for word in ('UNCERTAIN','BUDGET_EXHAUSTED','MODEL_IDENTITY_CHANGED','OWNED_BY_OTHER_RESOURCE','TASK_SESSION_RESOURCE_MISMATCH'))
+            fatal=any(word in str(exc) for word in ('UNCERTAIN','BUDGET_EXHAUSTED','MODEL_IDENTITY_CHANGED','OWNED_BY_OTHER_RESOURCE','TASK_SESSION_RESOURCE_MISMATCH','FLUENT_LICENSE','OWNED_CONTROLLED_CONNECT_FAILED','UNSAVED_NATIVE'))
             result['error']={'code':getattr(exc,'code',type(exc).__name__),'message':str(exc)[:2000],'recoverable':not fatal,
                              'capability_conclusion':'UNKNOWN','input_path':list(getattr(exc,'absolute_path',[]))}
             if hasattr(exc,'resource_conflict'):

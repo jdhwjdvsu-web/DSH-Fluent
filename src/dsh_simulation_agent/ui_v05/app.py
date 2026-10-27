@@ -37,12 +37,7 @@ class CreateTask(Strict):
 
 
 
-def create_app(root, workspace, evidence, port=8797, *, development=False, native_standard=False, offline_fixture=False):
-    root, workspace, evidence = Path(root).resolve(), Path(workspace).resolve(), Path(evidence).resolve()
-    if not workspace.is_relative_to(root / 'workspace/ui-v05') or not evidence.is_relative_to(root / 'evidence/ui-v05'):
-        raise ValueError('UI_OWNED_WORKSPACE_REQUIRED')
-    workspace.mkdir(parents=True, exist_ok=True)
-    evidence.mkdir(parents=True, exist_ok=True)
+def runtime_manifest(root, development=False, native_standard=False):
     paths = [p for folder in ('src/dsh_simulation_agent/ui_v05', 'plugins/simulation-agent-ui-v05', *(['src/dsh_simulation_agent/capability_unlock', 'src/dsh_simulation_agent/p3', 'src/dsh_simulation_agent/p4', 'plugins/simulation-agent-development'] if development else []))
              for p in (root / folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts]
     paths += [root / p for p in ('src/dsh_simulation_agent/p3/app.py', 'services/dsh-bridge/agent.mjs',
@@ -52,6 +47,19 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         paths += [p for folder in ('plugins/simulation-agent-standard','services/dsh-bridge') for p in (root/folder).rglob('*') if p.is_file()]
         paths += [root/p for p in ('src/dsh_simulation_agent/native_standard.py','src/dsh_simulation_agent/bridge.py','src/dsh_simulation_agent/api.py','plugins/simulation-agent/plugin.mjs')]
     manifest = {str(p.relative_to(root)): sha(p) for p in paths}
+    return manifest
+
+
+def create_app(root, workspace, evidence, port=8797, *, development=False, native_standard=False, offline_fixture=False):
+    root, workspace, evidence = Path(root).resolve(), Path(workspace).resolve(), Path(evidence).resolve()
+    assets_path=root.parent/'runtime-assets.json'
+    assets=read(assets_path) if assets_path.is_file() else {}
+    retained=(assets.get('primary_source')==str(root) and assets.get('primary_workspace')==str(workspace))
+    if (not workspace.is_relative_to(root / 'workspace/ui-v05') and not retained) or not evidence.is_relative_to(root / 'evidence/ui-v05'):
+        raise ValueError('UI_OWNED_WORKSPACE_REQUIRED')
+    workspace.mkdir(parents=True, exist_ok=True)
+    evidence.mkdir(parents=True, exist_ok=True)
+    manifest = runtime_manifest(root,development,native_standard)
     code = fingerprint(manifest)
     code_file = workspace / 'runtime-identity.json'
     if code_file.exists():
@@ -86,6 +94,8 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                            permissions='TASK_EXPERIMENT_COPIES' if development else 'READ_ONLY_ENGINEERING_AND_ADVISORY_DRAFTS', P26='NOT_RELEASED_EVIDENCE_EXCEPTION')
     if native_standard:
         app.state.route.update(native_standard=True,offline_fixture=offline_fixture,effective_profile='simulation-agent-native-development-v1',permissions='NATIVE_WORKSPACE_WRITE_WITH_SEPARATE_ENGINEERING_GATES')
+        # Case scans belong to Task bindings, not the global provider/tool route.
+        app.state.route['snapshot_sha256']=fingerprint(tools.schemas())
         app.state.native_offline=offline_fixture
         if controller:controller.offline_native=offline_fixture
     reviews = Reviews(app.state.store, catalog)
@@ -180,7 +190,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     async def tasks(request: Request):
         with app.state.store.db() as db:
             rows = db.execute('SELECT b.task_id,b.payload FROM ui_bindings b JOIN ui_task_owners o ON o.task_id=b.task_id WHERE o.owner_id=? ORDER BY b.rowid DESC LIMIT 100', (security.owner(request),)).fetchall()
-        return {'tasks': [json.loads(row['payload']) for row in rows]}
+        return {'tasks': [{**json.loads(row['payload']),'current_runtime':app.state.store.task(row['task_id'])['route']==app.state.route} for row in rows]}
 
     @app.post('/api/ui/tasks', status_code=201)
     async def create_task(body: CreateTask, request: Request):
@@ -212,7 +222,8 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         if controller:
             state['model_resources'] = controller.model_state(state['binding']['model_id'],task_id)
             state['capability'] = controller.status(task_id)
-        return {'task': app.state.store.task(task_id), **state, 'plans': plans}
+        return {'task': app.state.store.task(task_id), **state, 'plans': plans,
+                'current_runtime':app.state.store.task(task_id)['route']==app.state.route}
 
 
 
