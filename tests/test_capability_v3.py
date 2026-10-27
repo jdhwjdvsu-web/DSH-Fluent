@@ -29,7 +29,7 @@ def test_schemas_have_no_grants_and_deleted_endpoints_are_absent(dev):
 
 def test_connect_read_modify_save_and_disconnect_without_human_approval(dev,monkeypatch):
     app,c,h=dev;model=upload(c,h).json()['model'];task=create(c,h,model['model_id'])
-    native=app.state.capability.native;events=[];before=Path(model['case_file']).read_bytes()
+    native=app.state.capability.native_for(task['id']);events=[];before=Path(model['case_file']).read_bytes()
     def connect(case,**kwargs):
         assert Path(case).read_bytes()==before and kwargs['seconds']==600
         native.task,native.session=task['id'],task['session_id'];native.status={'connection':'CONNECTED','native_scan':'OFFLINE_FIXTURE'}
@@ -59,7 +59,7 @@ def test_stage_publication_no_longer_waits_for_prior_or_mapping_review(dev):
     with app.state.store.db() as db:assert 'ui_reviews' not in {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 def test_initialization_dispatch_uses_native_preflight_and_numeric_budget(dev,monkeypatch):
-    app,c,h=dev;task=create(c,h,upload(c,h).json()['model']['model_id']);native=app.state.capability.native
+    app,c,h=dev;task=create(c,h,upload(c,h).json()['model']['model_id']);native=app.state.capability.native_for(task['id'])
     monkeypatch.setattr(native,'require',lambda *a:object())
     monkeypatch.setattr(native,'initialization_diagnose',lambda **kw:{'contract_fields':{'source_receipt_sha256':'offline'}})
     seen=[]
@@ -70,7 +70,7 @@ def test_initialization_dispatch_uses_native_preflight_and_numeric_budget(dev,mo
 
 def test_stop_and_original_resource_drift_still_block_dispatch(dev,monkeypatch):
     app,c,h=dev;model=upload(c,h).json()['model'];task=create(c,h,model['model_id'])
-    monkeypatch.setattr(app.state.capability.native,'connect',lambda *a,**kw:pytest.fail('must not connect'))
+    monkeypatch.setattr(app.state.capability.native_for(task['id']),'connect',lambda *a,**kw:pytest.fail('must not connect'))
     Path(model['case_file']).write_bytes(b'CHANGED')
     assert not invoke(app,task,'fluent_connect',{})['ok']
     app.state.store.stop(task['id'])

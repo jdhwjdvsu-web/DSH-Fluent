@@ -10,6 +10,7 @@ class Operations:
     def __init__(self, workspace):
         self.path=Path(workspace)/'operations.sqlite'
         self.lock=threading.RLock()
+        self.task_locks={}
         with self.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS operations(task TEXT,key TEXT,request TEXT,operation TEXT,iterations INTEGER,state TEXT,result TEXT,PRIMARY KEY(task,key))')
 
@@ -24,6 +25,8 @@ class Operations:
             raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
         request_sha=digest([request,operation,iterations])
         with self.lock:
+            task_lock=self.task_locks.setdefault(task,threading.RLock())
+        with task_lock:
             with self.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 old=db.execute('SELECT * FROM operations WHERE task=? AND key=?',(task,key)).fetchone()

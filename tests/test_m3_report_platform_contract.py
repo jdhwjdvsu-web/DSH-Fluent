@@ -28,9 +28,9 @@ def platform():
             'model_id':model['model_id'],'goal':'OFFLINE_CONTRACT_ONLY_NO_MODEL_OR_FLUENT'})
         response.raise_for_status();task=response.json()['task']
         c=app.state.capability
-        c.native.task=task['id'];c.native.session=task['session_id'];c.native.gateway=object()
+        c.native_for(task['id']).task=task['id'];c.native_for(task['id']).session=task['session_id'];c.native_for(task['id']).gateway=object()
         yield app,task,c
-        c.native.gateway=None
+        c.native_for(task['id']).gateway=None
 
 
 
@@ -39,7 +39,7 @@ def invoke(app,task,name,args,key=None,session=None):
 
 def test_report_dispatch_without_approval_retains_identity_and_errors(platform,monkeypatch):
     app,task,c=platform;calls=[]
-    monkeypatch.setattr(c.native,'report_diagnose',lambda:calls.append(1) or {'native_error':'native unavailable','message':'OFFLINE'})
+    monkeypatch.setattr(c.native_for(task['id']),'report_diagnose',lambda:calls.append(1) or {'native_error':'native unavailable','message':'OFFLINE'})
     assert not invoke(app,task,'fluent_report_diagnose',{},session='FOREIGN')['ok']
     result=invoke(app,task,'fluent_report_diagnose',{})
     assert not result['ok'] and result['error']['code']=='native unavailable' and calls==[1]

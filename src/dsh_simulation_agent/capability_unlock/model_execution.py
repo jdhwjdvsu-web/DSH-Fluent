@@ -3,6 +3,7 @@
 No model name, surface name or Case identity selects an execution route here.
 Scientific presets are data, matched to immutable input identities.
 """
+from .sessions import native_for
 import json
 import math
 import time
@@ -105,7 +106,7 @@ def collect_snapshot(native, *, resources, code_identity):
 
 
 def current_snapshot(controller, task, session, identifier):
-    native=controller.native
+    native=native_for(controller,task,session)
     entry=getattr(native,'scan_records',{}).get(identifier)
     if not entry:raise ValueError('CURRENT_NATIVE_SNAPSHOT_REQUIRED_CALL_SIMULATION_SCAN')
     path=safe_path(controller.workspace,entry['path'],exists=True)
@@ -183,7 +184,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
         'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
         'solve_timeout_seconds':plan.seconds,'connect_timeout_seconds':240,'client_timeout_seconds':60,'tool_timeout_seconds':120},
         'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds/evaluations,'heartbeat_seconds':2}}
-    experiment=compile_resolved_experiment(template,profile,resolved,reg,c.native.require(task,session).endpoint,task_id=task)
+    experiment=compile_resolved_experiment(template,profile,resolved,reg,native_for(c,task,session).require(task,session).endpoint,task_id=task)
     def bind(spec):
         if preset:
             from dsh_fluent.spec import ExperimentSpec

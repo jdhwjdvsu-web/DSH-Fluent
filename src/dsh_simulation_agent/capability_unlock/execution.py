@@ -3,6 +3,7 @@
 Only a trusted qualification producer may call stage_qualified with compiled objects.
 Neither HTTP nor Agent tools accept a caller's unverified qualification flags.
 """
+from .sessions import native_for
 import asyncio
 from contextlib import contextmanager
 from dataclasses import replace
@@ -194,7 +195,7 @@ class ExecutionBroker:
 
     def compile(self,task,session,snapshot_id,plan_object):
         from .model_execution import compile_plan
-        if snapshot_id in getattr(self.controller.native,'basic_records',{}):
+        if snapshot_id in getattr(native_for(self.controller,task,session),'basic_records',{}):
             from .model_execution import PlanObject
             value=PlanObject.model_validate(plan_object)
             if value.mode!='fixed_points' or value.verify_best or not value.points or len(value.points)!=2:
@@ -308,7 +309,7 @@ class ExecutionBroker:
             self._evidence_path(path)
             if sha(path) != expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
         self.admissions[identifier](experiment,registry)
-        gateway = c.native.require(task,plan['session'])
+        gateway = native_for(c,task,plan['session']).require(task,plan['session'])
         if experiment.native_spec.connection.endpoint != gateway.endpoint:
             raise ValueError('OWNED_MCP_ENDPOINT_CHANGED')
         if experiment.native_spec.connection.job_endpoint and experiment.native_spec.connection.job_endpoint!=self._worker_endpoint():
@@ -337,7 +338,7 @@ class ExecutionBroker:
             remaining=plan['seconds']
             deadline=time.monotonic()+remaining
             if remaining <= 0:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
-            c.native.reserve_runtime(remaining)
+            native_for(c,task,session).reserve_runtime(remaining)
             # The validated campaign has a finite monotonic deadline.
             state = {'trials':0,'verification':0,'failed':False,'names':set()}
             def guard():
@@ -398,7 +399,7 @@ class ExecutionBroker:
                 summary['points']=[{k:v for k,v in row.items() if k in {'name','objective_value','reports','diagnostic_reports',
                     'parameters','gate','status','saved_case_data','solver_diagnostics','elapsed_seconds'}} for row in result.get('points',[])]
                 return {'output':str(output),'summary':summary}
-            finally:c.native.close()
+            finally:native_for(c,task,session).close()
         # Reserve the whole campaign including independent verification before any solve.
         return c.operations.execute(task,call_id,'campaign:'+plan_id,{'plan':plan['sha256']},action,
             iterations=plan['iterations'],iteration_limit=plan['iterations'])

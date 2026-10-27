@@ -45,7 +45,7 @@ def test_case_only_task_resource_binding_and_no_implicit_native_authority(dev):
     paths={r.path for r in app.routes if hasattr(r,'path')}
     assert not any('/capability/grants' in p for p in paths)
     assert '/api/ui/tasks/{task}/capability/connect' in paths
-    assert app.state.capability.native.proc is None and app.state.bridges=={}
+    assert all(n.proc is None for n in app.state.capability.native_sessions.values()) and app.state.bridges=={}
 
 
 def test_attachments_are_immutable_versions_and_task_refresh_keeps_binding(dev):
@@ -68,7 +68,7 @@ def test_attachments_are_immutable_versions_and_task_refresh_keeps_binding(dev):
         assert state['model_resources']['resources']==final['resources']
     again=upload(c,h,'input',final['model_id'],b'// imported text only\n1\n').json()['model']
     assert again['model_id']==final['model_id']
-    assert app.state.capability.native.proc is None
+    assert all(n.proc is None for n in app.state.capability.native_sessions.values())
 
 
 @pytest.mark.parametrize('kind,name,body,code',[

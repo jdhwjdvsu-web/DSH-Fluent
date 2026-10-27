@@ -210,7 +210,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                 current = False
             plans.append({**item, 'payload': plan['payload'], 'current': current, 'execution_enabled': False})
         if controller:
-            state['model_resources'] = controller.model_state(state['binding']['model_id'])
+            state['model_resources'] = controller.model_state(state['binding']['model_id'],task_id)
             state['capability'] = controller.status(task_id)
         return {'task': app.state.store.task(task_id), **state, 'plans': plans}
 

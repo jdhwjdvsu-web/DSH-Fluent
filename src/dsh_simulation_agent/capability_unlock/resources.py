@@ -42,3 +42,11 @@ def safe_path(root, path, *, exists=False):
 
 class BeforeMutationError(ValueError):
     """A scientific preflight rejected an operation before native writes."""
+
+
+class NativeResourceConflict(BeforeMutationError):
+    code = 'NATIVE_SESSION_OWNED_BY_OTHER_RESOURCE'
+
+    def __init__(self, *, owner, requested):
+        self.resource_conflict = {'owner': owner, 'requested': requested}
+        super().__init__(self.code)

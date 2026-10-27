@@ -16,7 +16,7 @@ function App(){
   const [page,setPage]=useState('model'),[stage,setStage]=useState<Stage>('prior'),[models,setModels]=useState<Model[]>([]),[selected,setSelected]=useState(''),[goal,setGoal]=useState(''),[tasks,setTasks]=useState<any[]>([]),[state,setState]=useState<Projection|null>(null),[events,setEvents]=useState<EventRow[]>([]),[connection,setConnection]=useState('未连接'),[history,setHistory]=useState<History|null>(null),[config,setConfig]=useState<any>(null),[error,setError]=useState(''),[pending,setPending]=useState(false),[feedback,setFeedback]=useState<Record<Stage,string>>({prior:'',mapping:'',execution:''}),[rightOpen,setRightOpen]=useState(true),[notice,setNotice]=useState(''),[uploading,setUploading]=useState('');
   const [loadRevision,setLoadRevision]=useState(0);
   const taskId=state?.task.id;const lastTask=useRef<string|null>(null);
-  const selectModel=(id:string)=>{setSelected(id);localStorage.setItem('dsh-ui-v05-model',id)};
+  const selectModel=(id:string)=>{if(id!==selected)setGoal('');setSelected(id);localStorage.setItem('dsh-ui-v05-model',id)};
   const updateModel=(model:Model)=>{setModels(old=>old.some(m=>m.model_id===model.model_id)?old.map(m=>m.model_id===model.model_id?model:m):[model,...old]);setState(old=>old?.binding.model_id===model.model_id?{...old,model_resources:model}:old)};
   const activeModel=page==='model'?models.find(m=>m.model_id===selected):state?.model_resources||models.find(m=>m.model_id===state?.binding.model_id);
   const chatState=page==='model'&&state?.binding.model_id!==selected?null:state;
@@ -49,7 +49,7 @@ function App(){
     setPage('agent');setRightOpen(true);
     const capability=await api('/api/ui/tasks/'+id+'/capability');
     if(capability.model)updateModel(capability.model);
-    if(capability.model?.loaded){setNotice('当前任务模型已加载，请在右侧继续对话。');return}
+    if(capability.native?.task===id&&capability.native?.connection==='CONNECTED'){setNotice('当前任务模型已加载，请在右侧继续对话。');return}
     await post('/api/ui/tasks/'+id+'/capability/connect');
     setNotice('Fluent 已连接实验副本，可继续读取与分析。');setLoadRevision(v=>v+1);
   });

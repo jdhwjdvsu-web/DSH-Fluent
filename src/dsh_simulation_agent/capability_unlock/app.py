@@ -3,6 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 import shutil
+import threading
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
@@ -28,7 +29,8 @@ class Controller:
         self.root,self.workspace,self.evidence=map(Path,(root,workspace,evidence))
         self.config=json.loads((self.root/'config/development.json').read_text(encoding='utf-8'))
         self.operations=Operations(workspace)
-        self.native=OwnedNative(root,workspace,evidence,self.config['fluent_python'])
+        self.native_sessions={}
+        self.resource_lock=threading.RLock()
         self.app=None
         self.tools=None
         from .execution import ExecutionBroker
@@ -41,12 +43,24 @@ class Controller:
             files[rel]=sha(self.root/rel)
         return digest(files)
 
+    def native_for(self,task,session=None):
+        current=self.app.state.store.task(task)
+        if session is not None and session!=current['session_id']:
+            raise ValueError('TASK_SESSION_RESOURCE_MISMATCH')
+        key=(task,current['session_id'])
+        with self.resource_lock:
+            if key not in self.native_sessions:
+                self.native_sessions[key]=OwnedNative(self.root,self.workspace,self.evidence,self.config['fluent_python'])
+            return self.native_sessions[key]
+
     def resources(self,task):
-        binding=self.app.state.reviews.binding(task)
-        model=self.app.state.catalog.get(binding['model_id'])
-        result={kind:model[kind+'_file'] for kind in ('case','data','input','combustion_table') if model.get(kind+'_file')}
-        for path in result.values():safe_path(self.workspace,path,exists=True)
-        return result
+        from .sessions import task_resources
+        return task_resources(self,task)
+
+    def check_release(self,task):
+        from .resources import BeforeMutationError
+        if any(r['task']==task and r['status']=='RUNNING' for r in self.execution.runs.values()):
+            raise BeforeMutationError('TASK_EXECUTION_ACTIVE_NO_DISCONNECT')
 
     def resource_context(self, task, session):
         current = self.app.state.store.task(task)
@@ -58,24 +72,23 @@ class Controller:
             raise ValueError('TASK_OWNER_REQUIRED')
         return {'owner': row[0], 'files': {p:sha(p) for p in self.resources(task).values()}}
 
-    def project_model(self,model):
+    def project_model(self,model,task=None):
         native={'connection':'NOT_CONNECTED','native_scan':'NOT_RUN'}
-        if self.native.task:
-            try:
-                if self.app.state.reviews.binding(self.native.task)['model_id']==model['model_id']:
-                    native=dict(self.native.status)
-            except ValueError:pass
+        if task is not None:
+            if self.app.state.reviews.binding(task)['model_id']!=model['model_id']:
+                raise ValueError('TASK_MODEL_BINDING_MISMATCH')
+            native=dict(self.native_for(task).status)
         loaded=native.get('connection')=='CONNECTED'
         return {**model,'connection':native['connection'],'loaded':loaded,'native':native,
                 'native_evidence':native.get('native_scan','NOT_RUN'),
                 'case_load_status':'LOADED' if loaded else 'NOT_LOADED',
                 'data_load_status':'LOADED' if loaded and model.get('data_file') else 'NOT_LOADED','input_application_status':'NOT_APPLIED',
-                'resource_state':'IMPORTED_INDEPENDENT_COPY'}
+                'resource_state':'TASK_EXPERIMENT_COPY' if task else 'IMPORTED_INDEPENDENT_COPY'}
 
-    def model_state(self,model_id):
+    def model_state(self,model_id,task=None):
         catalog=self.app.state.catalog
         model=catalog.get(model_id)
-        return self.project_model({**catalog.public(model),'identity_status':'HASH_VERIFIED'})
+        return self.project_model({**catalog.public(model),'identity_status':'HASH_VERIFIED'},task)
 
     def task_output(self,task,call_id):
         out=safe_path(self.workspace,self.workspace/'outputs'/task/digest(call_id))
@@ -84,9 +97,9 @@ class Controller:
 
     def status(self,task):
         current = self.app.state.store.task(task)
-        native=self.native.status if self.native.task==task else {'connection':'NOT_CONNECTED','native_scan':'NOT_RUN'}
+        native=dict(self.native_for(task,current['session_id']).status)
         return {'configuration':'DEVELOPMENT_ONLY','native':native,
-                'model':self.model_state(self.app.state.reviews.binding(task)['model_id']),
+                'model':self.model_state(self.app.state.reviews.binding(task)['model_id'],task),
                 'development':'NATIVE_STANDARD_WORKSPACE_WRITE' if self.app.state.route.get('native_standard') else 'APPCONTAINER_AVAILABLE' if self.tools and self.tools.development else 'SECURITY_CHECK_REQUIRED',
                 'ordinary_tools':'AUTONOMOUS_PROFILE_CAPABILITIES',
                 'native_mapping':'UNKNOWN_UNTIL_CURRENT_READBACK','solver':'PLAN_QUALIFICATION_REQUIRED',
@@ -159,7 +172,10 @@ class Controller:
         @app.post('/api/ui/tasks/{task}/capability/disconnect')
         async def disconnect(task:str,request:Request):
             current=owned(task,request,allow_stopped=True)
-            if self.native.task==task:await asyncio.to_thread(self.native.close)
+            self.check_release(task)
+            native=self.native_for(task,current['session_id'])
+            await asyncio.to_thread(self.operations.execute,task,'disconnect-'+uuid4().hex,
+                'disconnect',{},lambda:native.close() or dict(native.status))
             return self.status(task)
 
         @app.post('/api/ui/tasks/{task}/capability/execution/{plan}/start')
@@ -175,7 +191,8 @@ class Controller:
                 async with previous_lifespan(application):yield
             finally:
                 self.execution.stop()
-                await asyncio.to_thread(self.native.close)
+                for native in list(self.native_sessions.values()):
+                    await asyncio.to_thread(native.close)
         app.router.lifespan_context=lifespan
 
     def setup_development(self):

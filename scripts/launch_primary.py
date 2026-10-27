@@ -18,9 +18,9 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT.parent
-WORK = ROOT / 'workspace/ui-v05/primary-universal-20261026'
+WORK = ROOT / 'workspace/ui-v05/primary-isolated-20261027'
 PORT = 18838
-EVIDENCE = RUN / 'evidence/primary-universal-20261026'
+EVIDENCE = RUN / 'evidence/primary-isolated-20261027'
 EVIDENCE.mkdir(parents=True,exist_ok=True)
 sys.path.insert(0, str(ROOT / 'src'))
 from dsh_simulation_agent.lease import WorkspaceLease

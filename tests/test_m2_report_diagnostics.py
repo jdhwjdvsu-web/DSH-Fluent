@@ -135,7 +135,7 @@ def test_platform_error_envelope_and_grant_binding_remain_real(tmp_path,monkeypa
         model=client.post('/api/ui/import?filename=OFFLINE_ONLY.cas.h5&kind=case',
             content=b'\x89HDF\r\n\x1a\nOFFLINE_NOT_FLUENT',headers={'content-type':'application/octet-stream'}).json()['model']
         task=client.post('/api/ui/tasks',json={'request_id':uuid4().hex,'model_id':model['model_id'],'goal':'OFFLINE_ONLY'}).json()['task']
-        controller=app.state.capability;native=controller.native
+        controller=app.state.capability;native=controller.native_for(task['id'])
         native.task=task['id'];native.session=task['session_id']
         error={'native_error':'probe_failed','message':'synthetic native metadata error','capability_conclusion':'UNKNOWN'}
         monkeypatch.setattr(native,'research',lambda *a,**k:error)

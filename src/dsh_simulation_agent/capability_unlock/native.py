@@ -131,6 +131,7 @@ class OwnedNative:
         self.session = None
         self.status = {'connection': 'NOT_CONNECTED', 'native_scan': 'NOT_RUN'}
         self.lock = threading.RLock()
+        self.connect_lock = threading.Lock()
         self.cleanup_lock = threading.Lock()
         self.closing = False
 
@@ -142,6 +143,12 @@ class OwnedNative:
 
 
     def connect(self, case, *, task, session, seconds, data=None, combustion_table=None):
+        # Serialize startup for this resource while retaining deadline cleanup.
+        with self.connect_lock:
+            return self._connect(case,task=task,session=session,seconds=seconds,
+                                 data=data,combustion_table=combustion_table)
+
+    def _connect(self, case, *, task, session, seconds, data=None, combustion_table=None):
         if type(seconds) is not int or not 1<=seconds<=14400:
             raise ValueError('BOUNDED_RUNTIME_SECONDS_REQUIRED')
         with self.lock:
@@ -159,7 +166,10 @@ class OwnedNative:
             existing=self.gateway
             if existing is not None:
                 if self.task!=task or self.session!=session or existing.case!=Path(case).resolve():
-                    raise BeforeMutationError("NATIVE_SESSION_OWNED_BY_OTHER_RESOURCE")
+                    from .resources import NativeResourceConflict
+                    raise NativeResourceConflict(
+                        owner={'task':self.task,'session':self.session,'case':str(existing.case)},
+                        requested={'task':task,'session':session,'case':str(Path(case).resolve())})
                 return dict(self.status)
         with self.lock:
             safe_path(self.workspace,case,exists=True)
@@ -181,7 +191,9 @@ class OwnedNative:
             command = [str(self.python),'-I','-B',str(self.root/'scripts/start_p2_observer.py'),'--port',str(port)]
             self.streams = [(out/'stdout.log').open('xb'),(out/'stderr.log').open('xb')]
             self.proc = subprocess.Popen(command,cwd=run,env=env,stdout=self.streams[0],stderr=self.streams[1],creationflags=subprocess.CREATE_NO_WINDOW)
-            ownership = {'pid':self.proc.pid,'created':psutil.Process(self.proc.pid).create_time(),'endpoint':f'http://127.0.0.1:{port}/mcp'}
+            ownership = {'pid':self.proc.pid,'created':psutil.Process(self.proc.pid).create_time(),'endpoint':f'http://127.0.0.1:{port}/mcp',
+                         'task':task,'session':session,'case':str(case),'case_sha256':sha(case),
+                         'data':str(data) if data else None,'data_sha256':sha(data) if data else None}
             self.process_created=ownership['created']
             save(out/'ownership.json',ownership)
             self.task,self.session=task,session

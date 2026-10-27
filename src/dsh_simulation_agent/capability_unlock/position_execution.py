@@ -1,4 +1,5 @@
 """Perforated-wall model adapter into the shared compiler and execution broker."""
+from .sessions import native_for
 import json,time
 from dataclasses import replace
 from pathlib import Path
@@ -14,8 +15,8 @@ def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
     from dsh_fluent.task_schema import SimulationTaskObject
     from dsh_fluent.mapping_schema import ResolvedTaskObject, ResolvedVariable, VariableBinding
     from dsh_fluent.experiment_orchestrator import compile_resolved_experiment
-    c=self.controller;gateway=c.native.require(task,session)
-    entry=getattr(c.native,'basic_records',{}).get(snapshot_id)
+    c=self.controller;gateway=native_for(c,task,session).require(task,session)
+    entry=getattr(native_for(c,task,session),'basic_records',{}).get(snapshot_id)
     if not entry:raise ValueError('CURRENT_SERVER_NATIVE_BASIC_SNAPSHOT_REQUIRED')
     def admit(*unused):
         value=admit_basic(entry['folder'],allowed_root=c.workspace,task_id=task,session_id=session,

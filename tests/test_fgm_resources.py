@@ -61,7 +61,7 @@ def test_import_freezes_four_resource_identity_without_touching_old_task(env):
     assert TSHA==cr.sha(resources['combustion_table'])
     Path(resources['combustion_table']).write_bytes(TABLE+b'CHANGED')
     with pytest.raises(ValueError):controller.resources(task['id'])
-    assert controller.native.status['connection']=='NOT_CONNECTED'
+    assert all(n.status['connection']=='NOT_CONNECTED' for n in controller.native_sessions.values())
 
 
 @pytest.mark.parametrize('change',['wrong_case','bad_name','document_pdf','size','hash','limit','other_owner'])
@@ -84,7 +84,7 @@ def test_upload_rejects_unapproved_or_malformed_resources(env,change):
     result=upload(c,'combustion_table',name,data,mid,headers)
     assert result.status_code in (413,422),result.text
     assert not app.state.catalog.get(model['model_id']).get('combustion_table_file')
-    assert app.state.capability.native.status['connection']=='NOT_CONNECTED'
+    assert all(n.status['connection']=='NOT_CONNECTED' for n in app.state.capability.native_sessions.values())
 
 
 def test_native_missing_table_rejected_before_any_process(scoped_pair,tmp_path,monkeypatch):
@@ -155,4 +155,4 @@ def test_existing_child_handover_preserves_table_hash_not_old_grants(scoped_pair
         assert cr.validate_bundle(bound['case'],bound['combustion_table'])['sha256']==TSHA
         assert cr.sha(table)==TSHA
         assert 'grants' not in app.state.capability.status(task['id'])
-        assert app.state.capability.native.status['connection']=='NOT_CONNECTED'
+        assert all(n.status['connection']=='NOT_CONNECTED' for n in app.state.capability.native_sessions.values())

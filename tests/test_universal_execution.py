@@ -226,7 +226,7 @@ def test_worker_plan_budget_is_durable_idempotent_and_not_fixed_to_two(tmp_path)
 def test_live_scan_registers_model_inspection_and_unified_tools(dev,thermal,monkeypatch):
     app,client,headers=dev
     task=create(client,headers,upload(client,headers).json()['model']['model_id'])
-    native=app.state.capability.native
+    native=app.state.capability.native_for(task['id'])
     native.task,native.session=task['id'],task['session_id']
     gateway=NS(generation=('OFFLINE',1,1),owned_mutation=None)
     monkeypatch.setattr(native,'require',lambda *args:gateway)

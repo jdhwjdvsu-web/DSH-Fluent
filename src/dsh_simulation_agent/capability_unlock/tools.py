@@ -187,7 +187,7 @@ class UnlockTools(WorkbenchTools):
             result=super().call(name,arguments,**common)
             if name=='workbench_context' and result['ok']:
                 result['data']['capabilities']=self.controller.status(task_id)
-                result['data']['execution_scope']='Autonomous Fluent tools; independent copies, native validation, Gate and finite compute budgets apply.'
+                result['data']['execution_scope']='Use only this immutable Task model/goal and current simulation_scan evidence. Never infer another model from words such as holes or angles. Unified simulation_prepare/submit/status/results/verify; independent copies, native validation, Gate and finite compute budgets apply.'
                 reference=self.catalog.workspace/'research-reference.json'
                 if reference.is_file():
                     value=json.loads(reference.read_text(encoding='utf-8'))
@@ -209,7 +209,7 @@ class UnlockTools(WorkbenchTools):
                     self.development.assign(task_id,'B')
                 return self.development.call(name,arguments,**common)
             Draft202012Validator(self.extra[name]).validate(arguments)
-            c=self.controller; native=c.native
+            c=self.controller; native=c.native_for(task_id,session_id)
             if name=='capability_status': data=c.status(task_id)
             elif name=='capability_operations':
                 data={'tools':self.schemas(),'adapter_client':{'read':'client.request(installed_mcp_read_tool, arguments)','write':'client.request(platform_tool_name, arguments)','allowed_write_tools':['fluent_hole_axis_apply','fluent_objective','fluent_save_reload']},'proposal_schema':__import__('dsh_fluent.task_schema',fromlist=['SimulationTaskObject']).SimulationTaskObject.model_json_schema(),'plan_object_schema':PlanObject.model_json_schema()}
@@ -308,7 +308,7 @@ class UnlockTools(WorkbenchTools):
                     operation='hole_axis_apply';native.require(task_id,session_id)
                     action=lambda:apply_axis(native,c.task_output(task_id,call_id),contract(),arguments['baseline_sha256'],arguments['hole_index'],arguments['translation_m'])
                 elif name=='fluent_disconnect':
-                    operation='disconnect';native.require(task_id,session_id)
+                    operation='disconnect';c.check_release(task_id)
                     def action():
                         native.close();return dict(native.status)
                 elif name=='fluent_position_apply':
@@ -386,9 +386,11 @@ class UnlockTools(WorkbenchTools):
                     'recoverable':True,'capability_conclusion':'UNKNOWN','schema':data.get('schema'),
                     **({'native_diagnostic':data['native_diagnostic']} if 'native_diagnostic' in data else {})})
         except Exception as exc:
-            fatal=any(word in str(exc) for word in ('UNCERTAIN','BUDGET_EXHAUSTED','MODEL_IDENTITY_CHANGED'))
-            result['error']={'code':type(exc).__name__,'message':str(exc)[:2000],'recoverable':not fatal,
+            fatal=any(word in str(exc) for word in ('UNCERTAIN','BUDGET_EXHAUSTED','MODEL_IDENTITY_CHANGED','OWNED_BY_OTHER_RESOURCE','TASK_SESSION_RESOURCE_MISMATCH'))
+            result['error']={'code':getattr(exc,'code',type(exc).__name__),'message':str(exc)[:2000],'recoverable':not fatal,
                              'capability_conclusion':'UNKNOWN','input_path':list(getattr(exc,'absolute_path',[]))}
+            if hasattr(exc,'resource_conflict'):
+                result['error'].update(resource_conflict=exc.resource_conflict,retry_policy='ONLY_AFTER_RESOURCE_STATE_CHANGES')
             if hasattr(exc,'native_diagnostic'):
                 result['error']['native_diagnostic']=exc.native_diagnostic
 
