@@ -192,6 +192,15 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
             rows = db.execute('SELECT b.task_id,b.payload FROM ui_bindings b JOIN ui_task_owners o ON o.task_id=b.task_id WHERE o.owner_id=? ORDER BY b.rowid DESC LIMIT 100', (security.owner(request),)).fetchall()
         return {'tasks': [{**json.loads(row['payload']),'current_runtime':app.state.store.task(row['task_id'])['route']==app.state.route} for row in rows]}
 
+    @app.post('/api/ui/models/{model_id}/reset-tasks')
+    async def reset_tasks(model_id: str, request: Request):
+        control(request)
+        owner = security.owner(request)
+        security.owns_model(owner, model_id)
+        from .task_reset import reset_model_tasks
+        async with create_lock:
+            return await reset_model_tasks(app, controller, model_id, owner)
+
     @app.post('/api/ui/tasks', status_code=201)
     async def create_task(body: CreateTask, request: Request):
         control(request)

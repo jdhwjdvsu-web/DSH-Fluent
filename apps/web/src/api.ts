@@ -10,6 +10,10 @@ export type History = {jobs:any[];comparison:any;source:string;current_task_jobs
 
 let human='';
 const explanations:Record<string,string>={
+  TASK_EXECUTION_ACTIVE_NO_RESET:'当前模型仍有运行中的实验，请先结束实验后再新建任务。',
+  TASK_OPERATION_ACTIVE_OR_UNCERTAIN_NO_RESET:'当前模型仍有未完成或结果不确定的操作，旧记录已保留，请先核实实际状态。',
+  UNSAVED_NATIVE_STATE_PRESERVED:'当前 Fluent 会话有未保存修改，请先保存后再清空任务。',
+  OWNED_CLEANUP_UNCONFIRMED_NO_RESET:'Fluent 会话尚未确认退出，任务记录暂时保留。',
   LOCAL_AUTH_REQUIRED:'当前页面未获得本机访问凭据或凭据已失效，请重新运行研发启动脚本。',
   LAUNCH_TICKET_INVALID_OR_EXPIRED:'启动凭据已使用或超过有效期，请重新运行研发启动脚本。',
   HUMAN_CONTROL_REQUIRED:'页面授权已更新，请刷新页面后重试。',
