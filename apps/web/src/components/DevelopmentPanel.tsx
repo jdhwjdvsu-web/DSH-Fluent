@@ -11,7 +11,7 @@ export function DevelopmentPanel({task,model,onModel}:{task?:string;model?:Model
  <div className="cardbody"><p>连接：{state?.native?.connection||'NOT_CONNECTED'} · 原生扫描：{state?.native?.native_scan||'NOT_RUN'}</p>
  {model&&<p>{model.name}<br/>Case SHA256：<code>{model.case_sha256}</code></p>}
  <p>保留独立副本、参数校验、计算预算、Gate 与真实结果验证。</p>
- {state?.execution_plans?.map((p:any)=><details key={p.id}><summary>计算计划：{p.status} · {p.execution_kind}</summary><p>计划 ID：{p.id}<br/>预算：{p.trial_limit} 次计算 + {p.verification_limit} 次独立复算 · 最多 {p.iterations} 步</p><pre>{JSON.stringify(p,null,2)}</pre><button className="btn sm" disabled={busy||state?.execution_runs?.some((r:any)=>r.plan===p.id)} onClick={()=>void act(`execution/${p.id}/start`)}>运行计划</button></details>)}
+ {state?.execution_plans?.map((p:any)=><details key={p.id}><summary>计算计划：{p.status} · {p.execution_kind}</summary><p>计划 ID：{p.id}<br/>预算：{p.trial_limit} 次计算 + {p.verification_limit} 次独立复算 · 最多 {p.iterations} 步</p><pre>{JSON.stringify(p,null,2)}</pre><p>第三次科研审批通过后自动提交，无需另点运行。</p></details>)}
  {state?.execution_runs?.map((r:any)=><details key={r.plan}><summary>计算状态：{r.status} · {r.plan}</summary><pre>{JSON.stringify({jobs:r.jobs,result:r.result,error:r.error},null,2)}</pre></details>)}
  {error&&<p role="alert">{error}</p>}</div></section>
 }

@@ -64,18 +64,29 @@ class ExecutionBroker:
         return raw['endpoint']
 
     def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
+        self.controller.app.state.reviews.require(task,'mapping')
+        approved=self.controller.app.state.reviews.require(task,'mapping')['draft']['payload']['content']['plan_object']
+        if proposal!=approved['proposal']:
+            raise ValueError('APPROVED_MAPPING_CHANGED_REPUBLISH_MAPPING')
         from .position_execution import compile_basic
         return compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds)
 
     def start(self, task, session, plan_id):
         with self.lock:
             c = self.controller
+            approved=c.app.state.reviews.require(task,'execution')
+            if approved['draft']['payload']['content'].get('plan_id')!=plan_id:
+                raise ValueError('APPROVED_EXECUTION_PLAN_REQUIRED')
+            for previous in self.runs.values():
+                if previous.get('review_id')==approved['review']['id'] and previous['task']==task:
+                    return dict(previous)
             plan,_,_=self._current(task,plan_id)
             if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
             if 'seconds' not in plan:raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
             if plan_id in self.runs:return dict(self.runs[plan_id])
             run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING',
-                 'output':str(c.task_output(task,'campaign-'+plan_id)/'campaign')}
+                 'review_id':approved['review']['id'],
+                 'output':str(c.task_output(task,plan_id)/'campaign')}
             self.runs[plan_id]=run;self._save()
             def worker():
                 try:
@@ -86,6 +97,8 @@ class ExecutionBroker:
                     c.app.state.store.event(task,'ui.execution.failed',{'plan':plan_id,'error':run['error']})
                 finally:
                     with self.lock:self._save()
+                    callback=getattr(c.app.state,'scientific_execution_finished',None)
+                    if callback:callback(task,plan_id)
             threading.Thread(target=worker,name='development-'+plan_id,daemon=True).start()
             return dict(run)
 
@@ -201,6 +214,7 @@ class ExecutionBroker:
         return safe_path(c.workspace,path,exists=True)
 
     def compile(self,task,session,snapshot_id,plan_object):
+        self.controller.app.state.reviews.require(task,'mapping')
         from .model_execution import compile_plan
         if snapshot_id in getattr(native_for(self.controller,task,session),'basic_records',{}):
             from .model_execution import PlanObject
@@ -210,6 +224,7 @@ class ExecutionBroker:
             if value.points[0]!={v['id']:v['initial_value'] for v in value.proposal.get('variables',[])}:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
             plan=self.compile_basic(task,session,snapshot_id,value.proposal,value.points[1],value.seconds)
+            plan['plan_object']=value.model_dump(mode='json')
             self.prepare(task,plan['id'],value.seconds)
             return self.public_plan(plan)
         return compile_plan(self,task,session,snapshot_id,plan_object)
@@ -239,7 +254,23 @@ class ExecutionBroker:
         if output.is_dir() and output.is_relative_to(self.controller.workspace):
             for path in sorted(output.rglob('trial_ledger/*/*.json'))[:101]:
                 row=json.loads(path.read_text(encoding='utf-8'))
-                value['jobs'].append({k:row.get(k) for k in ('campaign_id','trial_id','job_id','state','gate')})
+                job={k:row.get(k) for k in ('campaign_id','trial_id','job_id','state','gate','parameters','result')}
+                # Use only Job IDs from this Task's persistent trial ledger.
+                identifier=job.get('job_id')
+                assets=self.controller.root.parent/'runtime-assets.json'
+                if identifier and __import__('re').fullmatch(r'job-[a-f0-9]+',identifier) and assets.is_file():
+                    jobs_root=Path(json.loads(assets.read_text(encoding='utf-8'))['primary_jobs_root'])
+                    folder=safe_path(jobs_root,jobs_root/'jobs'/identifier)
+                    if (folder/'job.json').is_file():
+                        persisted=json.loads((folder/'job.json').read_text(encoding='utf-8'))
+                        job.update(worker_state=persisted['state'],error=persisted.get('error'))
+                    if (folder/'result.json').is_file():
+                        result=json.loads((folder/'result.json').read_text(encoding='utf-8'))
+                        job.update(result=result,result_evidence=str(folder/'result.json'),result_sha256=sha(folder/'result.json'))
+                result=job.get('result') or {}
+                job.update(iterations=result.get('iterations_actual',result.get('iterations')),
+                           objective_value=result.get('objective_value'))
+                value['jobs'].append(job)
         return value
 
     def results(self,task,plan_id):
@@ -324,6 +355,7 @@ class ExecutionBroker:
         return plan, experiment, registry
 
     def prepare(self, task, identifier, seconds):
+        self.controller.app.state.reviews.require(task,'mapping')
         plan, experiment, registry = self._current(task,identifier)
         c = self.controller
         if type(seconds) is not int or not 1<=seconds<=14400:
@@ -331,10 +363,28 @@ class ExecutionBroker:
         if seconds<experiment.resolved_task.task.termination.max_wall_time_seconds:
             raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL')
         plan['seconds']=seconds
-        return self.public_plan(plan)
+        plan['status']='PREPARED'
+        public=self.public_plan(plan)
+        # Reuse the same draft/review ledger, displaying the actual compiled contract.
+        mapped=c.app.state.reviews.require(task,'mapping')['draft']['payload']
+        content={**mapped['content'],'summary':'完整执行计划：审批后自动提交现有通用 Runner',
+            'plan_id':identifier,'plan_object':plan.get('plan_object',mapped['content']['plan_object']),
+            'budget':json.dumps(public['budget'],ensure_ascii=False,sort_keys=True),
+            'gate':json.dumps({'solver':public['solver'],'reports':public['reports']},ensure_ascii=False,sort_keys=True),
+            'verification_strategy':str(plan['verification_limit'])+' budgeted independent verification(s)',
+            'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind'}}}
+        c.app.state.reviews.publish(task,'execution',content,mapped['evidence_event_ids'])
+        # A refreshed technical snapshot with identical scientific content reuses
+        # the existing human decision; failed preflight is diagnostic, no fourth review.
+        if c.app.state.reviews.current(task)['stages']['execution']['status']=='REVIEWED':
+            self.start(task,plan['session'],identifier)
+        return public
 
     def dispatch(self, task, session, plan_id, call_id):
         c = self.controller
+        approved=c.app.state.reviews.require(task,'execution')
+        if approved['draft']['payload']['content'].get('plan_id')!=plan_id:
+            raise ValueError('APPROVED_EXECUTION_PLAN_REQUIRED')
         plan, experiment, registry = self._current(task,plan_id)
         if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
         validate_experiment(experiment,registry)
@@ -349,6 +399,10 @@ class ExecutionBroker:
             # The validated campaign has a finite monotonic deadline.
             state = {'trials':0,'verification':0,'failed':False,'names':set()}
             def guard():
+                current_review=c.app.state.reviews.require(task,'execution')
+                if (current_review['review']['id']!=approved['review']['id'] or
+                        current_review['draft']['payload']['content'].get('plan_id')!=plan_id):
+                    raise FluentStateUncertainError('SCIENTIFIC_PLAN_CHANGED_DURING_EXECUTION')
                 if c.app.state.store.task(task)['stopped'] or state['failed']:
                     raise FluentStateUncertainError('Execution stopped after task stop or failure')
                 if time.monotonic()>=deadline:raise FluentStateUncertainError('EXECUTION_TIME_BUDGET_EXHAUSTED')

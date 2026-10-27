@@ -75,6 +75,8 @@ def test_five_independent_angle_points_and_existing_budget_are_unchanged(thermal
     plan.update(seconds=600,points=[{'theta_plus':x,'theta_minus':y} for x,y in
         [(0,0),(-45,-45),(-45,45),(45,-45),(45,45)]])
     plan['proposal']['termination'].update(max_trials=5,max_wall_time_seconds=600,maximum_failed_trials=2)
+    from offline_scientific_reviews import fixture_reviews
+    fixture_reviews(broker.controller,'task','session',plan)
     prepared=broker.compile('task','session',snapshot['snapshot_id'],plan)
     assert prepared['trial_limit']==5 and prepared['verification_limit']==1
     assert prepared['evaluations']==6 and prepared['seconds']==600

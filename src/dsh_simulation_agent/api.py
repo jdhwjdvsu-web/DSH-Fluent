@@ -156,6 +156,7 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
             store.set_message(message_id, "RUNTIME_LOST" if code == "RUNTIME_LOST" else "failed", result=failure)
             store.event(task_id, "message.failed", {"message_id": message_id, "code": code, **failure})
 
+    app.state.run_message = run_message
 
     @app.get("/api/agent-v1/runtime")
     async def runtime():

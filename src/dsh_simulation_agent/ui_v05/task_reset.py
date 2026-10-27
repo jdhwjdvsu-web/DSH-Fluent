@@ -64,7 +64,7 @@ async def reset_model_tasks(app, controller, model_id, owner):
             shutil.rmtree(folder)
     with store.db() as db:
         for task in tasks:
-            for table in ('events', 'messages', 'ui_drafts', 'ui_bindings', 'ui_task_owners'):
+            for table in ('events', 'messages', 'ui_drafts','ui_reviews', 'ui_bindings', 'ui_task_owners'):
                 db.execute('DELETE FROM ' + table + ' WHERE task_id=?', (task,))
             db.execute('DELETE FROM tasks WHERE id=?', (task,))
     if controller:

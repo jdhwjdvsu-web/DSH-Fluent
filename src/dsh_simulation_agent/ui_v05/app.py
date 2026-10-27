@@ -31,6 +31,17 @@ class CreateTask(Strict):
     goal: str = Field(min_length=1, max_length=6000)
 
 
+class ScientificReview(Strict):
+    request_id: str = Field(min_length=8, max_length=100)
+    draft_sha: str = Field(pattern=r'^[a-f0-9]{64}$')
+    decision: Literal['accept','revise']
+    feedback: str = Field(default='', max_length=6000)
+
+
+class ResearchGoal(Strict):
+    goal: str = Field(min_length=1,max_length=6000)
+
+
 
 
 
@@ -104,6 +115,27 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     security = LocalAccess(workspace, app.state.store, port)
     app.state.security = security
     create_lock = asyncio.Lock()
+    continuations = set()
+
+    def continue_research(task_id, key, text):
+        """Continue the existing native DSH Session; never creates another Agent."""
+        if key in continuations: return
+        continuations.add(key)
+        async def resume():
+            previous=app.state.running.get(task_id)
+            if previous and not previous.done(): await asyncio.shield(previous)
+            task=app.state.store.task(task_id)
+            if task['stopped']: return
+            message_id='p1-message-scientific-'+fingerprint(key)[:48]
+            _,created=app.state.store.message(task_id,message_id,text,source='scientific_workflow')
+            if not created: return
+            from ..api import Message
+            future=asyncio.create_task(app.state.run_message(task,Message(message_id=message_id,text=text)))
+            app.state.running[task_id]=future
+            await future
+        asyncio.create_task(resume())
+
+    app.state.continue_research=continue_research
     spec_path = workspace / 'execution-spec.json'
     service = None
     app.state.p2 = service
@@ -231,8 +263,43 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         if controller:
             state['model_resources'] = controller.model_state(state['binding']['model_id'],task_id)
             state['capability'] = controller.status(task_id)
+            state['current_jobs'] = [job for run in state['capability']['execution_runs'] for job in run.get('jobs',[])]
         return {'task': app.state.store.task(task_id), **state, 'plans': plans,
                 'current_runtime':app.state.store.task(task_id)['route']==app.state.route}
+
+    @app.post('/api/ui/tasks/{task_id}/goal')
+    async def set_goal(task_id: str, body: ResearchGoal, request: Request):
+        control(request);owned(task_id)
+        security.owns(security.owner(request),task_id)
+        return reviews.set_goal(task_id,body.goal)
+
+    @app.post('/api/ui/tasks/{task_id}/reviews/{stage}')
+    async def scientific_review(task_id: str, stage: str, body: ScientificReview, request: Request):
+        control(request);task=owned(task_id)
+        security.owns(security.owner(request),task_id)
+        async with create_lock:
+            if controller and any(r['task']==task_id for r in controller.execution.runs.values()):
+                # Once reserved, the finite campaign cannot be changed or repeated.
+                item=reviews.current(task_id)['stages'].get(stage,{})
+                if body.decision!='accept' or not item.get('review') or item['review']['draft_sha']!=body.draft_sha:
+                    raise ValueError('CAMPAIGN_RESERVED_REVIEW_IMMUTABLE')
+            review=reviews.review(task_id,stage,body.draft_sha,body.decision,body.feedback,body.request_id)
+            if body.decision=='accept' and stage=='execution' and controller:
+                plan=reviews.require(task_id,'execution')['draft']['payload']['content']['plan_id']
+                try:
+                    run=await asyncio.to_thread(controller.execution.start,task_id,task['session_id'],plan)
+                    return {'review':review,'execution':run,'automatic_submission':True}
+                except (ValueError,OSError) as exc:
+                    app.state.store.event(task_id,'ui.execution.diagnostic',{'plan':plan,'error':str(exc),'human_review_preserved':True})
+                    continue_research(task_id,review['id']+'-diagnostic',
+                        '第三次科研审批已由真实用户在UI通过，但自动提交前技术校验失败：'+str(exc)+
+                        '。读取当前状态并诊断、正常恢复连接/扫描；不得放宽科学方案、Gate或预算。相同科研内容重新prepare复用审批并自动提交，不得要求第四次批准。')
+                    return {'review':review,'automatic_submission':False,'diagnostic':str(exc)}
+            action=('审批已通过，继续下一阶段。' if body.decision=='accept' else '用户要求修改当前阶段，修订后重新展示当前阶段，停止等待UI审批。反馈：'+body.feedback)
+            continue_research(task_id,review['id'],
+                '服务端科研状态通知（不是代替用户的消息）：'+stage+' '+action+
+                '先调用workbench_context核对当前Task/Case及三阶段状态。先验通过后完成原生扫描、参数和目标映射并workbench_publish mapping；映射通过后simulation_prepare生成完整执行审批卡。发布后停止等待真实UI审批。第三次审批已自动提交，无需再请求运行或其他批准。')
+            return {'review':review,'continuation_scheduled':True}
 
 
 
@@ -327,6 +394,17 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     if controller:
         app.state.capability = controller
         controller.mount(app)
+        from contextlib import asynccontextmanager
+        original_lifespan=app.router.lifespan_context
+        @asynccontextmanager
+        async def scientific_lifespan(application):
+            loop=asyncio.get_running_loop()
+            def finished(task_id,plan_id):
+                loop.call_soon_threadsafe(continue_research,task_id,plan_id+'-finished',
+                    '现有通用Runner执行结束。请读取simulation_results和simulation_verify，依据真实Job、Gate和独立复算分析结果并给出结论；基线Gate失败时停止候选比较并诊断，不能宣称寻优成功。不得再次提交或增加预算。计划ID：'+plan_id)
+            app.state.scientific_execution_finished=finished
+            async with original_lifespan(application):yield
+        app.router.lifespan_context=scientific_lifespan
         if native_standard and (root.parent/'runtime-assets.json').is_file():
             from .source_changes import install
             install(app,root,workspace,port,control,owned)

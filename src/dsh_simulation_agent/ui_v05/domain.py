@@ -120,6 +120,9 @@ class Reviews:
                 request_sha TEXT NOT NULL,payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ui_drafts(task_id TEXT,stage TEXT,version INTEGER,sha TEXT,
                 payload TEXT,created_at TEXT,PRIMARY KEY(task_id,stage,version));
+            CREATE TABLE IF NOT EXISTS ui_reviews(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,
+                stage TEXT NOT NULL,draft_sha TEXT NOT NULL,dependency_sha TEXT NOT NULL,
+                decision TEXT NOT NULL,feedback TEXT NOT NULL,created_at TEXT NOT NULL);
             ''')
 
     def create(self, route, request_id, model_id, goal):
@@ -150,6 +153,20 @@ class Reviews:
             raise ValueError('UI_MODEL_BINDING_REQUIRED')
         return json.loads(row[0])
 
+    def set_goal(self, task_id, goal):
+        """The model-load Task becomes the research Task, before analysis starts."""
+        goal = goal.strip()
+        if not goal or len(goal) > 6000: raise ValueError('GOAL_REQUIRED')
+        with self.store.db() as db:
+            if (db.execute('SELECT 1 FROM ui_drafts WHERE task_id=?', (task_id,)).fetchone()
+                    or db.execute('SELECT 1 FROM messages WHERE task_id=?', (task_id,)).fetchone()):
+                raise ValueError('RESEARCH_ALREADY_STARTED_NEW_TASK_REQUIRED')
+            binding = self.binding(task_id)
+            binding.update(goal=goal, binding_sha256=fingerprint([binding['model'], goal]))
+            db.execute('UPDATE ui_bindings SET payload=? WHERE task_id=?', (json.dumps(binding, ensure_ascii=False), task_id))
+        self.store.event(task_id, 'ui.goal_set', {'goal': goal})
+        return binding
+
     def current(self, task_id):
         binding = self.binding(task_id)
         try:
@@ -159,6 +176,7 @@ class Reviews:
             identity = 'IDENTITY_CHANGED'
         with self.store.db() as db:
             rows = db.execute('SELECT * FROM ui_drafts WHERE task_id=? ORDER BY version', (task_id,)).fetchall()
+            reviews = [dict(r) for r in db.execute('SELECT * FROM ui_reviews WHERE task_id=? ORDER BY rowid', (task_id,))]
             messages = [dict(r) for r in db.execute('SELECT id,text,status,result FROM messages WHERE task_id=? ORDER BY rowid', (task_id,))]
         stages, dependency = {}, binding['binding_sha256']
         for stage in ('prior', 'mapping', 'execution'):
@@ -167,16 +185,20 @@ class Reviews:
             if draft:
                 draft['payload'] = json.loads(draft['payload'])
                 valid = draft['payload']['dependency_sha'] == dependency and identity == 'HASH_VERIFIED'
-                stages[stage]={'draft':draft,'status':'CURRENT' if valid else 'STALE','formal_frozen_prior':False}
-                dependency=fingerprint([dependency,draft['sha']])
+                decisions = [r for r in reviews if r['stage']==stage and r['draft_sha']==draft['sha'] and r['dependency_sha']==dependency]
+                review = decisions[-1] if decisions else None
+                status = ('REVIEWED' if review and review['decision']=='accept' else
+                          'CHANGES_REQUESTED' if review else 'AWAITING_REVIEW') if valid else 'STALE'
+                stages[stage]={'draft':draft,'review':review,'status':status,'formal_frozen_prior':False}
+                dependency=fingerprint([dependency,draft['sha'],review['id'] if status=='REVIEWED' else None])
             else:
                 stages[stage] = {'draft': None, 'status': 'WAITING_FOR_ANALYSIS',
                                  'formal_frozen_prior': False}
                 dependency = fingerprint([dependency, None])
         return {'binding': binding, 'identity_status': identity, 'stages': stages,
                 'messages': messages, 'review_chain_sha256': dependency,
-                'current_jobs': [], 'execution_enabled': True,
-                'blockers': [],
+                'current_jobs': [], 'execution_enabled': all(s['status']=='REVIEWED' for s in stages.values()),
+                'blockers': [name.upper()+'_REVIEW_REQUIRED' for name,s in stages.items() if s['status']!='REVIEWED'],
                 'P26': 'NOT_RELEASED_EVIDENCE_EXCEPTION', 'P5': 'NOT_VERIFIED'}
 
     def dependency(self, state, stage):
@@ -185,8 +207,38 @@ class Reviews:
             if name == stage:
                 return value
             item = state['stages'][name]
-            value = fingerprint([value,item['draft']['sha']]) if item['draft'] else fingerprint([value,None])
+            if item['status']!='REVIEWED': raise ValueError(name.upper()+'_REVIEW_REQUIRED')
+            value = fingerprint([value,item['draft']['sha'],item['review']['id']])
         raise ValueError('INVALID_STAGE')
+
+    def require(self, task_id, stage):
+        state = self.current(task_id)
+        for name in ('prior','mapping','execution'):
+            if state['stages'][name]['status']!='REVIEWED': raise ValueError(name.upper()+'_REVIEW_REQUIRED')
+            if name==stage: return state['stages'][name]
+        raise ValueError('INVALID_STAGE')
+
+    def review(self, task_id, stage, draft_sha, decision, feedback, request_id):
+        if stage not in ('prior','mapping','execution') or decision not in ('accept','revise'):
+            raise ValueError('INVALID_REVIEW')
+        state=self.current(task_id); item=state['stages'][stage]
+        dependency=self.dependency(state,stage)
+        if not item['draft'] or item['draft']['sha']!=draft_sha or item['status']=='STALE':
+            raise ValueError('REVIEW_DRAFT_CHANGED_REFRESH_REQUIRED')
+        # Only the browser route calls this method. Agents have no decision tool.
+        with self.store.db() as db:
+            old=db.execute('SELECT * FROM ui_reviews WHERE id=?',(request_id,)).fetchone()
+            if old:
+                if (old['task_id'],old['stage'],old['draft_sha'],old['decision'],old['feedback'])!=(task_id,stage,draft_sha,decision,feedback):
+                    raise ValueError('IDEMPOTENCY_CONFLICT')
+                return dict(old)
+            if item.get('review') and item['review']['decision']==decision:
+                return item['review']
+            row=dict(id=request_id,task_id=task_id,stage=stage,draft_sha=draft_sha,
+                     dependency_sha=dependency,decision=decision,feedback=feedback,created_at=now())
+            db.execute('INSERT INTO ui_reviews VALUES(?,?,?,?,?,?,?,?)',tuple(row.values()))
+        self.store.event(task_id,'ui.scientific_review',row)
+        return row
 
     def publish(self, task_id, stage, content, evidence_event_ids):
         state = self.current(task_id)
@@ -204,12 +256,24 @@ class Reviews:
                        'dependency_sha': dependency, 'model_binding_sha': state['binding']['binding_sha256'],
                        'trust': 'DSH_PROPOSED_NOT_INDEPENDENTLY_VALIDATED', 'formal_frozen_prior': False,
                        'native_readback': 'NOT_VERIFIED', 'physical_validity': 'NOT_VERIFIED'}
-            h = fingerprint(payload)
+            # Fresh scan receipts do not change the scientific content version.
+            if stage=='prior':
+                material={k:content.get(k) for k in ('mode','physical_facts','mechanism','scope','constraints','uncertainties','blockers')}
+            elif stage=='mapping':
+                from ..capability_unlock.model_execution import mapping_contract
+                material=mapping_contract(content['plan_object']) if 'plan_object' in content else content
+            else:
+                material={k:content.get(k) for k in ('plan_object','compiled_contract')}
+
+            h = fingerprint([state['binding']['binding_sha256'],stage,dependency,material])
             latest = db.execute('SELECT sha FROM ui_drafts WHERE task_id=? AND stage=? ORDER BY version DESC LIMIT 1', (task_id, stage)).fetchone()
             if latest and latest[0] == h:
+                # Refresh technical handles/evidence without invalidating human decisions.
+                db.execute('UPDATE ui_drafts SET payload=? WHERE task_id=? AND stage=? AND sha=?',
+                           (json.dumps(payload,ensure_ascii=False),task_id,stage,h))
                 return {'stage': stage, 'sha': h, 'version': version - 1, 'duplicate': True}
             db.execute('INSERT INTO ui_drafts VALUES(?,?,?,?,?,?)', (task_id, stage, version, h, json.dumps(payload, ensure_ascii=False), now()))
-        result = {'stage': stage, 'version': version, 'sha': h, 'status': 'CURRENT'}
+        result = {'stage': stage, 'version': version, 'sha': h, 'status': 'AWAITING_REVIEW'}
         self.store.event(task_id, 'ui.draft_published', result)
         return result
 

@@ -120,19 +120,34 @@ def current_snapshot(controller, task, session, identifier):
     return item,path
 
 
-def compile_plan(broker, task, session, snapshot_id, plan_object):
-    plan=PlanObject.model_validate(plan_object);c=broker.controller
-    snapshot,path=current_snapshot(c,task,session,snapshot_id)
-    profile=snapshot['profile'];reg=registry(profile)
-    if plan.mode=='optimization' and not plan.verify_best:raise ValueError('OPTIMIZATION_REQUIRES_BUDGETED_INDEPENDENT_VERIFICATION')
+def mapping_contract(value):
+    proposal=value['proposal']
+    return {'variables':proposal['variables'],'objective':proposal['objective'],'bindings':value['bindings']}
+
+
+def verify_mapping(controller, task, session, snapshot_id, plan_object):
+    plan=PlanObject.model_validate(plan_object)
+    if snapshot_id in getattr(native_for(controller,task,session),'basic_records',{}):
+        from .position_execution import resolve_basic
+        if not plan.points or len(plan.points)!=2:raise ValueError('POSITION_FIXED_PAIR_REQUIRED')
+        _,_,resolved,_,_,_=resolve_basic(controller,task,session,snapshot_id,plan.proposal,plan.points[1],plan.seconds)
+        return {'status':'NATIVE_BASIC_REGISTERED_MAPPING_VALIDATED','resolved':resolved.model_dump(mode='json'),
+                'write_readback':'Existing position adapter and Runner verify every write; enhanced mapping NOT_VERIFIED'}
+    snapshot,_=current_snapshot(controller,task,session,snapshot_id)
     intent=SimulationTaskObject.model_validate(plan.proposal)
-    if (not intent.solver_requirements.residual_thresholds or intent.needs_information
-            or intent.termination.max_wall_time_seconds is None or intent.termination.max_wall_time_seconds>plan.seconds):
-        raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
-    if set(plan.bindings)!=set(v.id for v in intent.variables):raise ValueError('EXACT_VARIABLE_BINDINGS_REQUIRED')
+    resolved,reg=resolve_mapping(intent,plan.bindings,snapshot['profile'])
+    return {'status':'NATIVE_SCAN_AND_REGISTERED_MAPPING_VALIDATED',
+            'resolved':resolved.model_dump(mode='json'),
+            'coordinate_convention':'Registered adapter coordinates; XY angle: +X zero, CCW positive, Z=0',
+            'write_readback':'Runner validates native writes before every solve; no solve performed by mapping review'}
+
+
+def resolve_mapping(intent, bindings, profile):
+    reg=registry(profile)
+    if set(bindings)!=set(v.id for v in intent.variables):raise ValueError('EXACT_VARIABLE_BINDINGS_REQUIRED')
     variables=[];mappings=[];selected=set()
     for v in intent.variables:
-        b=plan.bindings[v.id]
+        b=bindings[v.id]
         if b.get('kind')=='inlet_direction_angle_xy':
             if set(b)-{'kind','object_name','collection'}:raise ValueError('UNKNOWN_ANGLE_BINDING_FIELD')
             groups=[g for (collection,name),g in angle_groups(reg.parameters).items()
@@ -166,6 +181,23 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
         unit=profile['signature'].get('native_temperature_unit',{})
         if unit.get('unit_name')!='K' or unit.get('scale_factor')!=1 or unit.get('offset')!=0:
             raise ValueError('CURRENT_NATIVE_KELVIN_UNIT_REQUIRED')
+    return resolved,reg
+
+
+def compile_plan(broker, task, session, snapshot_id, plan_object):
+    broker.controller.app.state.reviews.require(task,'mapping')
+    plan=PlanObject.model_validate(plan_object);c=broker.controller
+    approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
+    if mapping_contract(plan_object)!=mapping_contract(approved['plan_object']):
+        raise ValueError('APPROVED_MAPPING_CHANGED_REPUBLISH_MAPPING')
+    snapshot,path=current_snapshot(c,task,session,snapshot_id)
+    profile=snapshot['profile'];reg=registry(profile)
+    if plan.mode=='optimization' and not plan.verify_best:raise ValueError('OPTIMIZATION_REQUIRES_BUDGETED_INDEPENDENT_VERIFICATION')
+    intent=SimulationTaskObject.model_validate(plan.proposal)
+    if (not intent.solver_requirements.residual_thresholds or intent.needs_information
+            or intent.termination.max_wall_time_seconds is None or intent.termination.max_wall_time_seconds>plan.seconds):
+        raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
+    resolved,reg=resolve_mapping(intent,plan.bindings,profile)
     resources=c.resources(task);preset=preset_for(c.root,resources)
     # A matched scientific reference preserves its validated solver/Gate contract.
     if preset:
@@ -225,5 +257,6 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
         result['execution_kind']='FIXED_POINTS'
         result['sha256']=digest(result['payload'])
     result['snapshot_id']=snapshot_id
+    result['plan_object']=plan.model_dump(mode='json')
     broker.prepare(task,result['id'],plan.seconds)
     return broker.public_plan(result)

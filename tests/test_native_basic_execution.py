@@ -152,6 +152,8 @@ def test_compiler_stage_real_contract_and_runtime_code(basic,tmp_path,monkeypatc
         'diagnostic_metric_keys':[maximum['key']],
         'solver_requirements':{'initialization':'hybrid','iterations':10,'residual_thresholds':{'continuity':.001},'mass_balance_required':True},
         'termination':{'max_trials':2,'max_wall_time_seconds':120}}
+    from offline_scientific_reviews import fixture_reviews
+    fixture_reviews(controller,n.task,n.session,{'proposal':proposal,'bindings':{}})
     plan=broker.compile_basic(n.task,n.session,r['snapshot_id'],proposal,{**values,'axial_shift':.0001},120)
     assert plan['evaluations']==2 and plan['iterations']==20 and plan['status']=='QUALIFIED'
     _,experiment,registry=broker.plans[plan['id']]

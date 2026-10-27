@@ -155,8 +155,9 @@ def test_ledger_recovery_and_fingerprint_invalidation(env):
     store.event(t['id'], 'tool.result', {'ok': True, 'tool': 'OFFLINE_FIXTURE_ONLY', 'source': {'kind': 'FIXTURE'}})
     eid = store.events(t['id'])[-1]['id']
     prior = reviews.publish(t['id'], 'prior', {'summary': 'OFFLINE_FIXTURE_ONLY', 'mode': 'NONE', 'evidence': []}, [eid])
+    reviews.review(t['id'],'prior',prior['sha'],'accept','OFFLINE HUMAN',uuid4().hex)
     reviews.publish(t['id'], 'mapping', {'summary': 'OFFLINE_FIXTURE_ONLY'}, [eid])
-    reviews.publish(t['id'], 'prior', {'summary': 'REVISED_OFFLINE_FIXTURE_ONLY', 'mode': 'NONE'}, [eid])
+    reviews.publish(t['id'], 'prior', {'summary': 'REVISED_OFFLINE_FIXTURE_ONLY', 'mode': 'NONE','constraints':['changed scientific condition']}, [eid])
     state = c.get('/api/ui/tasks/' + t['id']).json()
     assert state['stages']['mapping']['status'] == 'STALE'
     assert 'reviews' not in state

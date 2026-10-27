@@ -42,7 +42,7 @@ export async function api<T=any>(path:string, init:RequestInit={}):Promise<T>{
   if(init.method && init.method!=='GET')headers.set('x-ui-human-control',human);
   let response:Response;
   try{response=await fetch(path,{...init,headers,credentials:'same-origin'})}
-  catch{throw new Error('无法连接研发服务，或文件读取/网络传输中断。请确认 18810 服务仍在运行，然后重新选择文件。')}
+  catch{throw new Error('无法连接研发服务，或文件读取/网络传输中断。请确认 18838 服务仍在运行，然后重新选择文件。')}
   const data=await response.json().catch(()=>({code:'INVALID_RESPONSE'}));
   if(!response.ok)throw new ApiError(response.status,typeof data.detail==='string'?data.detail:data.code||JSON.stringify(data.detail)||'INVALID_RESPONSE');
   return data;
@@ -79,6 +79,7 @@ export function connectEvents(task:string,onRows:(rows:EventRow[])=>void,onConne
 }
 
 export function visibleText(e:EventRow){
+  if(e.kind==='ui.system_notification')return e.payload.text;
   if(e.kind==='ui.approval_notification')return e.payload.text;
   if(e.kind==='ui.approval_clarification')return e.payload.message+'\n'+(e.payload.pending||[]).map((p:any)=>`${p.category}：${p.id}`).join('\n');
   if(e.kind!=='session.event' || e.payload.type!=='assistant/message')return '';

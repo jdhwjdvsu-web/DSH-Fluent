@@ -20,11 +20,13 @@ CONTENT = obj({
                      ('report', 'direction', 'unit', 'definition')),
     'budget': STRING, 'gate': STRING, 'verification_strategy': STRING,
     'execution_parameters': {'type': 'object', 'additionalProperties': {'type': 'number'}},
+    'plan_object': OPEN_OBJECT, 'native_snapshot_id': STRING, 'plan_id': STRING,
+    'native_verification': OPEN_OBJECT,
 }, ('summary', 'evidence', 'uncertainties', 'blockers'))
 
 EXTRA = [
     ('workbench_context', 'Read this Task model/goal, current reviews, permissions and recent real tool evidence IDs. No Fluent calls.', obj()),
-    ('workbench_publish', 'Publish a versioned advisory prior/mapping/execution review draft from real tools. Requires successful tool.result event IDs from workbench_context. This NEVER freezes a prior or grants approval. Prior requires mode, physical_facts, mechanism, scope, constraints. Mapping requires variables, objective, constraints. Execution requires variables, objective, budget, gate, verification_strategy.',
+    ('workbench_publish', 'Publish the current scientific stage and STOP for human UI review. Exactly three reviews: prior, mapping, execution. Prior requires mode, physical_facts, mechanism, scope, constraints. Mapping requires variables, objective, constraints plus native_snapshot_id and structured plan_object (see capability_operations schemas); server verifies the native mapping. After mapping approval call simulation_prepare; it publishes the canonical execution review automatically. Third human UI approval automatically submits the prepared plan. No decision tool exists. Evidence IDs must be successful tool.result IDs from workbench_context.',
      obj({'stage': {'enum': ['prior', 'mapping', 'execution']}, 'content': CONTENT,
           'evidence_event_ids': {'type': 'array', 'description': 'Task-scoped integer IDs of successful tool.result ledger events returned by workbench_context.data.tool_evidence[].event_id. These are NOT citation numbers, tool call IDs, timestamps or sequence numbers. Query current context when IDs are unknown; never guess.', 'items': {'type': 'integer', 'minimum': 1}, 'minItems': 1, 'maxItems': 30}},
          ('stage', 'content', 'evidence_event_ids'))),

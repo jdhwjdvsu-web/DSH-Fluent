@@ -14,6 +14,7 @@ from dsh_fluent.mapping_runtime import apply_mapping
 from dsh_fluent.codegen import build_design_point_code
 from dsh_fluent.spec import DesignPointSpec
 from dsh_fluent.validity import evaluate_result_gate
+from offline_scientific_reviews import fixture_reviews
 from test_native_basic_execution import basic
 from test_development_upload import dev, upload, create
 
@@ -64,11 +65,13 @@ def thermal(tmp_path,monkeypatch):
     plan={'proposal':proposal,'bindings':{id:{'kind':'inlet_direction_angle_xy','object_name':name}
          for id,name in [('theta_plus','ambient_inlet_plus'),('theta_minus','ambient_inlet_minus')]},
          'mode':'fixed_points','verify_best':True,'seconds':7200,'prior':'NONE'}
+    fixture_reviews(c,'task','session',plan)
     return broker,snapshot,plan,spec,signature
 
 
 def test_baseline_plan_preserves_original_solver_gate_and_verification(thermal):
     broker,snapshot,plan,old,_=thermal
+    fixture_reviews(broker.controller,'task','session',plan)
     record=broker.compile('task','session',snapshot['snapshot_id'],plan)
     p,experiment,reg=broker.plans[record['id']]
     assert p['trial_limit']==1 and p['verification_limit']==1 and p['evaluations']==2
@@ -91,6 +94,7 @@ def test_baseline_plan_preserves_original_solver_gate_and_verification(thermal):
 def test_native_scan_receipt_in_controller_evidence_tree_is_qualified(thermal):
     """A real scan receipt is stored under evidence, not the task workspace."""
     broker,snapshot,plan,_,_=thermal
+    fixture_reviews(broker.controller,'task','session',plan)
     record=broker.compile('task','session',snapshot['snapshot_id'],plan)
     assert record['id'].startswith('execution-')
 
@@ -99,6 +103,7 @@ def test_independent_angles_use_existing_mapping_and_runner_codegen(thermal):
     broker,snapshot,plan,_,_=thermal
     plan['proposal']['termination']['max_trials']=2
     plan['points']=[{'theta_plus':0,'theta_minus':0},{'theta_plus':20,'theta_minus':-10}]
+    fixture_reviews(broker.controller,'task','session',plan)
     record=broker.compile('task','session',snapshot['snapshot_id'],plan)
     p,experiment,reg=broker.plans[record['id']]
     values={}
@@ -152,8 +157,9 @@ def test_position_adapter_uses_the_same_public_prepare_entry(basic,tmp_path,monk
         objective=dict(semantic_metric='wall temperature',metric_key=mean['key'],direction='minimize',aggregation='area-weighted',location='wall-liner',unit='K'),
         diagnostic_metric_keys=[maximum['key']],solver_requirements=dict(initialization='hybrid',iterations=10,residual_thresholds={'continuity':.001},mass_balance_required=True),
         termination=dict(max_trials=2,max_wall_time_seconds=120))
-    record=broker.compile(n.task,n.session,result['snapshot_id'],{'proposal':proposal,'bindings':{},'mode':'fixed_points',
-        'points':[values,{**values,'axial_shift':.0001}],'verify_best':False,'seconds':120})
+    plan_object={'proposal':proposal,'bindings':{},'mode':'fixed_points','points':[values,{**values,'axial_shift':.0001}],'verify_best':False,'seconds':120}
+    fixture_reviews(c,n.task,n.session,plan_object)
+    record=broker.compile(n.task,n.session,result['snapshot_id'],plan_object)
     plan,experiment,reg=broker.plans[record['id']]
     assert plan['execution_kind']=='FIXED_BASELINE_CANDIDATE' and plan['evaluations']==2
     assert experiment.native_spec.connection.job_endpoint.endswith('18839/mcp')
@@ -173,6 +179,7 @@ def test_thermal_mapping_job_controller_worker_executor_gate_and_recompute(therm
     broker,snapshot,plan,_,_=thermal
     plan['proposal']['termination']['max_trials']=trials
     plan['points']=[{'theta_plus':0,'theta_minus':0},{'theta_plus':20,'theta_minus':-10}][:trials]
+    fixture_reviews(broker.controller,'task','session',plan)
     record=broker.compile('task','session',snapshot['snapshot_id'],plan)
     admitted,experiment,reg=broker.plans[record['id']]
     calls=[]

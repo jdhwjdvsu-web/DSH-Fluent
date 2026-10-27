@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 from .resources import sha,digest,safe_path
-def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
+def resolve_basic(c,task,session,snapshot_id,proposal,candidate,seconds):
     """Closed trusted producer into the existing compiler and stage_qualified."""
     from dsh_fluent.position_qualification import admit_basic
     from dsh_fluent.perforated_wall_position import FIELDS, transform
@@ -15,7 +15,7 @@ def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
     from dsh_fluent.task_schema import SimulationTaskObject
     from dsh_fluent.mapping_schema import ResolvedTaskObject, ResolvedVariable, VariableBinding
     from dsh_fluent.experiment_orchestrator import compile_resolved_experiment
-    c=self.controller;gateway=native_for(c,task,session).require(task,session)
+    gateway=native_for(c,task,session).require(task,session)
     entry=getattr(native_for(c,task,session),'basic_records',{}).get(snapshot_id)
     if not entry:raise ValueError('CURRENT_SERVER_NATIVE_BASIC_SNAPSHOT_REQUIRED')
     def admit(*unused):
@@ -68,6 +68,14 @@ def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
     point0={v.id:v.initial_value for v in intent.variables}
     # Pure coordinate validation only; no import, native tagging or candidate PASS.
     transform(admitted['adapter'],candidate)
+    return profile,registry,rt,point0,admit,position
+
+
+def compile_basic(self,task,session,snapshot_id,proposal,candidate,seconds):
+    from dsh_fluent.experiment_orchestrator import compile_resolved_experiment
+    c=self.controller
+    profile,registry,rt,point0,admit,position=resolve_basic(c,task,session,snapshot_id,proposal,candidate,seconds)
+    gateway=native_for(c,task,session).require(task,session)
     template={'connection':{'job_endpoint':self._worker_endpoint(),
         'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
         'connect_timeout_seconds':240,'solve_timeout_seconds':seconds,'client_timeout_seconds':60,'tool_timeout_seconds':120},

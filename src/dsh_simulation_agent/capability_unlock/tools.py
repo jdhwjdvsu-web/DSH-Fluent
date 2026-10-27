@@ -27,7 +27,7 @@ EXTRA=[
  ('fluent_native_basic_inspect','Collect current 35-hole state, units and numerical settings. No solve; scientific qualification remains independent.',obj()),
  ('fluent_native_marking_inspect','Read-only bounded native Tagged Face metadata/surface/tag_export observations. associate collects fresh native surface/tag vectors, joins marked polygons bijectively to actual bound Case topology face IDs and independently validates 35 holes on both sides using the existing deterministic decomposition. No row/array order IDs, marking/mesh changes or solver. Baseline marking verification is not nonzero position qualification or CFD validity. tag_export only writes fixed observation evidence.',obj({**G,'phase':{'enum':['metadata','surface','tag_export','associate']}},['phase'])),
  ('fluent_initialization_diagnose','Read-only exact initialization prerequisites, current defaults/options, active standard/hybrid commands, data validity and main iteration counter. Produces server-owned snapshot hashes and prerequisite diagnostics; never initializes.',obj()),
- ('fluent_initialization_probe','Initialize the working copy with current native preflight and bounded internal iterations. No main solve.',obj({'method':{'enum':['standard','hybrid']},'max_internal_iterations':{'type':'integer','minimum':0,'maximum':20}},['method','max_internal_iterations'])),
+ ('fluent_initialization_probe','Compatibility diagnostic: scientific initialization is performed automatically inside the approved Runner budget. Standalone probe never bypasses the three scientific reviews; use fluent_initialization_diagnose for read-only prerequisites.',obj({'method':{'enum':['standard','hybrid']},'max_internal_iterations':{'type':'integer','minimum':0,'maximum':20}},['method','max_internal_iterations'])),
  ('fluent_input_inspect','Compare the bound ASCII input file against the live native full Perforated Wall definition. Does not import it.',obj()),
  ('fluent_position_apply','Apply validated candidate coordinates to the independent copy with native readback.',obj({**G,'values':{'type':'object','additionalProperties':{'type':'number'}}},['values'])),
  ('fluent_objective','Inspect or create a validated native temperature report in K. Creation does not prove a result.',obj({**G,'name':STRING,'surface':STRING,'create':{'type':'boolean'},'report_type':{'enum':['surface-areaavg','surface-facetmax']}},['name','surface','create'])),
@@ -184,10 +184,24 @@ class UnlockTools(WorkbenchTools):
             except ValidationError as exc:
                 return {'ok':False,'tool':name,'error':{'code':'INVALID_TOOL_INPUT','message':str(exc),'discovery_tool':'capability_operations'}}
         if name not in self.extra and not development_tool:
+            if name=='workbench_publish':
+                try:
+                    stage=arguments.get('stage');content=arguments.get('content',{})
+                    self.reviews.dependency(self.reviews.current(task_id),stage)
+                    if stage=='execution':
+                        raise ValueError('EXECUTION_REVIEW_IS_GENERATED_BY_SIMULATION_PREPARE')
+                    if stage=='mapping':
+                        from .model_execution import verify_mapping
+                        proof=verify_mapping(self.controller,task_id,session_id,
+                            content['native_snapshot_id'],content['plan_object'])
+                        # Server evidence, not an Agent-authored PASS flag.
+                        arguments={**arguments,'content':{**content,'native_verification':proof}}
+                except (ValueError,KeyError) as exc:
+                    return {'ok':False,'tool':name,**common,'error':{'code':str(exc),'recoverable':True}}
             result=super().call(name,arguments,**common)
             if name=='workbench_context' and result['ok']:
                 result['data']['capabilities']=self.controller.status(task_id)
-                result['data']['execution_scope']='Use only this immutable Task model/goal and current simulation_scan evidence. Never infer another model from words such as holes or angles. Unified simulation_prepare/submit/status/results/verify; independent copies, native validation, Gate and finite compute budgets apply.'
+                result['data']['execution_scope']='Exactly THREE server-enforced human UI reviews: publish prior and stop; after prior approval scan and publish mapping with plan_object/native_snapshot_id and stop; after mapping approval simulation_prepare publishes the canonical execution review and stop. The THIRD UI approval automatically starts the existing generic Runner. Do not ask for a fourth approval or Run click. Connect, scan, resource recovery, validation are automatic; failures are diagnostics. Use only this Task model/goal and current evidence. No other Task history is authority.'
                 reference=self.catalog.workspace/'research-reference.json'
                 if reference.is_file():
                     value=json.loads(reference.read_text(encoding='utf-8'))
@@ -290,11 +304,8 @@ class UnlockTools(WorkbenchTools):
                     operation='research';native.require(task_id,session_id)
                     action=lambda:native.initialization_diagnose(resources=bound,code_identity=c.code_identity())
                 elif name=='fluent_initialization_probe':
-                    operation='initialization_probe';native.require(task_id,session_id)
-                    def action():
-                        observation=native.initialization_diagnose(resources=bound,code_identity=c.code_identity())
-                        contract={**observation['contract_fields'],**arguments}
-                        return native.initialization_probe(resources=bound,code_identity=c.code_identity(),contract=contract)
+                    self.reviews.require(task_id,'execution')
+                    raise ValueError('INITIALIZATION_RUN_BY_APPROVED_RUNNER_ONLY')
                 elif name=='fluent_input_inspect':
                     if not bound.get('input'):raise ValueError('INPUT_RESOURCE_REQUIRED_ASSOCIATE_TXT_WITH_MODEL_FIRST')
                     operation='inspect';native.require(task_id,session_id);action=lambda:native.inspect_input(bound['input'])
@@ -386,7 +397,8 @@ class UnlockTools(WorkbenchTools):
                     **({'native_diagnostic':data['native_diagnostic']} if 'native_diagnostic' in data else {})})
         except Exception as exc:
             fatal=any(word in str(exc) for word in ('UNCERTAIN','BUDGET_EXHAUSTED','MODEL_IDENTITY_CHANGED','OWNED_BY_OTHER_RESOURCE','TASK_SESSION_RESOURCE_MISMATCH','FLUENT_LICENSE','OWNED_CONTROLLED_CONNECT_FAILED','UNSAVED_NATIVE'))
-            result['error']={'code':getattr(exc,'code',type(exc).__name__),'message':str(exc)[:2000],'recoverable':not fatal,
+            code=str(exc) if isinstance(exc,ValueError) and __import__('re').fullmatch(r'[A-Z][A-Z0-9_]{1,180}',str(exc)) else getattr(exc,'code',type(exc).__name__)
+            result['error']={'code':code,'message':str(exc)[:2000],'recoverable':not fatal,
                              'capability_conclusion':'UNKNOWN','input_path':list(getattr(exc,'absolute_path',[]))}
             if hasattr(exc,'resource_conflict'):
                 result['error'].update(resource_conflict=exc.resource_conflict,retry_policy='ONLY_AFTER_RESOURCE_STATE_CHANGES')
