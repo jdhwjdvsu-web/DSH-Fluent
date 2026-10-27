@@ -20,7 +20,7 @@ from test_development_upload import dev, upload, create
 
 @pytest.fixture
 def thermal(tmp_path,monkeypatch):
-    root=tmp_path/'source';root.mkdir();work=tmp_path/'work';work.mkdir();evidence=work/'evidence';evidence.mkdir()
+    root=tmp_path/'source';root.mkdir();work=tmp_path/'work';work.mkdir();evidence=tmp_path/'evidence';evidence.mkdir()
     case=work/'fixture.cas.h5';case.write_bytes(b'OFFLINE SYNTHETIC CASE')
     data=work/'fixture.dat.h5';data.write_bytes(b'OFFLINE SYNTHETIC DATA')
     reference=json.loads((Path(__file__).parents[1]/'config/fluent/scientific-presets/thermal-continuation-reference.json').read_text())
@@ -86,6 +86,13 @@ def test_baseline_plan_preserves_original_solver_gate_and_verification(thermal):
     assert native.connection.job_endpoint.endswith('18839/mcp')
     assert broker.status('task',p['id'])['status']=='PREPARED'
     assert broker.verification('task',p['id'])['verification']['verified'] is False
+
+
+def test_native_scan_receipt_in_controller_evidence_tree_is_qualified(thermal):
+    """A real scan receipt is stored under evidence, not the task workspace."""
+    broker,snapshot,plan,_,_=thermal
+    record=broker.compile('task','session',snapshot['snapshot_id'],plan)
+    assert record['id'].startswith('execution-')
 
 
 def test_independent_angles_use_existing_mapping_and_runner_codegen(thermal):

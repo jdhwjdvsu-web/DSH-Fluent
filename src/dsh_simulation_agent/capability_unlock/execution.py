@@ -189,6 +189,10 @@ class ExecutionBroker:
         path=Path(path)
         if not path.is_absolute():raise ValueError('QUALIFICATION_ARTIFACT_PATH_REQUIRED_NOT_PASS_FLAG')
         if path.is_relative_to(c.workspace):return safe_path(c.workspace,path,exists=True)
+        # Native scan receipts are written to the controller's separate evidence
+        # tree.  They are immutable qualification artifacts, not execution input;
+        # retain the same containment and reparse-point checks under that root.
+        if path.is_relative_to(c.evidence):return safe_path(c.evidence,path,exists=True)
         if path.is_relative_to(c.root/'config/fluent/scientific-presets'):
             return safe_path(c.root/'config/fluent/scientific-presets',path,exists=True)
         return safe_path(c.workspace,path,exists=True)
