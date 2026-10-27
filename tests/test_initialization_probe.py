@@ -17,7 +17,7 @@ def native_setup(owned,monkeypatch,tmp_path):
     # Existing fixture uses different names; bind this exact approved pair.
     g=model['model_setup']['injection'][0];g['injection_thread']='wall-liner';g['extraction_thread']='wall-liner-cold'
     setup={'boundary_conditions':{'perforated_wall':model}}
-    state={'valid':False,'calls':[],'close':0,'fail':False,'main':0,'drift':False,'counter_after':None}
+    state={'valid':False,'calls':[],'close':0,'fail':False,'main':0,'drift':False,'counter_after':None,'setup':setup}
     class Command:
         def is_active(self):return True
         def __call__(self):
@@ -98,3 +98,49 @@ def test_after_dispatch_failure_closes_owned_session_and_is_not_safe_rejection(n
     with pytest.raises(Exception) as exc:item.initialization_probe(resources=resources,code_identity='c'*64,contract=spec)
     assert not isinstance(exc.value,BeforeMutationError)
     assert state['calls']==['initialize'] and state['close']==1
+
+
+@pytest.fixture
+def thermal_setup(native_setup):
+    item,resources,state,spec=native_setup
+    # Actual disabled perforated-wall shape read from the 100W Case. There is
+    # no hole count, discrete geometry, or bound perforated-wall input file.
+    state['setup']['boundary_conditions']['perforated_wall']={
+        'setup_method':'None','model_setup':{'ninjections':1,'urf':1,'injection':[
+            {'injection_thread':False,'coupled':True,'extraction_thread':False,
+             'uniform':'Uniform','static':'Dynamic','formulation':'Incompressible',
+             'dynamic_setup':{'method':''}}]}}
+    resources.pop('input')
+    diag=item.initialization_diagnose(resources=resources,code_identity='c'*64)
+    spec.update(diag['contract_fields'])
+    return item,resources,state,spec
+
+
+@pytest.mark.parametrize('method',['standard','hybrid'])
+def test_disabled_perforated_wall_initializes_without_hole_config_or_input(thermal_setup,method):
+    item,resources,state,spec=thermal_setup;spec['method']=method
+    result=item.initialization_probe(resources=resources,code_identity='c'*64,contract=spec)
+    assert state['calls']==['initialize'] and not state['close']
+    assert result['protected_state_unchanged'] and result['main_solver_iterations']==0
+    assert not result['cfd_result_valid'] and not result['native_marking_qualified']
+
+
+@pytest.mark.parametrize('failure',['protected_state','resource','budget','already_valid'])
+def test_disabled_perforated_wall_preserves_preflight_guards(thermal_setup,failure):
+    item,resources,state,spec=thermal_setup
+    if failure=='protected_state':state['setup']['changed_boundary']='DRIFT'
+    if failure=='resource':resources['case'].write_bytes(b'CHANGED_OFFLINE')
+    if failure=='budget':spec['max_internal_iterations']=1
+    if failure=='already_valid':state['valid']=True
+    with pytest.raises(BeforeMutationError):
+        item.initialization_probe(resources=resources,code_identity='c'*64,contract=spec)
+    assert not state['calls'] and not state['close']
+
+
+def test_enabled_perforated_wall_still_requires_bound_input(native_setup):
+    item,resources,state,spec=native_setup;resources.pop('input')
+    diag=item.initialization_diagnose(resources=resources,code_identity='c'*64)
+    spec.update(diag['contract_fields'])
+    with pytest.raises(BeforeMutationError,match='BOUND_INPUT_REQUIRED'):
+        item.initialization_probe(resources=resources,code_identity='c'*64,contract=spec)
+    assert not state['calls']

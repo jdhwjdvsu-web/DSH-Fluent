@@ -477,11 +477,15 @@ print("UNLOCK_RESULT="+json.dumps(v,allow_nan=False))
             if binding['generation']!=contract['generation']:raise ValueError('INITIALIZATION_GENERATION_CHANGED')
             pre=self._initialization_snapshot();v=pre['value']
             model=v['protected']['setup']['boundary_conditions']['perforated_wall']
-            scope={'holes':{'count':35,'diameter_m':.002,'cd':.4,'method':'Point-Point',
-                'injection':'wall-liner','extraction':'wall-liner-cold'}}
-            verify_native(model,scope)
-            if not resources.get('input'):raise ValueError('BOUND_INPUT_REQUIRED')
-            match_input(Path(resources['input']).read_text(encoding='ascii'),model)
+            # An explicitly disabled perforated wall has no discrete-hole fields
+            # or input file. Keep the existing checks for enabled hole models;
+            # all models still require the complete protected-state readback.
+            if model.get('setup_method')!='None':
+                scope={'holes':{'count':35,'diameter_m':.002,'cd':.4,'method':'Point-Point',
+                    'injection':'wall-liner','extraction':'wall-liner-cold'}}
+                verify_native(model,scope)
+                if not resources.get('input'):raise ValueError('BOUND_INPUT_REQUIRED')
+                match_input(Path(resources['input']).read_text(encoding='ascii'),model)
             if (digest(model)!=contract['holes_sha256'] or digest(v['protected'])!=contract['protected_state_sha256']
                     or digest(v['initialization'])!=contract['initialization_state_sha256']):
                 raise ValueError('INITIALIZATION_APPROVED_NATIVE_STATE_CHANGED')
