@@ -32,6 +32,7 @@ class FluentJobController:
         if spec.optimization is None:
             raise ValueError("Job Controller requires an optimization block")
         self.spec = spec
+        self.campaign_deadline: float | None = None
         self.execution_context = execution_context
         from .execution_validation import validate_fixed_position
         validate_fixed_position(spec, execution_context)
@@ -65,6 +66,11 @@ class FluentJobController:
         del artifact_stem
         optimization = self.spec.optimization
         assert optimization is not None
+        timeout = optimization.trial_timeout_seconds
+        if self.campaign_deadline is not None:
+            timeout = min(timeout, self.campaign_deadline - time.monotonic())
+        if timeout <= 0:
+            raise FluentExperimentError('Campaign time budget exhausted before Job submission')
         ledger = TrialLedger(self.ledger_root, self.manifest.campaign_id, name)
         document = ledger.create(parameters)
         if document["state"] in {
@@ -92,7 +98,7 @@ class FluentJobController:
                     "session_id": self.manifest.campaign_id,
                     "parameters": parameters,
                     "baseline_fingerprint": baseline_fingerprint(self.spec),
-                    "timeout": optimization.trial_timeout_seconds,
+                    "timeout": timeout,
                     "experiment_spec": self.spec.to_dict(),
                 }
                 submitted = await self.client.submit_point(job_spec)
@@ -112,7 +118,7 @@ class FluentJobController:
                 if job_state in _JOB_TERMINAL:
                     break
                 elapsed = time.monotonic() - started
-                if elapsed > optimization.trial_timeout_seconds:
+                if elapsed > timeout:
                     cancellation = await self.client.cancel_job(str(job_id))
                     if not cancellation.get("cancelled"):
                         ledger.transition(
@@ -162,9 +168,9 @@ class FluentJobController:
                 attempt=attempt,
                 error=status.get("error") or f"Job ended as {job_state}",
             )
-            raise FluentExperimentError(
-                status.get("error") or f"Fluent Job ended as {job_state}"
-            )
+            failure=FluentExperimentError(status.get("error") or f"Fluent Job ended as {job_state}")
+            failure.termination_confirmed=status.get('termination_confirmed') is True
+            raise failure
         raise FluentExperimentError("Fluent Job exhausted its retry budget")
 
     def mark_gated(self, trial_name: str, gate: dict[str, Any]) -> None:

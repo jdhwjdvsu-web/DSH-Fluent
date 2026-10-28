@@ -118,11 +118,14 @@ def test_job_completion_leaves_service_and_controller_usable(tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('error,expected', [(FluentStateUncertainError('MCP died after dispatch'),'ORPHANED'),
-                                          (FluentExperimentError('Fluent rejected before solve'),'FAILED')])
-def test_worker_error_never_becomes_success(tmp_path,error,expected):
+@pytest.mark.parametrize('error,expected,confirmed', [(FluentStateUncertainError('MCP died after dispatch'),'ORPHANED',False),
+    (FluentExperimentError('Fluent rejected before solve'),'ORPHANED',False),
+    (FluentExperimentError('Fluent rejected before solve'),'FAILED',True)])
+def test_worker_error_never_becomes_success(tmp_path,error,expected,confirmed):
     async def scenario():
         async def execute(*args): raise error
+        async def verify(spec):return {'confirmed':confirmed,'reason':'OFFLINE_OBSERVATION'}
+        execute.verify_termination=verify
         service = SingleWorkerJobService(JobStore(tmp_path), execute)
         submitted = await service.submit_job(job_spec())
         assert await wait_terminal(service,submitted['job_id']) == [expected]

@@ -16,6 +16,13 @@ from .job_store import JobSpec
 class FluentJobExecutor:
     """Execute one validated point; arbitrary Agent-authored code is never accepted."""
 
+    def __init__(self):
+        self._active = set()
+
+    async def verify_termination(self, job):
+        from .termination import observe_termination
+        return await observe_termination(job, executor_active=job.job_id in self._active)
+
     async def __call__(self, job: JobSpec, transcript: Path) -> dict[str, Any]:
         if not job.experiment_spec:
             raise ValueError("job_spec.experiment_spec is required by the Fluent worker")
@@ -27,15 +34,19 @@ class FluentJobExecutor:
         output_dir = transcript.parent
         runner = FluentExperimentRunner(spec, output_dir)
         warning = None
-        await runner.open_session()
+        self._active.add(job.job_id)
         try:
+            await runner.open_session()
             result = await runner.evaluate_point(
                 job.parameters,
                 name=job.trial_id,
                 artifact_stem=f"{job.trial_id}-attempt-{job.attempt_id}",
             )
         finally:
-            warning = await runner.close_session()
+            try:
+                warning = await runner.close_session()
+            finally:
+                self._active.discard(job.job_id)
         audit = {
             "campaign_id": job.campaign_id,
             "trial_id": job.trial_id,

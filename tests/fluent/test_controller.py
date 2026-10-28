@@ -113,3 +113,26 @@ def test_controller_refuses_unsafe_orphan_retry(tmp_path):
         assert len(fake.submissions) == 1
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('remaining',[500.0,5.0,0.0])
+def test_controller_uses_shared_remaining_deadline_without_six_way_split(tmp_path,monkeypatch,remaining):
+    from types import SimpleNamespace as NS
+    import dsh_fluent.controller as module
+    spec=optimization_spec()
+    spec=replace(spec,connection=replace(spec.connection,job_endpoint='http://127.0.0.1:18001/mcp'),
+                 optimization=replace(spec.optimization,trial_timeout_seconds=600,max_attempts_per_trial=1))
+    class Completed(FakeJobClient):
+        async def job_status(self,job_id):return {'state':'SUCCEEDED'}
+    async def scenario():
+        controller=FluentJobController(spec,tmp_path);client=Completed();controller.client=client
+        controller.campaign_deadline=100+remaining
+        monkeypatch.setattr(module,'time',NS(monotonic=lambda:100))
+        if not remaining:
+            with pytest.raises(module.FluentExperimentError,match='budget exhausted'):
+                await controller.evaluate_point({'velocity':1.0},name='baseline')
+            assert client.submissions==[]
+        else:
+            await controller.evaluate_point({'velocity':1.0},name='baseline')
+            assert client.submissions[0]['timeout']==remaining
+    asyncio.run(scenario())

@@ -247,6 +247,9 @@ class FluentExperimentRunner:
                 client, "run_code", {"code": code},
                 timeout_seconds=run_timeout_seconds or self.spec.connection.solve_timeout_seconds,
             )
+        except asyncio.CancelledError:
+            self._state_uncertain = True
+            raise
         except Exception as exc:
             self._state_uncertain = True
             raise FluentStateUncertainError(

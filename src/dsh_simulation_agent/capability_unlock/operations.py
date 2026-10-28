@@ -49,6 +49,8 @@ class Operations:
                 result=action();encoded=canonical(result)
             except BaseException as exc:
                 state='REJECTED_SAFE' if isinstance(exc,BeforeMutationError) else 'FAILED_READ' if operation in {'research','inspect','development'} else 'UNCERTAIN'
+                if operation.startswith('campaign:') and getattr(exc,'termination_confirmed',False) is True:
+                    state='FAILED_CONFIRMED'
                 with self.db() as db:db.execute('UPDATE operations SET state=? WHERE task=? AND key=?',(state,task,key))
                 raise
             with self.db() as db:db.execute("UPDATE operations SET state='COMPLETED',result=? WHERE task=? AND key=?",(encoded,task,key))

@@ -215,7 +215,9 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
     template={'connection':{'job_endpoint':broker._worker_endpoint(),
         'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
         'solve_timeout_seconds':plan.seconds,'connect_timeout_seconds':240,'client_timeout_seconds':60,'tool_timeout_seconds':120},
-        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds/evaluations,'heartbeat_seconds':2}}
+        # This is a shared campaign budget, not an equal per-point allocation.
+        # The controller/Worker clamp each Job to the actual remaining deadline.
+        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds,'heartbeat_seconds':2}}
     experiment=compile_resolved_experiment(template,profile,resolved,reg,native_for(c,task,session).require(task,session).endpoint,task_id=task)
     def bind(spec):
         if preset:

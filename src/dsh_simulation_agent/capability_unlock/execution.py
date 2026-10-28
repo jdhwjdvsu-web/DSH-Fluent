@@ -264,6 +264,14 @@ class ExecutionBroker:
                     if (folder/'job.json').is_file():
                         persisted=json.loads((folder/'job.json').read_text(encoding='utf-8'))
                         job.update(worker_state=persisted['state'],error=persisted.get('error'))
+                        proof_path=folder/'termination-check.json'
+                        if proof_path.is_file():
+                            proof=json.loads(proof_path.read_text(encoding='utf-8'))
+                            confirmed=(proof.get('confirmed') is True and proof.get('job_id')==identifier
+                                       and proof.get('payload_sha256')==persisted['payload_sha256'])
+                            job.update(termination_confirmed=confirmed,
+                                termination_status='CONFIRMED_STOPPED' if confirmed else 'UNCONFIRMED',
+                                termination_evidence=str(proof_path),termination_evidence_sha256=sha(proof_path))
                     if (folder/'result.json').is_file():
                         result=json.loads((folder/'result.json').read_text(encoding='utf-8'))
                         job.update(result=result,result_evidence=str(folder/'result.json'),result_sha256=sha(folder/'result.json'))
@@ -411,6 +419,8 @@ class ExecutionBroker:
                 from dsh_fluent.controller import FluentJobController
                 inner = FluentJobController(spec,path,campaign_spec=experiment.semantic_spec,
                     execution_context=(experiment,registry)) if spec.connection.job_endpoint else FluentExperimentRunner(spec,path,execution_context=(experiment,registry))
+                if spec.connection.job_endpoint:
+                    inner.campaign_deadline = deadline
                 class BudgetedRunner:
                     async def open_session(self):guard();return await inner.open_session()
                     async def close_session(self):return await inner.close_session()

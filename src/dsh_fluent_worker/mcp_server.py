@@ -65,6 +65,11 @@ def create_server(jobs_root: str | Path) -> FastMCP:
         return await service.cancel_job(job_id)
 
     @mcp.tool
+    async def recover_job(job_id: str) -> dict[str, Any]:
+        """Observe local termination and record proof; never retry a Job."""
+        return await service.recover_job(job_id)
+
+    @mcp.tool
     def worker_health() -> dict[str, Any]:
         """Report the single worker, queue, persistence, and startup recovery state."""
 

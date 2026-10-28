@@ -80,3 +80,68 @@ def test_restart_marks_nonterminal_jobs_orphaned(tmp_path):
     recovered = JobStore(tmp_path)
     assert recovered.recover_orphaned() == [document["job_id"]]
     assert recovered.load(document["job_id"])["state"] == "ORPHANED"
+
+
+@pytest.mark.parametrize('confirmed',[True,False])
+def test_timeout_records_stop_proof_and_only_blocks_when_uncertain(tmp_path,confirmed):
+    class Executor:
+        active=False
+        async def __call__(self,spec,path):
+            self.active=True
+            try:await asyncio.sleep(5)
+            finally:self.active=False
+        async def verify_termination(self,spec):
+            assert not self.active
+            return {'confirmed':confirmed,'reason':'OFFLINE_OBSERVATION'}
+    async def scenario():
+        service=SingleWorkerJobService(JobStore(tmp_path),Executor())
+        raw=job_spec();raw['timeout']=.02
+        job=await service.submit_job(raw);await wait_terminal(service,job['job_id'])
+        row=service.job_status(job['job_id'])
+        assert row['state']==('FAILED' if confirmed else 'ORPHANED')
+        assert row['retry_safe'] is confirmed and service.job_result(job['job_id'])['result'] is None
+        assert row['termination_confirmed'] is confirmed
+        assert (service.store.job_dir(job['job_id'])/'termination-check.json').exists()
+        if not confirmed:
+            with pytest.raises(ValueError,match='UNCONFIRMED_ORPHAN'):
+                await service.submit_job(job_spec('next'))
+            service.executor.verify_termination=lambda spec:asyncio.sleep(0,result={'confirmed':True,'reason':'OFFLINE_RECOVERY'})
+            result=await service.recover_job(job['job_id'])
+            assert result['termination_confirmed'] and not result['replayed']
+            assert service.job_status(job['job_id'])['state']=='ORPHANED'
+            assert service.worker_health()['blocked_by_unconfirmed_jobs']==[]
+            assert (await service.submit_job(raw))['idempotent']
+            assert service._tasks=={}
+    asyncio.run(scenario())
+
+
+def test_plan_wall_budget_survives_restart_and_prevents_late_execution(tmp_path):
+    import json
+    from datetime import datetime,timedelta,timezone
+    async def scenario():
+        executor=RecordingExecutor();store=JobStore(tmp_path);service=SingleWorkerJobService(store,executor)
+        raw=job_spec();raw['timeout']=10
+        raw['experiment_spec']={'execution_contract':{'compute_budget':{'evaluations':3,'seconds':10}}}
+        first=await service.submit_job(raw);await wait_terminal(service,first['job_id'])
+        path=store.job_dir(first['job_id'])/'job.json';doc=json.loads(path.read_text())
+        doc['started_at']=(datetime.now(timezone.utc)-timedelta(seconds=8)).isoformat();path.write_text(json.dumps(doc))
+        restarted=SingleWorkerJobService(store,executor);assert 0<restarted._job_timeout(JobSpec.from_dict(raw))<2.1
+        doc['started_at']=(datetime.now(timezone.utc)-timedelta(seconds=11)).isoformat();path.write_text(json.dumps(doc))
+        next_raw={**raw,'trial_id':'second','idempotency_key':'second'}
+        second=await restarted.submit_job(next_raw);await wait_terminal(restarted,second['job_id'])
+        assert restarted.job_status(second['job_id'])['error']=='PLAN_TIME_BUDGET_EXHAUSTED'
+        assert executor.calls==1
+    asyncio.run(scenario())
+
+
+def test_cleanup_receipt_failure_never_claims_safe_retry(tmp_path,monkeypatch):
+    async def scenario():
+        async def executor(job,path):raise RuntimeError('OFFLINE dispatch failed')
+        service=SingleWorkerJobService(JobStore(tmp_path),executor)
+        async def no_receipt(spec):raise OSError('OFFLINE receipt unavailable')
+        monkeypatch.setattr(service,'_termination_proof',no_receipt)
+        job=await service.submit_job(job_spec());await wait_terminal(service,job['job_id'])
+        result=service.job_status(job['job_id'])
+        assert result['state']=='ORPHANED' and result['retry_safe'] is False
+        assert result['termination_confirmed'] is False
+    asyncio.run(scenario())

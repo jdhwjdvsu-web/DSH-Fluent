@@ -78,6 +78,7 @@ def test_baseline_plan_preserves_original_solver_gate_and_verification(thermal):
     assert p['iterations']==2*old['solver']['iteration_extension_policy']['maximum_iterations']
     native=experiment.native_spec
     assert native.solver.iterations==1000 and native.solver.initialization=='none'
+
     assert native.solver.residual_thresholds==old['solver']['residual_thresholds']
     from dsh_fluent.spec import ExperimentSpec
     reference=ExperimentSpec.from_dict(old)
@@ -260,3 +261,14 @@ def test_live_scan_registers_model_inspection_and_unified_tools(dev,thermal,monk
     assert not invoke('simulation_prepare',{'snapshot_id':scan['data']['snapshot_id'],'plan_object':'solve now'},'bad-object')['ok']
     assert not invoke('simulation_submit',{'plan_id':'run baseline please'},'bad-id')['ok']
     assert not app.state.capability.execution.runs
+
+
+def test_total_budget_is_not_divided_into_six_hard_job_timeouts(thermal):
+    broker,snapshot,plan,_,_=thermal
+    plan['seconds']=600;plan['proposal']['termination'].update(max_trials=5,max_wall_time_seconds=600)
+    plan['points']=[{'theta_plus':x,'theta_minus':y} for x,y in [(0,0),(-20,-20),(-20,20),(20,-20),(20,20)]]
+    fixture_reviews(broker.controller,'task','session',plan)
+    record=broker.compile('task','session',snapshot['snapshot_id'],plan)
+    _,experiment,_=broker.plans[record['id']]
+    assert experiment.native_spec.optimization.trial_timeout_seconds==600
+    assert experiment.native_spec.execution_contract['compute_budget']=={'evaluations':6,'seconds':600}

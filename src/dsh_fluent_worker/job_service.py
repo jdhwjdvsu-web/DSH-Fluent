@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
 from dsh_fluent.resources import SingleWorkerResourceGuard
 from dsh_fluent.runner import FluentStateUncertainError
+from dsh_fluent.history import atomic_json
 
 from .job_store import JobSpec, JobState, JobStore, TERMINAL_JOB_STATES
 
@@ -34,12 +37,15 @@ class SingleWorkerJobService:
         self.resource_guard = resource_guard
         self._worker_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._confirmed_cancellations: set[str] = set()
         self._started_jobs: Counter[str] = Counter()
         self._campaign_started_at: dict[str, float] = {}
         self.orphaned_on_startup = self.store.recover_orphaned()
 
     async def submit_job(self, raw_spec: dict[str, Any]) -> dict[str, Any]:
         spec = JobSpec.from_dict(raw_spec)
+        if not self.store.job_dir(spec.job_id).exists() and self._unconfirmed_orphans():
+            raise ValueError('UNCONFIRMED_ORPHAN_BLOCKS_NEW_JOB')
         budget=(spec.experiment_spec.get('execution_contract') or {}).get('compute_budget')
         if budget is not None:
             if (not isinstance(budget,dict) or set(budget)!={'evaluations','seconds'}
@@ -65,11 +71,64 @@ class SingleWorkerJobService:
             "idempotent": not created,
         }
 
+    def _unconfirmed_orphans(self):
+        documents = [json.loads(p.read_text(encoding='utf-8')) for p in self.store.jobs_root.glob('*/job.json')]
+        return [d['job_id'] for d in documents if d['state']=='ORPHANED' and not d.get('retry_safe',False)]
+
+    def _job_timeout(self, spec):
+        timeout = spec.timeout
+        if self.resource_guard is not None:
+            timeout = min(timeout, self.resource_guard.policy.trial_timeout_seconds)
+        budget=(spec.experiment_spec.get('execution_contract') or {}).get('compute_budget')
+        if budget:
+            documents=[json.loads(p.read_text(encoding='utf-8')) for p in self.store.jobs_root.glob('*/job.json')]
+            starts=[datetime.fromisoformat(d['started_at']) for d in documents
+                    if d['job_spec']['campaign_id']==spec.campaign_id and d.get('started_at')]
+            if starts:
+                remaining=budget['seconds']-max(0,(datetime.now(timezone.utc)-min(starts)).total_seconds())
+                timeout=min(timeout,remaining)
+        if timeout<=0:
+            raise ValueError('PLAN_TIME_BUDGET_EXHAUSTED')
+        return timeout
+
+    async def _termination_proof(self, spec):
+        verify=getattr(self.executor,'verify_termination',None)
+        try:
+            proof=await verify(spec) if verify else {'confirmed':False,'reason':'EXECUTOR_VERIFICATION_UNAVAILABLE'}
+        except Exception as exc:
+            proof={'confirmed':False,'reason':'TERMINATION_CHECK_FAILED','error_type':type(exc).__name__}
+        if not isinstance(proof,dict) or type(proof.get('confirmed')) is not bool:
+            proof={'confirmed':False,'reason':'INVALID_TERMINATION_PROOF'}
+        proof.update(job_id=spec.job_id,payload_sha256=spec.payload_sha256)
+        atomic_json(self.store.job_dir(spec.job_id)/'termination-check.json',proof)
+        self.store.append_event(spec.job_id,'termination_checked',**{k:v for k,v in proof.items() if k!='job_id'})
+        return proof
+
+    async def recover_job(self, job_id):
+        """Confirm termination of an orphan without executing or replaying it."""
+        if not re.fullmatch(r'job-[a-f0-9]{20}',job_id):raise ValueError('INVALID_JOB_ID')
+        document=self.store.load(job_id)
+        if document['state']!='ORPHANED':raise ValueError('ONLY_ORPHANED_JOB_RECOVERY')
+        if document.get('retry_safe'):
+            return {'job_id':job_id,'state':'ORPHANED','termination_confirmed':True,'replayed':False}
+        running=self._tasks.get(job_id)
+        if running and not running.done():raise ValueError('JOB_EXECUTOR_STILL_ACTIVE')
+        spec=JobSpec.from_dict(document['job_spec'])
+        if spec.job_id!=job_id:raise ValueError('PERSISTED_JOB_IDENTITY_MISMATCH')
+        proof=await self._termination_proof(spec)
+        if proof.get('confirmed') is True:
+            self.store.transition(job_id,JobState.ORPHANED,error=document.get('error'),retry_safe=True)
+        return {'job_id':job_id,'state':'ORPHANED','termination_confirmed':proof.get('confirmed') is True,
+                'proof':proof,'replayed':False}
+
     async def _run_job(self, spec: JobSpec) -> None:
+        dispatched=False
         try:
             async with self._worker_lock:
                 if JobState(self.store.load(spec.job_id)["state"]) == JobState.CANCELLED:
                     return
+                if self._unconfirmed_orphans():
+                    raise ValueError('UNCONFIRMED_ORPHAN_BLOCKS_NEW_JOB')
                 if self.resource_guard is not None:
                     started_at = self._campaign_started_at.setdefault(
                         spec.campaign_id, self.resource_guard.timestamp()
@@ -80,17 +139,21 @@ class SingleWorkerJobService:
                     )
                 self._started_jobs[spec.campaign_id] += 1
                 self.store.transition(spec.job_id, JobState.RUNNING)
+                timeout=self._job_timeout(spec)
                 try:
+                    dispatched=True
                     result = await asyncio.wait_for(
                         self.executor(spec, self.store.transcript_path(spec.job_id)),
-                        timeout=spec.timeout,
+                        timeout=timeout,
                     )
                 except TimeoutError:
+                    proof=await self._termination_proof(spec)
+                    confirmed=proof.get('confirmed') is True
                     self.store.transition(
                         spec.job_id,
-                        JobState.ORPHANED,
-                        error=f"Job exceeded timeout of {spec.timeout:g} seconds",
-                        retry_safe=False,
+                        JobState.FAILED if confirmed else JobState.ORPHANED,
+                        error=f"Job exceeded timeout of {timeout:g} seconds",
+                        retry_safe=confirmed,
                     )
                     return
                 self.store.save_result(spec.job_id, result)
@@ -98,7 +161,12 @@ class SingleWorkerJobService:
         except asyncio.CancelledError:
             current = JobState(self.store.load(spec.job_id)["state"])
             if current not in TERMINAL_JOB_STATES:
-                self.store.transition(spec.job_id, JobState.CANCELLED)
+                confirmed=current==JobState.CREATED or spec.job_id in self._confirmed_cancellations
+                if not confirmed:
+                    try:confirmed=(await self._termination_proof(spec)).get('confirmed') is True
+                    except Exception:confirmed=False
+                self.store.transition(spec.job_id,JobState.CANCELLED if confirmed else JobState.ORPHANED,
+                    error=None if confirmed else 'Job cancelled but Fluent termination is unconfirmed',retry_safe=confirmed)
             raise
         except FluentStateUncertainError as exc:
             current = JobState(self.store.load(spec.job_id)["state"])
@@ -112,14 +180,25 @@ class SingleWorkerJobService:
         except Exception as exc:  # noqa: BLE001 - persist the worker failure
             current = JobState(self.store.load(spec.job_id)["state"])
             if current not in TERMINAL_JOB_STATES:
+                confirmed=not dispatched
+                if dispatched:
+                    try:confirmed=(await self._termination_proof(spec)).get('confirmed') is True
+                    except Exception:confirmed=False
                 self.store.transition(
-                    spec.job_id, JobState.FAILED, error=str(exc), retry_safe=True
+                    spec.job_id, JobState.FAILED if confirmed else JobState.ORPHANED,
+                    error=str(exc), retry_safe=confirmed
                 )
         finally:
             self._tasks.pop(spec.job_id, None)
+            self._confirmed_cancellations.discard(spec.job_id)
 
     def job_status(self, job_id: str) -> dict[str, Any]:
-        return self.store.load(job_id)
+        document=self.store.load(job_id)
+        path=self.store.job_dir(job_id)/'termination-check.json'
+        proof=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        document['termination_confirmed']=(proof.get('confirmed') is True
+            and proof.get('job_id')==job_id and proof.get('payload_sha256')==document['payload_sha256'])
+        return document
 
     def job_result(self, job_id: str) -> dict[str, Any]:
         document = self.store.load(job_id)
@@ -164,6 +243,7 @@ class SingleWorkerJobService:
                 "reason": "worker stop was not confirmed; Job remains active",
             }
         if task is not None:
+            self._confirmed_cancellations.add(job_id)
             task.cancel()
             try:
                 await task
@@ -193,4 +273,5 @@ class SingleWorkerJobService:
             "queued_jobs": queued,
             "counts": self.store.counts(),
             "orphaned_on_startup": self.orphaned_on_startup,
+            "blocked_by_unconfirmed_jobs": self._unconfirmed_orphans(),
         }
