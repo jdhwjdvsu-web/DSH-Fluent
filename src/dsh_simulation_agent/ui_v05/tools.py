@@ -78,7 +78,8 @@ class WorkbenchTools:
                 result['data'] = {k: v for k, v in state.items() if k != 'messages'}
                 result['data']['tool_evidence'] = [{'event_id': r[0], 'tool': json.loads(r[1]).get('tool'),
                     'ok': json.loads(r[1]).get('ok'), 'source': json.loads(r[1]).get('source')} for r in reversed(recent)]
-                result['data']['execution_scope'] = 'Only the original fixed 100W baseline executor is integrated. An execution proposal must include exact execution_parameters and matching objective report/unit/direction to translate it; arbitrary optimization remains a research draft.'
+                result['data']['execution_scope'] = 'The shared Runner supports current native scan parameters, registered XY inlet-angle mappings, fixed-point comparisons and bounded optimization with Gate and independent verification. Use simulation_scan, then a structured plan_object and simulation_prepare after mapping review. No historical optimum is a prior.'
+                result['data']['runtime_budget_contract'] = 'Native connection resource_seconds is an inspection reservation, not the campaign maximum. fluent_connect accepts optional seconds (1..14400). plan_object.seconds and proposal.termination.max_wall_time_seconds specify the finite campaign budget, displayed at the existing execution review; the Runner reserves this budget on dispatch. Never silently increase an approved campaign.'
             elif name == 'simulation_history':
                 result['data'] = historical_jobs(self.catalog.root)
             else:
@@ -108,6 +109,8 @@ class WorkbenchTools:
                     'eligible_recent_events': [{'event_id': row[0], 'tool': json.loads(row[1]).get('tool')}
                         for row in reversed(rows) if json.loads(row[1]).get('ok')],
                     'instruction': 'Inspect the evidence and choose only events that support your claims; no draft or scientific conclusion is supplied.'}
+            elif code == 'REGISTERED_MODEL_ADAPTER_REQUIRED':
+                result['error']['recovery'] = {'instruction':'Query capability_operations and correct plan_object.bindings. For each independent inlet-angle variable use kind=inlet_direction_angle_xy and the exact scanned object_name. Direct scalar variables require kind=direct and parameter_id. Preserve fixed physical conditions; do not invent a heat-source variable or a DSL mapping kind.'}
             elif code.startswith('MISSING_STAGE_FIELDS:'):
                 result['error']['required_fields'] = code.split(':', 1)[1].split(',')
         return result

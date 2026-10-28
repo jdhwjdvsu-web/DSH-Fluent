@@ -26,7 +26,7 @@ from .resources import sha, digest, safe_path
 class PlanObject(BaseModel):
     model_config = ConfigDict(extra='forbid',strict=True)
     proposal: dict
-    bindings: dict[str, dict] = Field(default_factory=dict)
+    bindings: dict[str, dict] = Field(default_factory=dict, description='One entry per proposal variable ID. XY inlet angle: {"kind":"inlet_direction_angle_xy","object_name":"actual native inlet name"}. Direct scalar: {"kind":"direct","parameter_id":"actual scanned parameter key"}. Do not use a DSL mapping ID as kind. Preserve existing fixed physical conditions rather than inventing unregistered controls.')
     mode: str = Field(default='optimization', pattern='^(optimization|fixed_points)$')
     points: list[dict[str, float]] | None = None
     verify_best: bool = True

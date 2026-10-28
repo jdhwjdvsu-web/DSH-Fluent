@@ -308,6 +308,20 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     async def history():
         return historical_jobs(root)
 
+    @app.get('/api/ui/demo-evidence')
+    async def demo_evidence():
+        # Explicit read-only replay, separate from Task results and approvals.
+        path = workspace / 'demo-evidence.json'
+        if not path.is_file():raise HTTPException(404, 'NO_PUBLISHED_DEMO_EVIDENCE')
+        value = read(path)
+        if value.get('mode') != 'HISTORICAL_REPLAY':raise HTTPException(409, 'INVALID_DEMO_EVIDENCE')
+        for item in value['cases'].values():
+            for record in item['sources']:
+                source = Path(record['path'])
+                if not source.is_file() or sha(source) != record['sha256']:
+                    raise HTTPException(409, 'HISTORICAL_SOURCE_CHANGED')
+        return value
+
     @app.get('/api/ui/evidence/{evidence_id}')
     async def evidence_file(evidence_id: str):
         raise HTTPException(404, 'NO_PUBLISHED_PRIVATE_EVIDENCE')

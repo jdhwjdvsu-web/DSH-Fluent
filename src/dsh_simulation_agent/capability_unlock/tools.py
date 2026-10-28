@@ -21,7 +21,7 @@ EXTRA=[
  ('capability_operations','Discover registered tool schemas and native operation IDs offline.',obj()),
  ('fluent_environment','Discover local installations and process presence without attaching or launching.',obj()),
  ('fluent_tools','Discover platform schemas offline; when connected also return actual installed MCP read schemas. Never launch Fluent for discovery.',obj()),
- ('fluent_connect','Connect and load the selected independent experiment copy, within its resource runtime budget.',obj()),
+ ('fluent_connect','Connect and load the selected independent experiment copy. Optional seconds sets a finite connection/inspection runtime reservation (default 600, maximum 14400), not a hard scientific campaign limit. The separately reviewed simulation_prepare plan sets its own shared campaign seconds.',obj({'seconds':{'type':'integer','minimum':1,'maximum':14400}})),
  ('fluent_research','Read current native Fluent state using the installed schema. Safe schema failures are recoverable.',obj({**G,'operation':STRING,'arguments':{'type':'object'}},['operation','arguments'])),
  ('fluent_report_diagnose','Inspect native report metadata and preserve diagnostics without computing or changing reports.',obj()),
  ('fluent_native_basic_inspect','Collect current 35-hole state, units and numerical settings. No solve; scientific qualification remains independent.',obj()),
@@ -289,7 +289,7 @@ class UnlockTools(WorkbenchTools):
                 elif name=='fluent_connect':
                     operation='connect'
                     def action():
-                        return c.connect_native(task_id,session_id,bound)
+                        return c.connect_native(task_id,session_id,bound,seconds=arguments.get('seconds',600))
                 elif name=='fluent_research':
                     operation='research';action=lambda:native.research(arguments['operation'],arguments['arguments'],task_id,session_id)
                 elif name=='fluent_report_diagnose':
