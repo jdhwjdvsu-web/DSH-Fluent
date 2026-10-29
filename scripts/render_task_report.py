@@ -71,7 +71,7 @@ def render(value,path):
         d.add(Line(left,bottom,left+w,bottom,strokeColor=colors.grey));d.add(Line(left,bottom,left,bottom+h,strokeColor=colors.grey))
         for i in range(5):
             y=ymin+(ymax-ymin)*i/4
-            d.add(String(2,bottom+h*i/4,('%.2g'%(10**y)) if log else ('%.3g'%y),fontSize=7))
+            d.add(String(2,bottom+h*i/4,('%.2g'%(10**y)) if log else ('%.6g'%y),fontSize=7))
         d.add(String(left,bottom-14,str(xmin),fontSize=8));d.add(String(left+w-20,bottom-14,str(xmax),fontSize=8))
         palette=[colors.HexColor(c) for c in ['#126ab3','#dc6135','#279568','#925baa','#a18425','#b54a73','#4c8c9b']]
         for i,(name,rows) in enumerate(series.items()):
