@@ -78,3 +78,41 @@ acceptance still requires the current Task's third HUMAN UI review, then the rea
 Release and actual run results are recorded separately after integration. The original
 Case/Data, existing database directory, native profile identities and historical Job
 evidence remain in place. No upstream DSH Agent Loop or host profile code was changed.
+
+## Real 100W acceptance outcome
+
+The user subsequently explicitly authorized delegated submission: “由你审批即可”.
+The third review was submitted through the existing review API, with that delegation
+and its source recorded in the feedback. No approval mechanism was removed or bypassed.
+
+After the read-only connection expired, native DSH encountered a real TRANSPORT error
+and its bounded continuation also failed. Completed tool receipts remained intact.
+The same platform's tested restart recovery refreshed the approved technical plan and
+started the original Runner without a fourth review or a replacement Agent.
+
+Actual Job `job-f30a5bfec8cc566a67cd` completed 1200 new iterations in 370.252 seconds.
+Loaded Data already contained counter 2500; the native counter ended at 3700. The
+measured thermal window contains 201 samples at native indices 3500–3700.
+Final maximum temperature: 327.9979701515193 K; average: 326.9086869497036 K.
+Residual and mass-balance checks passed. The original thermal Gate failed because
+maximum/average temperature spans were 0.1699086/0.1781364 K versus the 0.1 K limit.
+The baseline was correctly marked NO_QUALIFIED_RESULT. Four candidates and independent
+verification were NOT_RUN; no optimum or successful five-point comparison is claimed.
+
+Real failure tests abandoned an active SSE socket, repeated the same accepted review,
+and twice redelivered the exact frozen request to the actual Worker. The running Job
+continued and both duplicate deliveries returned the same ID with created=false.
+After completion, a service restart preserved the single Job, all three approvals,
+1603 sample IDs, and original Case/Data, stdout and Worker-result hashes.
+
+The real run exposed two presentation defects, now corrected: thermal-guard report
+names are separate from general ReportSpec names, and native counters include loaded
+Data history. Empty legacy temperature projections are backfilled only from original
+measured stdout; immutable Worker result files are never rewritten. Frontend metric
+selection now handles residual and temperature records arriving separately at the same
+native index, and the KPI prefers actual Job work (1200), not native end counter (3700).
+
+Final consolidated regression: 119 backend tests, 19 frontend tests and production
+build passed. The actual report contains real curves and explicit Gate/NOT_RUN states,
+and was rendered for visual inspection. Evidence and the final PDF are under
+`D:/dsh-fluent/evidence/stability-live-20261030/` outside the frozen release tree.
