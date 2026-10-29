@@ -198,7 +198,9 @@ def test_task_activity_monitor_replay_report_and_other_owner_denied(dev,tmp_path
     replay=c.get(f'/api/ui/tasks/{tid}/monitor').json()
     assert [p['id'] for p in replay['points']]==[p['id'] for p in first['points']+rest['points']]
     assert replay['points'][0]['observed_at'] and replay['points'][0]['elapsed_seconds'] is None
-    assert c.get(f'/api/ui/tasks/{tid}/report').json()['verification']['status']=='NOT_RUN'
+    report=c.get(f'/api/ui/tasks/{tid}/report').json()
+    assert report['verification']['status']=='NOT_RUN'
+    assert report['budget']['elapsed_seconds'] is None
     app.state.store.event(tid,'session.event',{'type':'turn/start','seq':1,'data':{}})
     assert c.get(f'/api/ui/tasks/{tid}/activity').json()['state']=='disconnected'
     # Transport liveness, not a browser animation, confirms activity.
@@ -207,6 +209,11 @@ def test_task_activity_monitor_replay_report_and_other_owner_denied(dev,tmp_path
     app.state.bridges.pop(tid)
     app.state.store.event(tid,'session.event',{'type':'turn/end','seq':2,'data':{'reason':{'kind':'completed'}}})
     assert c.get(f'/api/ui/tasks/{tid}/activity').json()['state']=='waiting' # Worker CREATED
+    app.state.store.event(tid,'ui.execution.diagnostic',{'code':'OLD_FAILURE'})
+    app.state.store.event(tid,'ui.recovery.started',{'code':'TECHNICAL_REFRESH'})
+    app.state.store.event(tid,'ui.recovery.completed',{'code':'RESTORED'})
+    recovered=c.get(f'/api/ui/tasks/{tid}/activity').json()
+    assert recovered['error'] is None and recovered['recovery'] is None
     from test_preview_security import authorize,ORIGIN
     from fastapi.testclient import TestClient
     other=TestClient(app,base_url=ORIGIN)

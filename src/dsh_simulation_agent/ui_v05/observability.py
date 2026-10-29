@@ -23,8 +23,8 @@ def activity(app, task_id):
         elif typ in {'tool/call','tool.call'}:next_state='tool_running';tool=p.get('name') or p.get('data',{}).get('name')
         elif typ in {'tool/result','tool.result','llm/end'}:next_state='thinking';tool=None
         elif typ in {'approval/asked','bridge.native.approval_pending','bridge.native.question_pending'}:next_state='waiting'
-        elif typ=='ui.recovery.started':next_state='recovering';recovery=p.get('code')
-        elif typ=='ui.recovery.completed':next_state='completed';recovery=None
+        elif typ=='ui.recovery.started':next_state='recovering';recovery=p.get('code');error=None
+        elif typ=='ui.recovery.completed':next_state='completed';recovery=None;error=None
         elif typ=='turn/end':
             reason=p.get('data',{}).get('reason',{})
             next_state='failed' if reason.get('kind')=='error' else 'completed'
