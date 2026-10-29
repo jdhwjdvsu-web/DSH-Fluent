@@ -11,7 +11,7 @@
 - 新建任务与fresh=1不再reset/delete旧任务；不从localStorage恢复旧Task，历史入口默认收起。
 
 ## 自动测试
-npm test：15/15通过。npm run build：TypeScript及Vite构建通过。
+npm test：16/16通过。npm run build：TypeScript及Vite构建通过。
 新增覆盖：活动新鲜度/断线停动画、缺失活动不能冒充思考、SSE补齐游标、采样ID去重、缺测与零温度、10000点降采样保极值及原始样本。
 原有三审批渲染、可信BEST_VERIFIED、真实工具失败、隐藏推理过滤测试继续通过。
 
@@ -29,3 +29,5 @@ npm test：15/15通过。npm run build：TypeScript及Vite构建通过。
 - 新建任务后消息组件数0、研究目标空白、URL移除task；无reset/delete请求。
 
 截图文件01至07标注fixture，不能作为真实计算证据。正式真实后端/Fluent联调由后端会话组织，当前尚未验收；后续真实截图与结果另行追加。
+
+补充：多段缺测降采样回归通过；Worker真实状态优先于Controller试验状态。服务离线时刷新后显示恢复提示；服务恢复后无需手工刷新，45条消息和已审阅卡自动找回。
