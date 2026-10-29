@@ -26,3 +26,12 @@ export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',
  return points.map(point=>{const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;
   return {x:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};});
 }
+
+// Job iterations count work in this run; Fluent sample counters may include loaded Data history.
+export function actualIterations(job:{iterations?:number|null}|undefined,last:MonitorPoint|undefined){
+ return job?.iterations??last?.iteration??null;
+}
+export function pointsForKind(points:MonitorPoint[],kind:'residuals'|'temperatures'){
+ const hasValues=(point:MonitorPoint,metric:'residuals'|'temperatures')=>Object.values(point[metric]||{}).some(entry=>{const value=typeof entry==='object'&&entry!==null?entry.value:entry;return typeof value==='number'&&Number.isFinite(value)});
+ return points.filter(point=>hasValues(point,kind)||!hasValues(point,kind==='residuals'?'temperatures':'residuals'));
+}

@@ -3,7 +3,8 @@ import type {AgentActivity} from '../api';
 
 const labels:Record<string,string>={thinking:'正在思考',tool_running:'正在调用工具',tool_executing:'正在调用工具',waiting_fluent:'等待 Fluent',waiting:'等待后端',recovering:'正在恢复',disconnected:'连接中断',idle:'等待你的输入',completed:'本轮对话已完成',failed:'本轮调用失败',awaiting_review:'等待科研审阅',unknown:'活动状态待核对'};
 export function activityView(activity:AgentActivity|undefined,connected:boolean,now:number){
- const state=activity?.state?.toLowerCase()||'unknown';
+ const rawState=activity?.state?.toLowerCase()||'unknown';
+ const state=rawState==='waiting'&&['CREATED','RUNNING'].includes(activity?.job_state?.toUpperCase()||'')?'waiting_fluent':rawState;
  const observed=activity?.received_at??Date.parse(activity?.server_time||'');
  const stale=activity?.stale||!Number.isFinite(observed)||now-observed>15000;
  const live=connected&&!stale;

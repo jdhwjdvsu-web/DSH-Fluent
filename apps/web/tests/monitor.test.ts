@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {downsample,mergePoints,seriesFor,type MonitorPoint} from '../src/monitor.ts';
+import {actualIterations,pointsForKind,downsample,mergePoints,seriesFor,type MonitorPoint} from '../src/monitor.ts';
 const point=(id:number,extra:Partial<MonitorPoint>={}):MonitorPoint=>({id,job_id:'fixture-only',iteration:id,residuals:{energy:id===0?0:1/id},temperatures:{temperature:{value:0,unit:'K'}},gate:null,observed_at:null,elapsed_seconds:null,source:'TEST_ONLY',...extra});
 test('history replay deduplicates immutable sample IDs and preserves source identity',()=>{const result=mergePoints([point(2),point(1)],[point(2),point(3)]);assert.deepEqual(result.map(p=>p.id),[1,2,3]);assert.ok(result.every(p=>p.source==='TEST_ONLY'))});
 test('missing samples and invalid log residuals remain gaps, real zero temperature is retained',()=>{assert.equal(seriesFor([point(0)],'residuals','energy')[0].y,null);assert.equal(seriesFor([point(1)],'temperatures','temperature')[0].y,0);assert.equal(seriesFor([point(1)],'temperatures','missing')[0].y,null)});
 test('large curve keeps endpoints, extrema and gaps without inventing averages',()=>{const samples=Array.from({length:10000},(_,i)=>({x:i,y:i===300?1000:i===301?-1000:i===400?null:Math.sin(i),point:point(i)}));const result=downsample(samples,700);assert.ok(result.length<=700);assert.equal(result[0],samples[0]);assert.equal(result.at(-1),samples.at(-1));assert.ok(result.some(p=>p.y===1000));assert.ok(result.some(p=>p.y===-1000));assert.ok(result.some(p=>p.y===null));assert.ok(result.every(p=>samples.includes(p)))});
 test('downsampling never connects selected points across unobserved segments',()=>{const samples=Array.from({length:10000},(_,i)=>({x:i,y:i%3===0?null:Math.sin(i),point:point(i)}));const result=downsample(samples,500);for(let i=1;i<result.length;i++){const a=result[i-1],b=result[i];if(a.y!==null&&b.y!==null)assert.ok(samples.slice(a.x+1,b.x).every(p=>p.y!==null))}assert.ok(result.length<1000)});
+
+test('run iteration KPI prefers actual work while chart preserves loaded Data counters',()=>{const last=point(1201,{iteration:3700});assert.equal(actualIterations({iterations:1200},last),1200);assert.equal(actualIterations({iterations:0},last),0);assert.equal(actualIterations(undefined,last),3700);assert.equal(actualIterations(undefined,undefined),null);assert.equal(seriesFor([last],'residuals','energy')[0].x,3700)});
+test('separate metric records at the same native iteration are not false gaps or hover targets',()=>{
+ const residual=point(1,{iteration:3500,temperatures:{}}),temperature=point(2,{iteration:3500,residuals:{},temperatures:{heater:{value:327.998,unit:'K'}}}),gap=point(3,{iteration:3501,residuals:{},temperatures:{}}),partial=point(4,{iteration:3502,residuals:{},temperatures:{heater:{value:null,unit:'K'},other:{value:0,unit:'K'}}});
+ const samples=[point(0,{iteration:2500,temperatures:{}}),residual,temperature,gap,partial];
+ const temperatures=pointsForKind(samples,'temperatures');assert.deepEqual(temperatures,[temperature,gap,partial]);assert.equal(temperatures[0].iteration,3500);assert.equal(temperatures[0].temperatures.heater.value,327.998);assert.deepEqual(seriesFor(temperatures,'temperatures','heater').map(p=>p.y),[327.998,null,null]);
+ assert.deepEqual(pointsForKind(samples,'residuals'),[samples[0],residual,gap]);assert.equal(samples.length,5);
+});
