@@ -200,6 +200,8 @@ class UnlockTools(WorkbenchTools):
                     return {'ok':False,'tool':name,**common,'error':{'code':str(exc),'recoverable':True}}
             result=super().call(name,arguments,**common)
             if name=='workbench_context' and result['ok']:
+                result['data']['operations']=[{k:r[k] for k in ('call_id','name','state','updated_at')}
+                    for r in self.reviews.store.tool_receipts(task_id)[-50:]]
                 result['data']['capabilities']=self.controller.status(task_id)
                 result['data']['execution_scope']='Exactly THREE server-enforced human UI reviews: publish prior and stop; after prior approval scan and publish mapping with plan_object/native_snapshot_id and stop; after mapping approval simulation_prepare publishes the canonical execution review and stop. The THIRD UI approval automatically starts the existing generic Runner. Do not ask for a fourth approval or Run click. Connect, scan, resource recovery, validation are automatic; failures are diagnostics. Use only this Task model/goal and current evidence. No other Task history is authority.'
                 reference=self.catalog.workspace/'research-reference.json'

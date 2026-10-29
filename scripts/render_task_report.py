@@ -1,0 +1,105 @@
+"""Render a server-generated evidence snapshot with the configured PDF runtime."""
+import json
+import math
+from pathlib import Path
+import sys
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, CondPageBreak
+from reportlab.graphics.shapes import Drawing, Line, String, PolyLine
+
+
+def render(value,path):
+    pdfmetrics.registerFont(UnicodeCIDFont('STSong-Light'))
+    styles=getSampleStyleSheet()
+    for s in styles.byName.values():s.fontName='STSong-Light'
+    styles.add(ParagraphStyle(name='CellText',fontName='STSong-Light',fontSize=8,leading=11,wordWrap='CJK',splitLongWords=True))
+    body=[]
+    def paragraph(text,style='BodyText'):return Paragraph(escape(str(text)),styles[style])
+    def heading(text):body.extend([CondPageBreak(140),Spacer(1,12),paragraph(text,'Heading2')])
+    def table(items):
+        rows=[[paragraph('Field','CellText'),paragraph('Recorded value','CellText')]]
+        for key,item in items:
+            if item is None:item='NOT_AVAILABLE'
+            text=json.dumps(item,ensure_ascii=False,sort_keys=True) if isinstance(item,(dict,list)) else str(item)
+            # Long hashes/paths wrap in the cell instead of spilling out.
+            rows.append([paragraph(key,'CellText'),paragraph(text,'CellText')])
+        t=Table(rows,colWidths=[135,375],repeatRows=1,hAlign='LEFT')
+        t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#e7eef5')),
+            ('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,0),(-1,0),.6,colors.HexColor('#8294a6')),
+            ('BOTTOMPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),6)]))
+        body.append(t)
+    def flatten(item,prefix=''):
+        if isinstance(item,dict):
+            for k,v in item.items():yield from flatten(v,(prefix+'.' if prefix else '')+str(k))
+        elif isinstance(item,list):
+            if not item:yield prefix,'NOT_AVAILABLE'
+            for i,v in enumerate(item):yield from flatten(v,prefix+'['+str(i)+']')
+        else:yield prefix,'NOT_AVAILABLE' if item is None else item
+    body.extend([paragraph('DSH-Fluent 实验报告 / Experiment report','Title'),paragraph(value['task_id']),paragraph(value['generated_at']),Spacer(1,10),paragraph(value['completeness']['note'])])
+    heading('1. 模型、Case/Data 身份与任务 / Identity')
+    table(flatten(value['identity']))
+    heading('2. 科学配置与三次科研审批 / Scientific configuration')
+    scientific=value['scientific_configuration']
+    table(flatten(scientific.get('plan_object') or {'status':'NOT_AVAILABLE'}))
+    table((stage,{'status':v['status'],'review':v.get('review')}) for stage,v in scientific['reviews'].items())
+    heading('3. 计算参数与预算 / Parameters and budget')
+    table(flatten(value['calculation_parameters']));table(flatten(value['budget']))
+    heading('4. 真实迭代曲线 / Recorded iteration curves')
+    points=value['monitor']['points']
+    if not points:body.append(paragraph('NOT_AVAILABLE - 当前任务尚无真实迭代样本。'))
+    def chart(samples,title,field,log=False):
+        series={}
+        for sample in samples:
+            x=sample.get('iteration')
+            if x is None:continue
+            for name,v in sample.get(field,{}).items():
+                y=v.get('value') if isinstance(v,dict) else v
+                if not isinstance(y,(float,int)) or not math.isfinite(y) or (log and y<=0):continue
+                series.setdefault(name,[]).append((x,math.log10(y) if log else y))
+        if not series:return
+        all_values=[p for rows in series.values() for p in rows]
+        xmin=min(p[0] for p in all_values);xmax=max(p[0] for p in all_values)
+        ymin=min(p[1] for p in all_values);ymax=max(p[1] for p in all_values)
+        d=Drawing(510,250);left,bottom,w,h=58,45,425,160
+        d.add(String(left,233,title,fontName='Helvetica',fontSize=9))
+        d.add(Line(left,bottom,left+w,bottom,strokeColor=colors.grey));d.add(Line(left,bottom,left,bottom+h,strokeColor=colors.grey))
+        for i in range(5):
+            y=ymin+(ymax-ymin)*i/4
+            d.add(String(2,bottom+h*i/4,('%.2g'%(10**y)) if log else ('%.3g'%y),fontSize=7))
+        d.add(String(left,bottom-14,str(xmin),fontSize=8));d.add(String(left+w-20,bottom-14,str(xmax),fontSize=8))
+        palette=[colors.HexColor(c) for c in ['#126ab3','#dc6135','#279568','#925baa','#a18425','#b54a73','#4c8c9b']]
+        for i,(name,rows) in enumerate(series.items()):
+            coords=[]
+            for x,y in rows:coords.extend([left+(x-xmin)/max(xmax-xmin,1)*w,bottom+(y-ymin)/max(ymax-ymin,1e-12)*h])
+            if len(coords)>2:d.add(PolyLine(coords,strokeColor=palette[i%len(palette)],strokeWidth=.7))
+            else:d.add(Line(coords[0]-1,coords[1],coords[0]+1,coords[1],strokeColor=palette[i%len(palette)]))
+            d.add(String(left+(i%3)*145,18-(i//3)*9,name[:30],fontName='STSong-Light',fontSize=6,fillColor=palette[i%len(palette)]))
+        body.append(d)
+    for job in value['monitor']['jobs']:
+        jid=job['job_id'];samples=[p for p in points if p['job_id']==jid]
+        body.append(paragraph(jid+' / '+str(job.get('trial_id'))))
+        chart(samples,'Residuals (log scale) / iteration','residuals',True)
+        chart(samples,'Temperature / iteration (recorded report units)','temperatures')
+        table((k,job.get(k)) for k in ('worker_state','started_at','updated_at','finished_at','iterations','objective_value','result_sha256'))
+    heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')
+    table([('temperature_results',[{'job_id':j['job_id'],'reports':(j.get('result') or {}).get('reports',{})} for j in value['monitor']['jobs']] or 'NOT_AVAILABLE')])
+    table(flatten(value['gate']));table(flatten(value['verification']))
+    heading('6. 失败诊断与完整性 / Diagnostics and completeness')
+    table((str(i),{k:v for k,v in row.items() if k!='solver_diagnostics'}) for i,row in enumerate(value['diagnostics']))
+    for row in value['diagnostics']:
+        diagnostics=row.get('solver_diagnostics') or {}
+        table((k,v) for k,v in diagnostics.items() if k not in {'residual_rows','dpm_events'})
+    table(flatten(value['completeness']))
+    def footer(canvas,doc):
+        canvas.setFont('Helvetica',8);canvas.setFillColor(colors.grey)
+        canvas.drawString(42,24,'DSH-Fluent | Evidence snapshot');canvas.drawRightString(553,24,str(doc.page))
+    SimpleDocTemplate(str(path),pagesize=A4,rightMargin=42,leftMargin=42,topMargin=36,bottomMargin=42,title='DSH-Fluent experiment report').build(body,onFirstPage=footer,onLaterPages=footer)
+
+
+if __name__=='__main__':render(json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')),Path(sys.argv[2]))

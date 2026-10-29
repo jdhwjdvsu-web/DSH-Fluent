@@ -127,6 +127,15 @@ def test_three_ui_reviews_auto_submit_monitor_results_and_gate(dev,thermal,tmp_p
     prepared=invoke('simulation_prepare',{'snapshot_id':scan['data']['snapshot_id'],'plan_object':proposal})
     assert prepared['ok'],prepared.get('error')
     plan_id=prepared['data']['plan_id'];assert prepared['data']['status']=='PREPARED'
+    # Reconstruct the compiled contract from durable records, not the original
+    # in-memory experiment/qualification closure. Native boundary remains fake.
+    from dsh_simulation_agent.capability_unlock.execution import ExecutionBroker
+    restarted=ExecutionBroker(controller)
+    monkeypatch.setattr(restarted,'_worker_endpoint',lambda:'http://127.0.0.1:18839/mcp')
+    persisted=restarted.restore_plan(plan_id)
+    assert persisted[0]['plan_object']==proposal
+    assert restarted.public_plan(persisted[0])['status']=='PREPARED'
+    controller.execution=restarted
     for name,args in [('simulation_submit',{'plan_id':plan_id}),('fluent_optimization_start',{'plan':plan_id})]:
         assert not invoke(name,args)['ok']
     assert c.post('/api/ui/tasks/'+t['id']+'/capability/execution/'+plan_id+'/start',headers=h).status_code==409

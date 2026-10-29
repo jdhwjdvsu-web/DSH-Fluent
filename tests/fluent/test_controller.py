@@ -7,6 +7,7 @@ from dsh_fluent.controller import FluentJobController
 from dsh_fluent.history import TrialLedger
 from dsh_fluent.runner import FluentStateUncertainError
 from dsh_fluent.spec import ConnectionSpec
+from dsh_fluent_worker.job_store import JobSpec
 
 from .test_validity import optimization_spec
 
@@ -20,10 +21,10 @@ class FakeJobClient:
 
     async def submit_point(self, job_spec):
         self.submissions.append(job_spec)
-        return {"job_id": f"job-{job_spec['attempt_id']}"}
+        return {"job_id": JobSpec.from_dict(job_spec).job_id}
 
     async def job_status(self, job_id):
-        if job_id == "job-0":
+        if job_id == JobSpec.from_dict(self.submissions[0]).job_id:
             return {
                 "job_id": job_id,
                 "state": "ORPHANED",

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from pathlib import Path
 from typing import Any
 
 from .campaign import baseline_fingerprint, load_or_create_campaign
-from .history import TrialLedger, TrialState
+from .history import TrialLedger, TrialState, atomic_json
 from .job_client import FluentJobClient
 from .runner import FluentExperimentError, FluentStateUncertainError
 from .spec import ExperimentSpec
@@ -101,11 +102,24 @@ class FluentJobController:
                     "timeout": timeout,
                     "experiment_spec": self.spec.to_dict(),
                 }
-                submitted = await self.client.submit_point(job_spec)
-                job_id = submitted["job_id"]
+                # Freeze the exact timeout and payload BEFORE delivery. A lost
+                # response must leave enough identity to recover the real Job.
+                request_path=ledger.path.with_suffix('.attempt-'+str(attempt)+'.submission.json')
+                if request_path.exists():
+                    persisted=json.loads(request_path.read_text(encoding='utf-8'))
+                    if (persisted['parameters']!=parameters or persisted['attempt_id']!=attempt
+                            or persisted['experiment_spec']!=self.spec.to_dict()):
+                        raise FluentStateUncertainError('Persisted Job submission identity changed')
+                    job_spec=persisted
+                else:atomic_json(request_path,job_spec)
+                from dsh_fluent_worker.job_store import JobSpec
+                job_id=JobSpec.from_dict(job_spec).job_id
                 ledger.transition(
                     TrialState.SUBMITTED, attempt=attempt, job_id=job_id
                 )
+                submitted = await self.client.submit_point(job_spec)
+                if submitted['job_id']!=job_id:
+                    raise FluentStateUncertainError('Worker Job receipt identity mismatch')
 
             started = time.monotonic()
             while True:

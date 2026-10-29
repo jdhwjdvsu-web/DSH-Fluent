@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 from typing import Any
 
 from .runner import FluentExperimentError
@@ -55,7 +56,7 @@ class FluentJobClient:
         self._client = await self._context.__aenter__()
         await self.health()
 
-    async def _call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    async def _call_once(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if self._client is None:
             raise FluentExperimentError("open_session() must be called first")
         result = await self._client.call_tool(
@@ -72,6 +73,23 @@ class FluentJobClient:
                 f"{name} failed: {data.get('message') or data.get('error')}"
             )
         return data
+
+    async def _call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        # The Worker already reserves deterministic Job IDs and compares exact
+        # payload hashes. Only that same immutable submission may be redelivered.
+        for attempt in range(3):
+            try:
+                return await self._call_once(name,arguments)
+            except FluentExperimentError:
+                raise  # A tool/domain rejection is not a broken transport.
+            except Exception:
+                if attempt==2 or name not in {'submit_job','job_status','job_result','worker_health'}:
+                    raise
+                try:await self.close_session()
+                except Exception:pass
+                await asyncio.sleep(.25*(attempt+1))
+                self._context=self._new_client()
+                self._client=await self._context.__aenter__()
 
     async def submit_point(self, job_spec: dict[str, Any]) -> dict[str, Any]:
         return await self._call("submit_job", {"job_spec": job_spec})

@@ -505,6 +505,17 @@ class FluentExperimentRunner:
             "session_identity_status": self._session_observation.identity_status if self._session_observation else "UNAVAILABLE",
             "error": None,
         }
+        # Preserve the already measured thermal window, including true iteration
+        # indices. No interpolation or guessed per-sample wall-clock timestamps.
+        thermal_raw=payload.get('thermal_history_raw',[])
+        result['temperature_history']=[]
+        if thermal_raw and self.spec.solver.thermal_guard:
+            names=set(self.spec.solver.thermal_guard['temperature_reports'])
+            last=(residuals or {}).get('iteration')
+            for index,snapshot in enumerate(thermal_raw):
+                reports_at_iteration=normalize_spec_reports(snapshot,self.spec,names)
+                result['temperature_history'].append({'iteration':last-len(thermal_raw)+index+1 if last is not None else None,
+                    'temperatures':reports_at_iteration})
         from .native_command_errors import native_command_errors
         result['native_command_errors'] = native_command_errors(stdout)
         if self.spec.solver.numerical_policy:

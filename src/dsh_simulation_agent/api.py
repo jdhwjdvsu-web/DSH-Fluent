@@ -38,6 +38,12 @@ class ToolCall(BaseModel):
     call_id: str = Field(max_length=240)
 
 
+def route_matches(previous, current):
+    # A qualified platform/UI release does not change the native provider, tool
+    # roster, dependency security or Case binding. Preserve the original route.
+    return {k:v for k,v in previous.items() if k!='ui_code_sha256'} == {k:v for k,v in current.items() if k!='ui_code_sha256'}
+
+
 def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind="recorded_native_scan", root=ROOT,
                tool_timeout=5.0, tool_set=None, agent_profile="simulation-agent", context_release=None):
     root = Path(root).resolve()
@@ -63,6 +69,7 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
     if release_identity is not None:
         route['context_release']=release_identity
     bridges, running = {}, {}
+    tool_tasks = {}
     endpoint = f"http://127.0.0.1:{port}/internal/tools"
     lock = asyncio.Lock()
 
@@ -72,6 +79,8 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
         lease.acquire()
         try:
             store.recover_interrupted()
+            reconcile=getattr(app.state,'reconcile_tool_receipts',None)
+            if reconcile:reconcile()
             yield
         finally:
             # Teardown owns only these P1 bridges. No solver/service process handles exist here.
@@ -104,7 +113,7 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
             value = store.task(task_id)
         except KeyError:
             raise HTTPException(404, "TASK_NOT_FOUND") from None
-        if value["route"] != route:
+        if not route_matches(value["route"], route):
             raise HTTPException(409, "TASK_ROUTE_OR_SNAPSHOT_CHANGED")
         return value
 
@@ -142,7 +151,22 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
         store.set_message(message_id, "running")
         try:
             bridge = await ensure_bridge(value)
-            result = await bridge.run(message_id, message.text)
+            try:
+                result = await bridge.run(message_id, message.text)
+            except NativeTurnError as exc:
+                # Resume the existing persisted native Session at its checkpoint,
+                # never replay the user prompt or a possibly completed tool call.
+                unsafe=any(r['state']!='COMPLETED' for r in store.tool_receipts(task_id))
+                if exc.code not in {'TRANSPORT','TIMEOUT'} or unsafe or store.task(task_id)['stopped']:
+                    raise
+                store.event(task_id,'ui.recovery.started',{'code':exc.code,'message_id':message_id,'automatic_replay':False})
+                await asyncio.sleep(1)
+                result=await bridge.run(message_id+'-recovery',
+                    'Transport recovery notification: continue this same persisted Session from its last checkpoint. '
+                    'Read workbench_context and actual operation/Job receipts first. Do not repeat completed tools, '
+                    'uncertain mutations or Job submissions. Continue the current user request using existing results; '
+                    'preserve all scientific reviews, Gate and budgets. No new user request or approval is implied.')
+                store.event(task_id,'ui.recovery.completed',{'message_id':message_id})
             store.set_message(message_id, "agent_idle", result=result)
         except Exception as exc:
             code = str(exc) if str(exc) in {"MODEL_CREDENTIAL_MISSING", "RUNTIME_LOST", "OWNED_RUNTIME_EXIT_UNCONFIRMED",
@@ -272,20 +296,41 @@ def create_app(*, workspace, snapshot, connection_file, port=8793, snapshot_kind
         if owner is None or call.session_id != owner.task["session_id"]:
             raise HTTPException(403, "TOOL_IDENTITY_REJECTED")
         task_id = owner.task["id"]
+        try:
+            receipt,created=store.reserve_tool(task_id,call.call_id,call.name,call.arguments)
+        except ValueError:
+            raise HTTPException(409,'IDEMPOTENCY_CONFLICT') from None
+        def pending(state):
+            return {'ok':state=='RUNNING','pending':True,'operation_state':state,
+                    'code':'OPERATION_PENDING' if state=='RUNNING' else 'OPERATION_UNCERTAIN_NO_REPLAY',
+                    'tool':call.name,'task_id':task_id,'session_id':call.session_id,'call_id':call.call_id,
+                    'error':None if state=='RUNNING' else {'code':'OPERATION_UNCERTAIN_NO_REPLAY','recoverable':False},
+                    'automatic_retry':False,'recovery_url':f'/api/ui/tasks/{task_id}/operations'}
+        if not created:
+            return receipt['result'] if receipt['state']=='COMPLETED' else pending(receipt['state'])
         store.event(task_id, "tool.call", {"name": call.name, "arguments": call.arguments,
                                            "call_id": call.call_id, "session_id": call.session_id})
-        try:
+        async def execute():
             kwargs = dict(task_id=task_id, session_id=call.session_id, call_id=call.call_id,
                           stopped=bool(store.task(task_id)["stopped"]))
-            operation = (tools.call_async(call.name, call.arguments, **kwargs) if hasattr(tools, "call_async")
-                         else asyncio.to_thread(tools.call, call.name, call.arguments, **kwargs))
-            result = await asyncio.wait_for(operation, tool_timeout)
+            try:
+                operation = (tools.call_async(call.name, call.arguments, **kwargs) if hasattr(tools, "call_async")
+                             else asyncio.to_thread(tools.call, call.name, call.arguments, **kwargs))
+                result = await operation
+            except Exception as exc:
+                result={'ok':False,'tool':call.name,'task_id':task_id,'session_id':call.session_id,
+                        'call_id':call.call_id,'error':{'code':type(exc).__name__,'recoverable':False},'automatic_retry':False}
+            store.complete_tool(task_id,call.call_id,result)
+            store.event(task_id,'tool.result',result,key='tool-result:'+call.call_id)
+            return result
+        background=asyncio.create_task(execute())
+        tool_tasks[(task_id,call.call_id)]=background
+        background.add_done_callback(lambda _:tool_tasks.pop((task_id,call.call_id),None))
+        try:
+            # Disconnect/HTTP timeout must not cancel the owned engineering action.
+            result = await asyncio.wait_for(asyncio.shield(background), max(.001,tool_timeout-.25))
         except asyncio.TimeoutError:
-            result = {"ok": False, "tool": call.name, "task_id": task_id, "session_id": call.session_id,
-                      "call_id": call.call_id, "error": {"code": "TOOL_TIMEOUT", "recoverable": True},
-                      "read_only": agent_profile == "simulation-agent", "automatic_retry": False,
-                      "source": {"operation_state": "UNKNOWN"}}
-        store.event(task_id, "tool.result", result)
+            result = pending('RUNNING')
         return result
 
     @app.get("/", response_class=HTMLResponse)

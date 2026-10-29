@@ -37,6 +37,43 @@ class ExecutionBroker:
         from dsh_fluent.history import atomic_json
         atomic_json(self.run_file,self.runs)
 
+    def _persist_plan(self,plan,registry):
+        from dataclasses import asdict
+        from dsh_fluent.history import atomic_json
+        atomic_json(self.controller.workspace/'execution-plan-records'/(plan['id']+'.json'),plan)
+        atomic_json(self.controller.workspace/'execution-plan-records'/(plan['id']+'.registry.json'),
+                    {'profile':registry.profile,'parameters':{k:asdict(v) for k,v in registry.parameters.items()},
+                     'metrics':{k:asdict(v) for k,v in registry.metrics.items()}})
+
+    def restore_plan(self,identifier):
+        if identifier in self.plans:return self.plans[identifier]
+        import re
+        if not re.fullmatch(r'execution-[a-f0-9]{32}',identifier):raise ValueError('INVALID_EXECUTION_PLAN_ID')
+        from dsh_fluent.spec import ExperimentSpec
+        from dsh_fluent.experiment_orchestrator import ResolvedExperiment
+        from dsh_fluent.mapping_schema import ResolvedTaskObject
+        from dsh_fluent.capability_registry import CapabilityRegistry
+        from dsh_fluent.model_profile import UIParameter
+        from dsh_fluent.metric_catalog import MetricCandidate
+        c=self.controller;directory=c.workspace/'execution-plan-records'
+        plan=json.loads(safe_path(c.workspace,directory/(identifier+'.json'),exists=True).read_text(encoding='utf-8'))
+        saved=json.loads(safe_path(c.workspace,directory/(identifier+'.registry.json'),exists=True).read_text(encoding='utf-8'))
+        if plan['id']!=identifier or digest(plan['payload'])!=plan['sha256']:raise ValueError('PERSISTED_PLAN_IDENTITY_MISMATCH')
+        registry=CapabilityRegistry(saved['profile'],{k:UIParameter(**v) for k,v in saved['parameters'].items()},
+            {k:MetricCandidate(**{**v,'locations':tuple(v['locations']),'roles':tuple(v['roles'])}) for k,v in saved['metrics'].items()})
+        p=plan['payload'];experiment=ResolvedExperiment(ExperimentSpec.from_dict(p['semantic_spec']),
+            ExperimentSpec.from_dict(p['native_spec']),ResolvedTaskObject.model_validate(p['resolved_task']))
+        def admission(*unused):
+            for path,expected in plan['files'].items():
+                if sha(self._evidence_path(path))!=expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
+            if plan.get('snapshot_id'):
+                from .model_execution import current_snapshot
+                current_snapshot(c,plan['task'],plan['session'],plan['snapshot_id'])
+            else:raise ValueError('RESTORED_PLAN_REQUIRES_FRESH_QUALIFICATION')
+            return {str(i):path for i,path in enumerate(plan['files'])}
+        self.plans[identifier]=(plan,experiment,registry);self.admissions[identifier]=admission
+        return self.plans[identifier]
+
     def _worker_endpoint(self):
         """Accept only the separately launched, protected, source-bound local Worker.
 
@@ -197,6 +234,7 @@ class ExecutionBroker:
                 'code':c.code_identity(),'status':'QUALIFIED'}
         self.plans[identifier] = (plan, experiment, registry)
         self.admissions[identifier] = independent_admission
+        self._persist_plan(plan,registry)
         c.app.state.store.event(task,'ui.execution.qualified',plan)
         return plan
 
@@ -253,6 +291,7 @@ class ExecutionBroker:
         value['jobs']=[]
         if output.is_dir() and output.is_relative_to(self.controller.workspace):
             for path in sorted(output.rglob('trial_ledger/*/*.json'))[:101]:
+                if path.name.endswith('.submission.json'):continue
                 row=json.loads(path.read_text(encoding='utf-8'))
                 job={k:row.get(k) for k in ('campaign_id','trial_id','job_id','state','gate','parameters','result')}
                 # Use only Job IDs from this Task's persistent trial ledger.
@@ -263,7 +302,8 @@ class ExecutionBroker:
                     folder=safe_path(jobs_root,jobs_root/'jobs'/identifier)
                     if (folder/'job.json').is_file():
                         persisted=json.loads((folder/'job.json').read_text(encoding='utf-8'))
-                        job.update(worker_state=persisted['state'],error=persisted.get('error'))
+                        job.update(worker_state=persisted['state'],error=persisted.get('error'),
+                            **{k:persisted.get(k) for k in ('created_at','started_at','updated_at','finished_at')})
                         proof_path=folder/'termination-check.json'
                         if proof_path.is_file():
                             proof=json.loads(proof_path.read_text(encoding='utf-8'))
@@ -279,7 +319,50 @@ class ExecutionBroker:
                 job.update(iterations=result.get('iterations_actual',result.get('iterations')),
                            objective_value=result.get('objective_value'))
                 value['jobs'].append(job)
+        # The Worker owns the execution fact even after a Web process restart.
+        value['jobs']=list({j['job_id']:j for j in value['jobs'] if j.get('job_id')}.values())
+        if any(j.get('worker_state') in {'CREATED','RUNNING'} for j in value['jobs']):
+            value['controller_state']=value['status'];value['status']='RUNNING'
+        completed=output/'development-result.json'
+        if value['status']=='RECOVERY_REQUIRED_NO_AUTOMATIC_RETRY' and completed.is_file():
+            result=json.loads(completed.read_text(encoding='utf-8'))
+            value.update(status='FINISHED',result={'output':str(output),'summary':{k:v for k,v in result.items() if k not in {'points','trials','best_trial'}}})
         return value
+
+    def recover_prepared(self):
+        """Refresh technical evidence, preserving the three real human decisions.
+
+        Campaigns already reserved (including uncertain ones) are query-only.
+        This never resubmits an existing campaign or adopts an unknown solver.
+        """
+        c=self.controller
+        with c.app.state.store.db() as db:
+            tasks=[r[0] for r in db.execute('SELECT task_id FROM ui_bindings')]
+        for task in tasks:
+            if any(r['task']==task for r in self.runs.values()):continue
+            state=c.app.state.reviews.current(task)
+            if state['stages']['mapping']['status']!='REVIEWED' or c.app.state.store.task(task)['stopped']:continue
+            content=state['stages']['mapping']['draft']['payload']['content']
+            if not content.get('plan_object'):continue
+            session=c.app.state.store.task(task)['session_id']
+            try:
+                # Reject a missing/mismatched paired Data before opening a solver;
+                # a Case-only predecessor cannot borrow another Task's Data.
+                from .model_execution import preset_for
+                preset_for(c.root,c.resources(task))
+                c.app.state.store.event(task,'ui.recovery.started',{'code':'APPROVED_PLAN_TECHNICAL_REFRESH','automatic_replay':False})
+                for name,args in [('fluent_connect',{}),('simulation_scan',{})]:
+                    result=c.tools.call(name,args,task_id=task,session_id=session,call_id='recovery-'+uuid4().hex)
+                    c.app.state.store.event(task,'tool.result',result)
+                    if not result.get('ok'):raise ValueError(result.get('error',{}).get('code','RECOVERY_FAILED'))
+                result=c.tools.call('simulation_prepare',{'snapshot_id':result['data']['snapshot_id'],'plan_object':content['plan_object']},
+                    task_id=task,session_id=session,call_id='recovery-'+uuid4().hex)
+                c.app.state.store.event(task,'tool.result',result)
+                if not result.get('ok'):raise ValueError(result.get('error',{}).get('code','RECOVERY_FAILED'))
+                c.app.state.store.event(task,'ui.recovery.completed',{'code':'APPROVED_PLAN_RESTORED'})
+            except Exception as exc:
+                c.app.state.store.event(task,'ui.execution.diagnostic',{'code':'APPROVED_PLAN_RECOVERY_FAILED','error':str(exc)[:300],
+                    'human_review_preserved':True,'automatic_retry':False})
 
     def results(self,task,plan_id):
         value=self.status(task,plan_id)
@@ -337,7 +420,8 @@ class ExecutionBroker:
 
     def _current(self, task, identifier):
         if identifier not in self.plans:
-            raise ValueError('CURRENT_QUALIFIED_EXECUTION_PLAN_REQUIRED')
+            try:self.restore_plan(identifier)
+            except (OSError,KeyError):raise ValueError('CURRENT_QUALIFIED_EXECUTION_PLAN_REQUIRED') from None
         plan, experiment, registry = self.plans[identifier]
         c = self.controller
         task_state = c.app.state.store.task(task)
@@ -372,6 +456,7 @@ class ExecutionBroker:
             raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL')
         plan['seconds']=seconds
         plan['status']='PREPARED'
+        self._persist_plan(plan,registry)
         public=self.public_plan(plan)
         # Reuse the same draft/review ledger, displaying the actual compiled contract.
         mapped=c.app.state.reviews.require(task,'mapping')['draft']['payload']
@@ -470,7 +555,12 @@ class ExecutionBroker:
                 summary['points']=[{k:v for k,v in row.items() if k in {'name','objective_value','reports','diagnostic_reports',
                     'parameters','gate','status','saved_case_data','solver_diagnostics','elapsed_seconds'}} for row in result.get('points',[])]
                 return {'output':str(output),'summary':summary}
-            finally:native_for(c,task,session).close()
+            finally:
+                # A lost Controller transport must not terminate a Job that the
+                # independent Worker is still executing against this owned MCP.
+                actual=self.status(task,plan_id)
+                if not any(j.get('worker_state') in {'CREATED','RUNNING'} for j in actual.get('jobs',[])):
+                    native_for(c,task,session).close()
         # Reserve the whole campaign including independent verification before any solve.
         return c.operations.execute(task,call_id,'campaign:'+plan_id,{'plan':plan['sha256']},action,
             iterations=plan['iterations'],iteration_limit=plan['iterations'])

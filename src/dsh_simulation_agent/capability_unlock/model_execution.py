@@ -62,13 +62,36 @@ def angle_initial(group):
 
 
 def preset_for(root, resources):
+    case_match=False
     for path in sorted((root/'config/fluent/scientific-presets').glob('*.json')):
         item=json.loads(path.read_text(encoding='utf-8')); spec=item['spec']
         if spec['connection']['baseline_sha256'] != sha(resources['case']):continue
+        case_match=True
         guard=spec['solver'].get('thermal_guard')
-        if guard and (not resources.get('data') or sha(resources['data'])!=guard['data_sha256']):continue
+        if guard and (not resources.get('data') or sha(resources['data'])!=guard['data_sha256']):
+            continue
         return {'path':str(path),'sha256':sha(path),'spec':spec}
+    if case_match:raise ValueError('SCIENTIFIC_PRESET_DATA_IDENTITY_MISMATCH')
     return None
+
+
+def validate_preset_solver(expected,actual):
+    """Preserve scientific Gates while honoring a reviewed finite iteration count.
+
+    Reference extension limits are an upper bound, not an instruction to silently
+    replace an explicitly reviewed fixed-count run with the old default count.
+    """
+    for key in ('initialization','residual_thresholds'):
+        if actual.get(key)!=expected.get(key):raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:'+key)
+    extension=actual.get('iteration_extension_policy')
+    reference=expected.get('iteration_extension_policy')
+    if extension is not None and extension!=reference:
+        raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:iteration_extension_policy')
+    if actual.get('iterations')!=expected.get('iterations'):
+        count=actual.get('iterations');maximum=(reference or {}).get('maximum_iterations',expected['iterations'])
+        window=(expected.get('thermal_guard') or {}).get('window',0)
+        if extension is not None or type(count) is not int or not window<count<=maximum:
+            raise ValueError('SCIENTIFIC_PRESET_ITERATIONS_OUTSIDE_QUALIFIED_BUDGET')
 
 
 def collect_snapshot(native, *, resources, code_identity):
@@ -202,8 +225,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
     # A matched scientific reference preserves its validated solver/Gate contract.
     if preset:
         expected=preset['spec']['solver'];actual=intent.solver_requirements.model_dump(mode='json')
-        for key in ('initialization','iterations','residual_thresholds','iteration_extension_policy'):
-            if actual.get(key)!=expected.get(key):raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:'+key)
+        validate_preset_solver(expected,actual)
         numerical=preset['spec']['optimization']
         if (actual['mass_balance_required']!=numerical['enable_legacy_mass_balance']
                 or actual['mass_balance_relative_tolerance']!=numerical['mass_balance_relative_tolerance']):

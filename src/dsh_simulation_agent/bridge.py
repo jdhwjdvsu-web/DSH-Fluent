@@ -182,9 +182,12 @@ class Bridge:
             self.store.event(self.task["id"], "RUNTIME_CLOSED" if self.closing else "RUNTIME_LOST", {"automatic_replay": False})
             if self.ready and not self.ready.done():
                 self.ready.set_exception(failure)
-            for future in self.pending.values():
+            for message_id,future in self.pending.items():
                 if not future.done():
-                    future.set_exception(failure)
+                    outcome=self.store.native_outcome(self.task['id'],message_id)
+                    if outcome and not outcome.get('error'):future.set_result(outcome)
+                    elif outcome:future.set_exception(NativeTurnError(outcome['error']))
+                    else:future.set_exception(failure)
             self.pending.clear()
             self.native_approvals.clear()
             self.native_questions.clear()

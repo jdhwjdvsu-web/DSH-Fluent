@@ -136,7 +136,9 @@ def test_worker_error_never_becomes_success(tmp_path,error,expected,confirmed):
 
 def test_controller_exception_cannot_fabricate_result(tmp_path):
     class Client:
-        async def submit_point(self, raw): return {'job_id':'uncertain'}
+        async def submit_point(self, raw):
+            from dsh_fluent_worker.job_store import JobSpec
+            return {'job_id':JobSpec.from_dict(raw).job_id}
         async def job_status(self, jid): raise ConnectionResetError('service gone')
     base = optimization_spec()
     spec = replace(base, connection=replace(base.connection, job_endpoint='http://offline/mcp'))

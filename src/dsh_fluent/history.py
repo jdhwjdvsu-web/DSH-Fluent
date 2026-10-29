@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+from uuid import uuid4
+import threading
+import time
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+
+_atomic_locks=[threading.RLock() for _ in range(64)]
 
 
 def utc_now() -> str:
@@ -18,13 +23,23 @@ def atomic_json(path: Path, value: Any) -> None:
     """Write one complete JSON document and atomically replace the old file."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
     with temporary.open("w", encoding="utf-8", newline="\n") as stream:
         json.dump(value, stream, indent=2, ensure_ascii=False, allow_nan=False)
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    try:
+        with _atomic_locks[hash(str(path.resolve()).casefold())%len(_atomic_locks)]:
+            for attempt in range(8):
+                try:
+                    os.replace(temporary,path)
+                    break
+                except PermissionError:
+                    if attempt==7:raise
+                    time.sleep(.01*(attempt+1))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def append_jsonl(path: Path, value: Any) -> None:

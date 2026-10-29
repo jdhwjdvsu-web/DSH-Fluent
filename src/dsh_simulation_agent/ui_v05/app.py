@@ -151,13 +151,20 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
             reviews.binding(task_id)
         except (KeyError, ValueError):
             raise HTTPException(404, 'UI_TASK_NOT_FOUND') from None
-        if task['route'] != app.state.route:
+        from ..api import route_matches
+        if not route_matches(task['route'], app.state.route):
             raise HTTPException(409, 'TASK_ROUTE_CHANGED_NEW_TASK_REQUIRED')
         return task
 
     if native_standard:
         from ..native_standard import install
         install(app,control,owned)
+
+    from .observability import activity as project_activity, install as install_observability
+    def activity(task_id):return project_activity(app,task_id)
+    install_observability(app,owned)
+    from .reports import install as install_reports
+    install_reports(app,root,workspace,owned)
 
     @app.exception_handler(P2Error)
     async def p2_error(request, exc):
@@ -169,7 +176,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
 
     @app.get('/api/ui/bootstrap')
     async def bootstrap(request: Request):
-        return {'human_control': security.csrf(request), 'route': app.state.route,
+        return {'human_control': security.csrf(request), 'route': app.state.route,'api_contract_version':1,
                 'credential_available': bool(os.environ.get('DSH_FLUENT_API_KEY')),
                 'production': 'NOT_SWITCHED', 'execution_enabled': development, 'development': development,
                 'context_capacity': 'PROVIDER_NOT_VERIFIED', 'output_meter': 'NOT_VERIFIED',
@@ -199,6 +206,8 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
             raise HTTPException(403, 'LOCAL_LAUNCHER_REQUIRED')
         if not hasattr(app.state, 'request_shutdown'):
             raise HTTPException(409, 'OWNED_SERVER_LIFECYCLE_UNAVAILABLE')
+        if controller and any(controller.execution.status(r['task'],r['plan'])['status']=='RUNNING' for r in list(controller.execution.runs.values())):
+            raise HTTPException(409,'ACTIVE_JOB_SERVICE_PRESERVED')
         asyncio.get_running_loop().call_later(.1, app.state.request_shutdown)
         return {'owned_server_exit_requested': True, 'solver_stopped': False}
 
@@ -265,7 +274,8 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
             state['capability'] = controller.status(task_id)
             state['current_jobs'] = [job for run in state['capability']['execution_runs'] for job in run.get('jobs',[])]
         return {'task': app.state.store.task(task_id), **state, 'plans': plans,
-                'current_runtime':app.state.store.task(task_id)['route']==app.state.route}
+                'activity':activity(task_id),
+                'current_runtime':__import__('dsh_simulation_agent.api',fromlist=['route_matches']).route_matches(app.state.store.task(task_id)['route'],app.state.route)}
 
     @app.post('/api/ui/tasks/{task_id}/goal')
     async def set_goal(task_id: str, body: ResearchGoal, request: Request):
@@ -428,7 +438,11 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                 loop.call_soon_threadsafe(continue_research,task_id,plan_id+'-finished',
                     '现有通用Runner执行结束。请读取simulation_results和simulation_verify，依据真实Job、Gate和独立复算分析结果并给出结论；基线Gate失败时停止候选比较并诊断，不能宣称寻优成功。不得再次提交或增加预算。计划ID：'+plan_id)
             app.state.scientific_execution_finished=finished
-            async with original_lifespan(application):yield
+            async with original_lifespan(application):
+                recovery=asyncio.create_task(asyncio.to_thread(controller.execution.recover_prepared))
+                try:yield
+                finally:
+                    if recovery.done():await recovery
         app.router.lifespan_context=scientific_lifespan
         if native_standard and (root.parent/'runtime-assets.json').is_file():
             from .source_changes import install

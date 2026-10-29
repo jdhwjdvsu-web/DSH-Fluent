@@ -1,0 +1,147 @@
+"""Read-only task projections over native events and existing Worker evidence."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+from ..store import now
+from ..capability_unlock.resources import safe_path
+
+
+def activity(app, task_id):
+    store=app.state.store;task=store.task(task_id)
+    with store.db() as db:
+        rows=db.execute('SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 500',(task_id,)).fetchall()
+        message=db.execute('SELECT * FROM messages WHERE task_id=? ORDER BY rowid DESC LIMIT 1',(task_id,)).fetchone()
+    rows=list(reversed(rows))
+    bridge=app.state.bridges.get(task_id)
+    live=bool(bridge and bridge.proc and bridge.proc.returncode is None)
+    state='idle';tool=None;error=None;recovery=None;since=task['created_at']
+    for row in rows:
+        p=json.loads(row['payload']);kind=row['kind'];typ=p.get('type') if kind=='session.event' else kind
+        next_state=None
+        if typ in {'turn/start','llm/start','user.message','ui.system_notification'}:next_state='thinking';error=None;recovery=None
+        elif typ in {'tool/call','tool.call'}:next_state='tool_running';tool=p.get('name') or p.get('data',{}).get('name')
+        elif typ in {'tool/result','tool.result','llm/end'}:next_state='thinking';tool=None
+        elif typ in {'approval/asked','bridge.native.approval_pending','bridge.native.question_pending'}:next_state='waiting'
+        elif typ=='ui.recovery.started':next_state='recovering';recovery=p.get('code')
+        elif typ=='ui.recovery.completed':next_state='completed';recovery=None
+        elif typ=='turn/end':
+            reason=p.get('data',{}).get('reason',{})
+            next_state='failed' if reason.get('kind')=='error' else 'completed'
+            if next_state=='failed':error={'code':reason.get('error',{}).get('code','AGENT_TURN_FAILED'),'retryable':False}
+        elif typ=='bridge.idle':next_state='completed'
+        elif typ=='message.failed':next_state='failed';error={'code':p.get('code','AGENT_TURN_FAILED'),'retryable':False}
+        elif typ=='RUNTIME_LOST':next_state='disconnected';recovery='RUNTIME_LOST'
+        if next_state and next_state!=state:state=next_state;since=row['created_at']
+    if message and message['status']=='agent_idle':
+        state='completed' if state not in {'waiting','failed'} else state
+    running=app.state.running.get(task_id)
+    if running and not running.done() and state in {'idle','completed'}:state='thinking'
+    elif not live and state in {'thinking','tool_running','recovering'}:state='disconnected';recovery='RUNTIME_LOST'
+    controller=getattr(app.state,'capability',None)
+    runs=[controller.execution.status(task_id,r['plan']) for r in controller.execution.runs.values() if r['task']==task_id] if controller else []
+    job_state=next((j.get('worker_state',j.get('state')) for r in reversed(runs) for j in reversed(r.get('jobs',[]))),None)
+    if job_state in {'CREATED','RUNNING'} and state in {'idle','completed'}:state='waiting'
+    timestamp=now()
+    elapsed=max(0,(datetime.fromisoformat(timestamp)-datetime.fromisoformat(since)).total_seconds())
+    return dict(schema_version=1,task_id=task_id,session_id=task['session_id'],state=state,since=since,
+                last_activity_at=rows[-1]['created_at'] if rows else None,server_time=timestamp,
+                elapsed_seconds=elapsed,last_event_id=rows[-1]['id'] if rows else 0,tool_name=tool,
+                connection='connected' if live else 'disconnected' if rows and message else 'not_started',
+                recovery=recovery,error=error,job_state=job_state)
+
+
+def monitor(app,task_id,after=0,limit=2000):
+    controller=getattr(app.state,'capability',None);store=app.state.store
+    runs=[controller.execution.status(task_id,r['plan']) for r in controller.execution.runs.values() if r['task']==task_id] if controller else []
+    jobs=[];samples=[]
+    assets=controller.root.parent/'runtime-assets.json' if controller else None
+    jobs_root=Path(json.loads(assets.read_text(encoding='utf-8'))['primary_jobs_root']) if assets and assets.is_file() else None
+    seen=set()
+    for run in runs:
+        for job in run.get('jobs',[]):
+            jid=job.get('job_id')
+            if not jid or jid in seen:continue
+            seen.add(jid);job=dict(job);jobs.append(job)
+            result=job.get('result') or {};folder=None;doc={};raw_temperatures=[]
+            if jobs_root:
+                folder=safe_path(jobs_root,jobs_root/'jobs'/jid)
+                path=folder/'job.json'
+                if path.is_file():
+                    doc=json.loads(path.read_text(encoding='utf-8'))
+                    job.update({k:doc.get(k) for k in ('created_at','updated_at','started_at','finished_at','error')})
+            def add(key,iteration,residuals=None,temperatures=None,source=None,observed_at=None):
+                samples.append((jid+':'+key,dict(job_id=jid,trial_id=job.get('trial_id'),iteration=iteration,
+                    residuals=residuals or {},temperatures=temperatures or {},gate=job.get('gate'),
+                    observed_at=observed_at,elapsed_seconds=None,source=source)))
+            diagnostics=result.get('solver_diagnostics') or {}
+            rows=diagnostics.get('residual_rows',[])
+            if folder:
+                logs=sorted((folder/'solver_stdout').glob('*.log'))
+                if logs:
+                    from dsh_fluent.solver_diagnostics import diagnose_stdout
+                    for path in logs:
+                        path=safe_path(jobs_root,path,exists=True)
+                        observed=datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat()
+                        stdout=path.read_text(encoding='utf-8',errors='replace')
+                        parsed=diagnose_stdout(stdout)
+                        for i,row in enumerate(parsed['residual_rows']):
+                            add('residual:'+path.name+':'+str(i),row['iteration'],row['values'],source='worker/solver_stdout/'+path.name,observed_at=observed)
+                        if not result.get('temperature_history'):
+                            try:
+                                from dsh_fluent.codegen import extract_result_payload, normalize_spec_reports, parse_last_residuals
+                                from dsh_fluent.spec import ExperimentSpec
+                                spec=ExperimentSpec.from_dict(doc['job_spec']['experiment_spec'])
+                                raw=extract_result_payload(stdout).get('thermal_history_raw',[])
+                                names=set(spec.solver.thermal_guard['temperature_reports'])
+                                last=(parse_last_residuals(stdout) or {}).get('iteration')
+                                for i,sample in enumerate(raw):
+                                    raw_temperatures.append({'iteration':last-len(raw)+i+1 if last is not None else None,
+                                        'temperatures':normalize_spec_reports(sample,spec,names)})
+                            except (ValueError,KeyError,TypeError):pass
+                    rows=[]
+            for i,row in enumerate(rows):add('result-residual:'+str(i),row['iteration'],row['values'],source='worker/result.json')
+            temperatures=result.get('temperature_history') or raw_temperatures
+            for i,row in enumerate(temperatures):add('temperature:'+str(i),row.get('iteration'),temperatures=row.get('temperatures'),source='worker/result.json:temperature_history')
+            if not temperatures:
+                values={k:v for k,v in result.get('reports',{}).items() if isinstance(v,dict) and v.get('unit') in {'K','degC','C'}}
+                if values:add('temperature-final',result.get('iterations_actual',result.get('iterations')),temperatures=values,source='worker/result.json:reports')
+    with store.db() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS monitor_samples(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT,source_key TEXT,payload TEXT,UNIQUE(task_id,source_key))')
+        for key,sample in samples:
+            db.execute('INSERT OR IGNORE INTO monitor_samples(task_id,source_key,payload) VALUES(?,?,?)',(task_id,key,json.dumps(sample,allow_nan=False)))
+        rows=db.execute('SELECT id,payload FROM monitor_samples WHERE task_id=? AND id>? ORDER BY id LIMIT ?',(task_id,after,limit+1)).fetchall()
+    points=[dict(id=r['id'],**json.loads(r['payload'])) for r in rows[:limit]]
+    return dict(schema_version=1,task_id=task_id,server_time=now(),points=points,
+                next_cursor=points[-1]['id'] if points else after,has_more=len(rows)>limit,jobs=jobs,runs=runs,
+                availability='available' if samples else 'pending' if runs else 'not_started')
+
+
+def install(app,owned):
+    from fastapi import HTTPException, Query
+    def reconcile():
+        controller=getattr(app.state,'capability',None)
+        if not controller:return
+        with app.state.store.db() as db:
+            rows=db.execute("SELECT * FROM tool_receipts WHERE state='UNKNOWN'").fetchall()
+        for row in rows:
+            with controller.operations.db() as db:
+                operation=db.execute('SELECT * FROM operations WHERE task=? AND key=?',(row['task_id'],row['call_id'])).fetchone()
+            if operation and operation['state']=='COMPLETED':
+                result={'ok':True,'tool':row['name'],'task_id':row['task_id'],'call_id':row['call_id'],
+                    'session_id':app.state.store.task(row['task_id'])['session_id'],'data':json.loads(operation['result']),
+                    'source':{'kind':'DURABLE_OPERATION_RECEIPT','replayed':False}}
+                app.state.store.complete_tool(row['task_id'],row['call_id'],result)
+                app.state.store.event(row['task_id'],'tool.result',result,key='tool-result:'+row['call_id'])
+    app.state.reconcile_tool_receipts=reconcile
+    @app.get('/api/ui/tasks/{task_id}/activity')
+    async def get_activity(task_id:str):owned(task_id);return activity(app,task_id)
+    @app.get('/api/ui/tasks/{task_id}/operations')
+    async def operations(task_id:str):
+        owned(task_id)
+        return {'operations':app.state.store.tool_receipts(task_id),'server_time':now()}
+    @app.get('/api/ui/tasks/{task_id}/monitor')
+    async def get_monitor(task_id:str,after:int=0,limit:int=Query(default=2000,ge=1,le=10000)):
+        owned(task_id)
+        if after<0:raise HTTPException(422,'INVALID_CURSOR')
+        return monitor(app,task_id,after,limit)

@@ -1,0 +1,71 @@
+"""Current-task experiment reports. Generation never dispatches an Agent or Job."""
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+from uuid import uuid4
+
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+from ..store import now
+from .observability import monitor
+
+
+def snapshot(app,task_id):
+    state=app.state.reviews.current(task_id);controller=getattr(app.state,'capability',None)
+    data=monitor(app,task_id,0,10000)
+    while data['has_more']:
+        page=monitor(app,task_id,data['next_cursor'],10000)
+        data['points'].extend(page['points']);data.update(next_cursor=page['next_cursor'],has_more=page['has_more'])
+    stages=state['stages'];draft=(stages['execution'].get('draft') or stages['mapping'].get('draft') or {}).get('payload',{}).get('content',{})
+    plan=draft.get('plan_object') or {};proposal=plan.get('proposal') or {}
+    runs=data['runs'];jobs=data['jobs']
+    verification=[r.get('result',{}).get('summary',{}).get('verification') for r in runs]
+    verification=[v for v in verification if v]
+    diagnostics=[{'job_id':j['job_id'],'error':j.get('error'),'solver_diagnostics':(j.get('result') or {}).get('solver_diagnostics'),
+                  'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs]
+    return dict(schema_version=1,task_id=task_id,generated_at=now(),identity=state['binding'],
+        scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
+        calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
+        monitor=data,gate=[{'job_id':j['job_id'],'gate':j.get('gate'),'convergence':(j.get('result') or {}).get('convergence'),
+                            'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs] or {'status':'NOT_RUN'},
+        budget={'approved':proposal.get('termination') or {'status':'NOT_AVAILABLE'},
+                'compiled':draft.get('compiled_contract',{}).get('budget'),
+                'reserved_jobs':len(jobs),'elapsed_seconds':sum((j.get('result') or {}).get('elapsed_seconds',0) or 0 for j in jobs)},
+        verification=verification or {'status':'NOT_RUN','verified':False},diagnostics=diagnostics,
+        completeness={'calculation':'IN_PROGRESS' if any(j.get('worker_state') in {'CREATED','RUNNING'} for j in jobs) else 'RECORDED' if jobs else 'NOT_RUN',
+                      'curves':'AVAILABLE' if data['points'] else 'NOT_AVAILABLE',
+                      'independent_verification':'AVAILABLE' if verification else 'NOT_RUN',
+                      'note':'Only persisted observations are included. Missing measurements and sample timestamps are not inferred.'},
+        pdf_url=f'/api/ui/tasks/{task_id}/report.pdf')
+
+
+def generate(app,root,workspace,task_id):
+    from dsh_fluent.history import atomic_json
+    from ..capability_unlock.resources import safe_path
+    value=snapshot(app,task_id)
+    directory=safe_path(workspace,Path(workspace)/'reports'/task_id)
+    directory.mkdir(parents=True,exist_ok=True)
+    stem=uuid4().hex;source=directory/(stem+'.json');output=directory/(stem+'.pdf')
+    atomic_json(source,value)
+    assets=Path(root).parent/'runtime-assets.json'
+    configuration=json.loads(assets.read_text(encoding='utf-8')) if assets.is_file() else {}
+    python=configuration.get('report_python',sys.executable)
+    try:
+        result=subprocess.run([python,'-I','-B',str(Path(root)/'scripts/render_task_report.py'),str(source),str(output)],
+            capture_output=True,timeout=90,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    except (OSError,subprocess.TimeoutExpired):raise HTTPException(503,'REPORT_RUNTIME_UNAVAILABLE') from None
+    if result.returncode or not output.is_file():raise HTTPException(503,'REPORT_GENERATION_FAILED')
+    return output
+
+
+def install(app,root,workspace,owned):
+    @app.get('/api/ui/tasks/{task_id}/report')
+    async def get_report(task_id:str):
+        owned(task_id);return await asyncio.to_thread(snapshot,app,task_id)
+    @app.get('/api/ui/tasks/{task_id}/report.pdf')
+    async def get_pdf(task_id:str):
+        owned(task_id)
+        output=await asyncio.to_thread(generate,app,root,workspace,task_id)
+        return FileResponse(output,media_type='application/pdf',filename='DSH-Fluent-'+task_id+'.pdf')

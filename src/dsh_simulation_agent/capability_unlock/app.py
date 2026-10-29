@@ -132,7 +132,7 @@ class Controller:
         current = self.app.state.store.task(task)
         native=dict(self.native_for(task,current['session_id']).status)
         return {'configuration':'DEVELOPMENT_ONLY','native':native,
-                'current_runtime':current['route']==self.app.state.route,
+                'current_runtime':__import__('dsh_simulation_agent.api',fromlist=['route_matches']).route_matches(current['route'],self.app.state.route),
                 'model':self.model_state(self.app.state.reviews.binding(task)['model_id'],task),
                 'development':'NATIVE_STANDARD_WORKSPACE_WRITE' if self.app.state.route.get('native_standard') else 'APPCONTAINER_AVAILABLE' if self.tools and self.tools.development else 'SECURITY_CHECK_REQUIRED',
                 'ordinary_tools':'AUTONOMOUS_PROFILE_CAPABILITIES',
@@ -224,9 +224,10 @@ class Controller:
             try:
                 async with previous_lifespan(application):yield
             finally:
-                self.execution.stop()
-                for native in list(self.native_sessions.values()):
-                    await asyncio.to_thread(native.close)
+                for (task,_),native in list(self.native_sessions.items()):
+                    active=[self.execution.status(task,r['plan']) for r in self.execution.runs.values() if r['task']==task]
+                    if not any(r['status']=='RUNNING' for r in active):
+                        await asyncio.to_thread(native.close)
         app.router.lifespan_context=lifespan
 
     def setup_development(self):

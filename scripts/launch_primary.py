@@ -140,10 +140,13 @@ def main():
                 headers={'authorization':'Bearer '+private['admin']},json={'owner':retained.get('owner')})
             ticket.raise_for_status()
             client.post(f'http://127.0.0.1:{PORT}/api/ui/authorize',json={'ticket':ticket.json()['ticket']}).raise_for_status()
-            if retained.get('task'):
-                task_response=client.get(f'http://127.0.0.1:{PORT}/api/ui/tasks/'+retained['task'])
-                task_response.raise_for_status();projection=task_response.json()
-                if projection['binding']['model_id']!=retained['selected_model']:raise RuntimeError('PRIMARY_TASK_MODEL_MISMATCH')
+            bootstrap=client.get(f'http://127.0.0.1:{PORT}/api/ui/bootstrap')
+            bootstrap.raise_for_status()
+            if bootstrap.json().get('api_contract_version')!=1:
+                raise RuntimeError('PRIMARY_API_VERSION_MISMATCH_RELEASE_REQUIRED')
+            live_code=read(WORK/'runtime-identity.json')['code_sha256']
+            if bootstrap.json()['route'].get('ui_code_sha256')!=live_code:
+                raise RuntimeError('PRIMARY_LIVE_BUILD_MISMATCH_RELEASE_REQUIRED')
             if not args.no_browser:
                 # The launch ticket is local and short lived; it is never logged.
                 retained = read(WORK / 'migration.json') if (WORK / 'migration.json').exists() else {}
@@ -151,8 +154,7 @@ def main():
                                     headers={'authorization': 'Bearer ' + private['admin']},
                                     json={'owner': retained.get('owner')})
                 ticket.raise_for_status()
-                query = '?task=' + retained['task'] if retained.get('task') else ''
-                webbrowser.open(f'http://127.0.0.1:{PORT}/' + query + '#access=' + ticket.json()['ticket'])
+                webbrowser.open(f'http://127.0.0.1:{PORT}/?fresh=1#access=' + ticket.json()['ticket'])
         print(json.dumps({'url': f'http://127.0.0.1:{PORT}/', 'web_pid': record['web']['pid'],
                           'worker_pid': worker['pid'], 'source': str(ROOT),
                           'solver_started': False, 'model_called': False}))
