@@ -34,3 +34,11 @@ test('explicit stable message ID is preserved on a caller retry',async()=>{
   globalThis.fetch=(async(_path:any,options:any)=>{bodies.push(JSON.parse(options.body));return {ok:true,json:async()=>({accepted:true})} as Response}) as typeof fetch;
   try{await sendMessage('OFFLINE_TEST','same','p1-message-idempotent');await sendMessage('OFFLINE_TEST','same','p1-message-idempotent');assert.deepEqual(bodies[0],bodies[1])}finally{globalThis.fetch=previous}
 });
+
+test('SSE failure closes stream and explicitly backfills after last delivered cursor using GET only',async()=>{
+ const prior={fetch:globalThis.fetch,source:(globalThis as any).EventSource,window:(globalThis as any).window};let source:any,reconnect:Function=()=>{};const paths:string[]=[],ids:number[]=[];
+ globalThis.fetch=(async(path:any,options:any)=>{assert.equal(options?.method,undefined);paths.push(path);return {ok:true,json:async()=>({events:[{id:paths.length===1?5:6,kind:'task.created',payload:{},created_at:'2026-01-01'}]})} as Response}) as typeof fetch;
+ class Events {handlers:Record<string,Function>={};closed=false;constructor(){source=this}addEventListener(name:string,fn:Function){this.handlers[name]=fn}close(){this.closed=true}}
+ (globalThis as any).EventSource=Events;(globalThis as any).window={setTimeout:(fn:Function)=>{reconnect=fn;return 1}};
+ try{const close=connectEvents('TEST',rows=>ids.push(...rows.map(r=>r.id)),()=>{});await new Promise(r=>setTimeout(r,0));const first=source;first.onerror();assert.equal(first.closed,true);reconnect();await new Promise(r=>setTimeout(r,0));assert.match(paths[1],/after=5$/);assert.deepEqual(ids,[5,6]);close()}finally{globalThis.fetch=prior.fetch;(globalThis as any).EventSource=prior.source;(globalThis as any).window=prior.window}
+});

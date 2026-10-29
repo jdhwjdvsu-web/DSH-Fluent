@@ -23,6 +23,6 @@ export function ModelGoal({models,selected,setSelected,goal,setGoal,create,loadM
       <div className="hrow"><Tag>{model.connection} / {model.loaded?'LOADED':'NOT_LOADED'}</Tag><Tag>{model.native_evidence}</Tag><Tag>遵守计算预算与 Gate</Tag></div></div>
     </section>}
     {resourcePanel}
-    {!!tasks.length&&<section className="card below"><div className="cardhead"><strong>最近真实任务</strong><Tag>{tasks.length} 个</Tag></div><div className="task-list">{tasks.slice(0,6).map(t=><button key={t.task_id} onClick={()=>resume(t.task_id)}><b>{t.model.name}</b><span>{t.goal}</span><code>{short(t.task_id)}</code></button>)}</div></section>}
+    {!!tasks.length&&<details className="card below"><summary className="cardhead"><strong>历史任务</strong><Tag>{tasks.length} 个 · 展开查看</Tag></summary><div className="task-list">{tasks.slice(0,6).map(t=><button key={t.task_id} onClick={()=>resume(t.task_id)}><b>{t.model?.name||t.model_id||'模型信息待恢复'}</b><span>{t.goal}</span><code>{short(t.task_id)}</code></button>)}</div></details>}
   </div>
 }

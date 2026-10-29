@@ -5,7 +5,8 @@ export type DraftContent = {summary:string;mode?:string;physical_facts?:string[]
 export type Draft = {version:number;sha:string;payload:{content:DraftContent;evidence_event_ids:number[];trust:string;native_readback:string;formal_frozen_prior:boolean}};
 export type Review = {id:string;stage:Stage;draft_sha:string;decision:string;feedback:string;created_at?:string};
 export type EventRow = {id:number;kind:string;payload:any;created_at:string};
-export type Projection = {capability?:{native:any;execution_plans:any[];execution_runs:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;status:string}>;messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
+export type Projection = {activity?:AgentActivity;capability?:{native:any;execution_plans:any[];execution_runs:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;status:string;review?:Review}>;messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
+export type AgentActivity = {state:string;since?:string;last_activity_at?:string;server_time?:string;received_at?:number;connection?:string;recovery?:string|null;job_state?:string;error?:{code:string;retryable:boolean}|null;tool_name?:string;detail?:string;elapsed_seconds?:number;stale?:boolean};
 export type History = {jobs:any[];comparison:any;source:string;current_task_jobs:number};
 
 let human='';
@@ -41,9 +42,11 @@ export async function api<T=any>(path:string, init:RequestInit={}):Promise<T>{
   const headers=new Headers(init.headers); if(init.body && typeof init.body==='string')headers.set('content-type','application/json');
   if(init.method && init.method!=='GET')headers.set('x-ui-human-control',human);
   let response:Response;
-  try{response=await fetch(path,{...init,headers,credentials:'same-origin'})}
-  catch{throw new Error('无法连接研发服务，或文件读取/网络传输中断。请确认 18838 服务仍在运行，然后重新选择文件。')}
-  const data=await response.json().catch(()=>({code:'INVALID_RESPONSE'}));
+  const timeout=AbortSignal.timeout(init.body instanceof Blob?180000:init.method==='POST'?45000:15000);
+  const signal=init.signal?AbortSignal.any([init.signal,timeout]):timeout;
+  try{response=await fetch(path,{...init,signal,headers,credentials:'same-origin'})}
+  catch{throw new Error('连接中断，正在核对服务端状态。已启动的计算由 Worker 独立运行，请勿重复提交。')}
+  const data=await response.json().catch(()=>{throw new ApiError(502,'INVALID_RESPONSE')});
   if(!response.ok)throw new ApiError(response.status,typeof data.detail==='string'?data.detail:data.code||JSON.stringify(data.detail)||'INVALID_RESPONSE');
   return data;
 }
@@ -70,8 +73,8 @@ export function connectEvents(task:string,onRows:(rows:EventRow[])=>void,onConne
       if(closed)return;
       source=new EventSource('/api/agent-v1/tasks/'+task+'/stream?after='+cursor);
       source.addEventListener('agent',e=>{if(!closed)deliver([JSON.parse((e as MessageEvent).data)])});
-      source.onopen=()=>onConnection('实时事件已连接');
-      source.onerror=()=>onConnection('连接中断 · 自动补齐事件');
+      source.onopen=()=>{if(!closed)onConnection('实时事件已连接')};
+      source.onerror=()=>{source?.close();if(!closed){onConnection('连接中断 · 自动补齐事件');timer=window.setTimeout(open,2000)}};
     }catch{if(!closed){onConnection('连接失败 · 等待重连');timer=window.setTimeout(open,2000)}}
   }
   void open();
@@ -98,6 +101,7 @@ export function observable(e:EventRow){
     return {title:p.type,detail:p.type==='turn/end'?JSON.stringify(p.data?.reason||{}):'DSH 原生运行事件',failed:p.data?.reason?.kind==='error'};
   }
   if(e.kind==='tool.call')return {title:'调用 '+p.name,detail:JSON.stringify(p.arguments),failed:false};
+  if(e.kind==='tool.result'&&(p.pending||p.data?.pending||p.code==='OPERATION_PENDING'))return {title:'正在核对 '+p.tool,detail:JSON.stringify(p),failed:false};
   if(e.kind==='tool.result')return {title:(p.ok?'完成 ':'失败 ')+p.tool,detail:JSON.stringify(p.ok?{source:p.source,data:p.data}:p.error),failed:!p.ok};
   if(e.kind.startsWith('ui.')||['task.created','message.failed','RUNTIME_LOST','RUNTIME_CLOSED','STOP_REQUESTED','plan.proposed','bridge.idle','bridge.ready','bridge.native.approval_pending','bridge.native.approval_closed','bridge.native.question_pending','bridge.native.question_closed'].includes(e.kind))
     return {title:e.kind,detail:JSON.stringify(p),failed:['message.failed','RUNTIME_LOST'].includes(e.kind)};

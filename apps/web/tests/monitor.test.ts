@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {downsample,mergePoints,seriesFor,type MonitorPoint} from '../src/monitor.ts';
+const point=(id:number,extra:Partial<MonitorPoint>={}):MonitorPoint=>({id,job_id:'fixture-only',iteration:id,residuals:{energy:id===0?0:1/id},temperatures:{temperature:{value:0,unit:'K'}},gate:null,observed_at:null,elapsed_seconds:null,source:'TEST_ONLY',...extra});
+test('history replay deduplicates immutable sample IDs and preserves source identity',()=>{const result=mergePoints([point(2),point(1)],[point(2),point(3)]);assert.deepEqual(result.map(p=>p.id),[1,2,3]);assert.ok(result.every(p=>p.source==='TEST_ONLY'))});
+test('missing samples and invalid log residuals remain gaps, real zero temperature is retained',()=>{assert.equal(seriesFor([point(0)],'residuals','energy')[0].y,null);assert.equal(seriesFor([point(1)],'temperatures','temperature')[0].y,0);assert.equal(seriesFor([point(1)],'temperatures','missing')[0].y,null)});
+test('large curve keeps endpoints, extrema and gaps without inventing averages',()=>{const samples=Array.from({length:10000},(_,i)=>({x:i,y:i===300?1000:i===301?-1000:i===400?null:Math.sin(i),point:point(i)}));const result=downsample(samples,700);assert.ok(result.length<=700);assert.equal(result[0],samples[0]);assert.equal(result.at(-1),samples.at(-1));assert.ok(result.some(p=>p.y===1000));assert.ok(result.some(p=>p.y===-1000));assert.ok(result.some(p=>p.y===null));assert.ok(result.every(p=>samples.includes(p)))});

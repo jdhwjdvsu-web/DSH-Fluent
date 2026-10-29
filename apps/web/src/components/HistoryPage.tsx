@@ -1,5 +1,6 @@
 import type {History,Projection} from '../api';
 import {Tag} from './shared';
+import {RunMonitor} from './RunMonitor';
 
 function angles(parameters:Record<string,number>={}){
  const groups:Record<string,Record<string,number>>={};
@@ -22,7 +23,8 @@ function evidence(run:any){
 
 export function HistoryPage({state,history,results}:{state?:Projection|null;history:History|null;results:boolean}){
  const runs=state?.capability?.execution_runs||[];
- return <div className="main-inner"><h1 className="page-title">{results?'结果与真实证据':'运行监控'}</h1><p>{state?`当前 Task ${state.task.id} · ${state.binding.model.name}`:'请先在模型页面建立研究任务。'}</p>
+ return <div className="main-inner"><div className="page-heading"><div><div className="eyebrow">{results?'RESULTS & EVIDENCE':'LIVE SIMULATION'}</div><h1 className="page-title">{results?'结果与真实证据':'运行监控'}</h1><p className="page-subtitle">{state?`${state.binding.model.name} · 当前任务的真实计算记录`:'请先在模型页面建立研究任务。'}</p></div><Tag>{state?'Task '+state.task.id.slice(-8):'未选择任务'}</Tag></div>
+ {!results&&<RunMonitor key={state?.task.id||'empty'} task={state?.task.id}/>}
  {!runs.length&&<div className="note">当前任务尚未提交计算。三次科研审批完成后自动开始；历史结果不会作为本任务的新结果。</div>}
  {runs.map((run:any)=>{const summary=run.result?.summary,proof=summary?.verification;return <section className="card below" key={run.plan}>
   <div className="cardhead"><strong>计划 {run.plan}</strong><Tag>{run.status}</Tag></div><div className="cardbody">

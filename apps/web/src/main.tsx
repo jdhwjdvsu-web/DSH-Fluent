@@ -1,10 +1,14 @@
 import {DevelopmentPanel} from './components/DevelopmentPanel';
+import {ActivityStatus} from './components/ActivityStatus';
+import {NativeRuntime} from './components/NativeRuntime';
+import {SourceChanges} from './components/SourceChanges';
 import {DemoReplay} from './components/DemoReplay';
 import {useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api,post,bootstrap,sendMessage,connectEvents,uid,type Model,type ResourceKind,type Projection,type Stage,type EventRow,type History} from './api';
+import {api,ApiError,post,bootstrap,sendMessage,connectEvents,uid,type Model,type ResourceKind,type Projection,type Stage,type EventRow,type History} from './api';
 import './prototype.css';
 import './workbench.css';
+import './stability.css';
 
 import {Sidebar} from './components/Sidebar';
 import {ModelGoal} from './components/ModelGoal';
@@ -14,29 +18,48 @@ import {ReviewPanel} from './components/ReviewPanel';
 import {HistoryPage} from './components/HistoryPage';
 import {stages,names,Icon,Tag,KV,Section} from './components/shared';
 function App(){
-  const [page,setPage]=useState('model'),[stage,setStage]=useState<Stage>('prior'),[models,setModels]=useState<Model[]>([]),[selected,setSelected]=useState(''),[goal,setGoal]=useState(''),[tasks,setTasks]=useState<any[]>([]),[state,setState]=useState<Projection|null>(null),[events,setEvents]=useState<EventRow[]>([]),[connection,setConnection]=useState('未连接'),[history,setHistory]=useState<History|null>(null),[config,setConfig]=useState<any>(null),[error,setError]=useState(''),[pending,setPending]=useState(false),[feedback,setFeedback]=useState<Record<Stage,string>>({prior:'',mapping:'',execution:''}),[rightOpen,setRightOpen]=useState(true),[notice,setNotice]=useState(''),[uploading,setUploading]=useState('');
+  const [page,setPage]=useState('model'),[stage,setStage]=useState<Stage>('prior'),[models,setModels]=useState<Model[]>([]),[selected,setSelected]=useState(''),[goal,setGoal]=useState(''),[tasks,setTasks]=useState<any[]>([]),[state,setState]=useState<Projection|null>(null),[events,setEvents]=useState<EventRow[]>([]),[connection,setConnection]=useState('未连接'),[history,setHistory]=useState<History|null>(null),[config,setConfig]=useState<any>(null),[error,setError]=useState(''),[pending,setPending]=useState(false),[feedback,setFeedback]=useState<Record<Stage,string>>({prior:'',mapping:'',execution:''}),[rightOpen,setRightOpen]=useState(()=>window.innerWidth>800),[notice,setNotice]=useState(''),[uploading,setUploading]=useState('');
+  const [reconciling,setReconciling]=useState(''),[syncError,setSyncError]=useState('');
+  const inFlight=useRef(new Map<string,Promise<Projection>>());
   const [loadRevision,setLoadRevision]=useState(0);
   const taskId=state?.task.id;const lastTask=useRef<string|null>(null);
-  const clearContext=()=>{lastTask.current=null;setState(null);setEvents([]);setConnection('未连接');setStage('prior');setFeedback({prior:'',mapping:'',execution:''});setGoal('');setError('');setNotice('');localStorage.removeItem('dsh-ui-v05-task');const u=new URL(location.href);u.searchParams.delete('task');window.history.replaceState(null,'',u)};
+  const clearContext=()=>{lastTask.current=null;setState(null);setReconciling('');setSyncError('');setEvents([]);setConnection('未连接');setStage('prior');setFeedback({prior:'',mapping:'',execution:''});setGoal('');setError('');setNotice('');localStorage.removeItem('dsh-ui-v05-task');const u=new URL(location.href);u.searchParams.delete('task');window.history.replaceState(null,'',u)};
   const selectModel=(id:string)=>{if(id!==selected)clearContext();setSelected(id);localStorage.setItem('dsh-ui-v05-model',id)};
   const updateModel=(model:Model)=>{setModels(old=>old.some(m=>m.model_id===model.model_id)?old.map(m=>m.model_id===model.model_id?model:m):[model,...old]);setState(old=>old?.binding.model_id===model.model_id?{...old,model_resources:model}:old)};
   const activeModel=page==='model'?models.find(m=>m.model_id===selected):state?.model_resources||models.find(m=>m.model_id===state?.binding.model_id);
   const chatState=page==='model'&&state?.binding.model_id!==selected?null:state;
   const resourcePanel=config?.development?<DevelopmentPanel key={(chatState?.task.id||selected)+'-'+loadRevision} task={chatState?.task.id} model={activeModel} onModel={updateModel}/>:null;
-  const busy=pending||!!state?.messages.some(m=>['queued','enqueued','running'].includes(m.status));
-  const guard=async(fn:()=>Promise<void>)=>{setError('');setPending(true);try{await fn()}catch(e){setError(e instanceof Error?e.message:'操作失败')}finally{setPending(false)}};
-  const refresh=async(id:string)=>{const s=await api<Projection>('/api/ui/tasks/'+id);if(lastTask.current===id)setState(s);return s};
-  async function resume(id:string){await guard(async()=>{lastTask.current=id;const s=await refresh(id);setStage(s.stages.prior.status!=='REVIEWED'?'prior':s.stages.mapping.status!=='REVIEWED'?'mapping':'execution');setSelected(s.binding.model_id);localStorage.setItem('dsh-ui-v05-model',s.binding.model_id);setGoal(s.binding.goal);setPage('agent');localStorage.setItem('dsh-ui-v05-task',id);historyReplace(id)})}
-  function historyReplace(id:string){const u=new URL(location.href);u.searchParams.set('task',id);window.history.replaceState(null,'',u)}
-  useEffect(()=>{void guard(async()=>{const b=await bootstrap();setConfig(b);const [m,t,h]=await Promise.all([api('/api/ui/models'),api('/api/ui/tasks'),api<History>('/api/ui/history')]);setModels(m.models);const saved=localStorage.getItem('dsh-ui-v05-model');setSelected(m.models.some((x:Model)=>x.model_id===saved)?saved!:m.models[0]?.model_id||'');setTasks(t.tasks);setHistory(h);const id=new URL(location.href).searchParams.get('task')||localStorage.getItem('dsh-ui-v05-task');if(id&&t.tasks.some((x:any)=>x.task_id===id)){await resume(id)}else if(id){localStorage.removeItem('dsh-ui-v05-task');const u=new URL(location.href);u.searchParams.delete('task');window.history.replaceState(null,'',u)}})},[]);
-  useEffect(()=>{if(!taskId)return;setEvents([]);lastTask.current=taskId;let active=true;const close=connectEvents(taskId,rows=>{if(!active)return;setEvents(old=>{const map=new Map(old.map(r=>[r.id,r]));for(const r of rows)map.set(r.id,r);return [...map.values()].sort((a,b)=>a.id-b.id)});void refresh(taskId).catch(e=>setError(e.message))},setConnection);return()=>{active=false;close()}},[taskId]);
-  useEffect(()=>{if(!taskId)return;const id=setInterval(()=>{void refresh(taskId).catch(e=>setError(e.message))},1600);return()=>clearInterval(id)},[taskId,busy]);
-  const send=async(text:string)=>{if(!taskId)throw Error('请先创建任务');setError('');try{await sendMessage(taskId,text);await refresh(taskId)}catch(e){setError((e as Error).message);throw e}};
-  const resetSelected=async()=>{if(!selected)throw Error('请先选择模型');await post('/api/ui/models/'+selected+'/reset-tasks');clearContext();setTasks((await api('/api/ui/tasks')).tasks);setModels((await api('/api/ui/models')).models);setLoadRevision(v=>v+1)};
-  const newTask=()=>guard(async()=>{await resetSelected();setPage('model');setNotice('此模型的旧任务与对话已清除。请填写新的研究目标。')});
+  const busy=pending||!!reconciling||!!state?.messages.some(m=>['queued','enqueued','running'].includes(m.status));
+  const guard=async(fn:()=>Promise<void>)=>{setError('');setPending(true);try{await fn()}catch(e){if(e instanceof ApiError||!sessionStorage.getItem('dsh-receipt-'+lastTask.current))setError(e instanceof Error?e.message:'操作失败')}finally{setPending(false)}};
+  const refresh=(id:string):Promise<Projection>=>{
+    const existing=inFlight.current.get(id);if(existing)return existing;
+    const request=api<Projection>('/api/ui/tasks/'+id).then(s=>{if(lastTask.current===id){
+      if(s.activity)s.activity={...s.activity,received_at:Date.now()};setState(s);setSyncError('');
+      const raw=sessionStorage.getItem('dsh-receipt-'+id);if(raw){const p=JSON.parse(raw);const done=p.kind==='message'?s.messages.some(m=>m.id===p.id):s.stages[p.stage as Stage].review?.id===p.id;
+        if(done){sessionStorage.removeItem('dsh-receipt-'+id);setReconciling('');setError('');setNotice('已核对：服务端已记录操作。')}else setReconciling('正在核对 · 操作回执尚未确认，请勿重复提交');}
+    }return s}).catch(e=>{if(lastTask.current===id)setSyncError('连接中断 · 正在恢复任务状态，保留最近一次记录');throw e}).finally(()=>inFlight.current.delete(id));
+    inFlight.current.set(id,request);return request;
+  };
+  async function resume(id:string){await guard(async()=>{lastTask.current=id;setEvents([]);setReconciling('');const s=await refresh(id);setStage(s.stages.prior.status!=='REVIEWED'?'prior':s.stages.mapping.status!=='REVIEWED'?'mapping':'execution');setSelected(s.binding.model_id);localStorage.setItem('dsh-ui-v05-model',s.binding.model_id);setGoal(s.binding.goal);setPage('agent');localStorage.setItem('dsh-ui-v05-task',id);historyReplace(id)})}
+  function historyReplace(id:string){const u=new URL(location.href);u.searchParams.delete('fresh');u.searchParams.set('task',id);window.history.replaceState(null,'',u)}
+  useEffect(()=>{let cancelled=false,timer:ReturnType<typeof setTimeout>;
+    async function initialize(){setPending(true);try{const b=await bootstrap();setConfig(b);const [m,t,h]=await Promise.all([api('/api/ui/models'),api('/api/ui/tasks'),api<History>('/api/ui/history')]);setModels(m.models);const saved=localStorage.getItem('dsh-ui-v05-model');setSelected(m.models.some((x:Model)=>x.model_id===saved)?saved!:m.models[0]?.model_id||'');setTasks(t.tasks);setHistory(h);const params=new URL(location.href).searchParams;const id=params.has('fresh')?null:params.get('task');if(id&&t.tasks.some((x:any)=>x.task_id===id)){await refresh(id);await resume(id)}else if(id){localStorage.removeItem('dsh-ui-v05-task');const u=new URL(location.href);u.searchParams.delete('task');window.history.replaceState(null,'',u)};if(!cancelled){setSyncError('');setError('')}}catch(e){if(!cancelled){setSyncError('正在恢复连接 · 尚未取得服务端任务记录');setError(e instanceof ApiError?e.message:'');timer=setTimeout(initialize,3000)}}finally{if(!cancelled)setPending(false)}}
+    void initialize();return()=>{cancelled=true;clearTimeout(timer)};
+  },[]);
+  useEffect(()=>{if(!taskId)return;setEvents([]);lastTask.current=taskId;let active=true;const close=connectEvents(taskId,rows=>{if(!active)return;setEvents(old=>{const map=new Map(old.map(r=>[r.id,r]));for(const r of rows)map.set(r.id,r);return [...map.values()].sort((a,b)=>a.id-b.id)});void refresh(taskId).catch(()=>{})},setConnection);return()=>{active=false;close()}},[taskId]);
+  useEffect(()=>{if(!taskId)return;const id=setInterval(()=>{void refresh(taskId).catch(()=>{})},1600);return()=>clearInterval(id)},[taskId]);
+  async function mutateTracked(id:string,record:any,action:()=>Promise<any>){
+    const key='dsh-receipt-'+id;if(sessionStorage.getItem(key))throw Error('正在核对上次操作，请等待服务端回执。');
+    sessionStorage.setItem(key,JSON.stringify(record));setReconciling('正在提交 · 等待服务端回执');
+    try{await action();sessionStorage.removeItem(key);if(lastTask.current===id)setReconciling('');await refresh(id)}catch(e){
+      if(e instanceof ApiError&&e.status>=400&&e.status<500&&e.status!==408&&!e.code.includes('UNCERTAIN')){sessionStorage.removeItem(key);setReconciling('');throw e}
+      if(lastTask.current===id)setReconciling('正在核对 · 请求响应中断，尚不能确定操作结果');void refresh(id).catch(()=>{});throw e;
+    }
+  }
+  const send=async(text:string)=>{if(!taskId)throw Error('请先创建任务');setError('');const id='p1-message-'+uid();try{await mutateTracked(taskId,{kind:'message',id,text},()=>sendMessage(taskId,text,id))}catch(e){if(e instanceof ApiError)setError(e.message);throw e}};
+  const newTask=()=>{clearContext();setPage('model');setNotice('已打开空白任务。历史任务和正在运行的计算已保留。')};
   const createTask=async(text:string)=>{
     if(!selected)throw Error('请先选择或导入 Fluent Case。');
-    await resetSelected();
     const r=await post('/api/ui/tasks',{request_id:uid(),model_id:selected,goal:text});
     lastTask.current=r.task.id;setEvents([]);
     const projection=await api<Projection>('/api/ui/tasks/'+r.task.id);setState(projection);
@@ -48,7 +71,7 @@ function App(){
     let id=taskId;
     if(id&&state?.binding.model_id===selected&&!state.messages.length&&!state.stages.prior.draft){await post('/api/ui/tasks/'+id+'/goal',{goal:text})}
     else{id=await createTask(text)}
-    setGoal(text);setPage('agent');await sendMessage(id!,text);await refresh(id!);
+    setGoal(text);setPage('agent');const messageId='p1-message-'+uid();await mutateTracked(id!,{kind:'message',id:messageId,text},()=>sendMessage(id!,text,messageId));
   }catch(e){setError((e as Error).message);throw e}finally{setPending(false)}};
   const create=()=>{void startChat(goal).catch(()=>{})};
   const loadModel=()=>guard(async()=>{
@@ -62,8 +85,8 @@ function App(){
     setNotice('Fluent 已连接实验副本，可继续读取与分析。');setLoadRevision(v=>v+1);
   });
   const startResearch=()=>{if(goal.trim())void startChat(goal).catch(()=>{});else void loadModel()};
-  const review=async(which:Stage,decision:'accept'|'revise',text:string)=>{await guard(async()=>{if(!taskId)throw Error('任务不存在');const draft=state!.stages[which].draft;if(!draft)throw Error('方案尚未就绪');await post('/api/ui/tasks/'+taskId+'/reviews/'+which,{request_id:uid(),draft_sha:draft.sha,decision,feedback:text});await refresh(taskId)})};
-  useEffect(()=>{if(!state)return;const awaiting=stages.find(s=>state.stages[s].status==='AWAITING_REVIEW');if(awaiting)setStage(awaiting)},[state?.stages.prior.draft?.sha,state?.stages.mapping.draft?.sha,state?.stages.execution.draft?.sha]);
+  const review=async(which:Stage,decision:'accept'|'revise',text:string)=>{await guard(async()=>{if(!taskId)throw Error('任务不存在');const draft=state!.stages[which].draft;if(!draft)throw Error('方案尚未就绪');const requestId=uid();await mutateTracked(taskId,{kind:'review',id:requestId,stage:which,draft_sha:draft.sha},()=>post('/api/ui/tasks/'+taskId+'/reviews/'+which,{request_id:requestId,draft_sha:draft.sha,decision,feedback:text}))})};
+  useEffect(()=>{if(!state)return;const awaiting=stages.find(s=>state.stages[s].status==='AWAITING_REVIEW');if(awaiting)setStage(awaiting)},[state?.stages.prior.status,state?.stages.mapping.status,state?.stages.execution.status,state?.stages.prior.draft?.sha,state?.stages.mapping.draft?.sha,state?.stages.execution.draft?.sha]);
   const importFile=(file:File,kind:ResourceKind,attach?:string)=>guard(async()=>{
     setNotice('');const suffix={case:'.cas.h5',data:'.dat.h5',input:'.txt',combustion_table:'.pdf'}[kind];
     if(!file.name.toLowerCase().endsWith(suffix))throw Error(`选择的文件 ${file.name} 与入口不符：此入口只接受 ${suffix}。Case、Data 和 input.txt 请分别导入。`);
@@ -79,11 +102,14 @@ function App(){
     }finally{setUploading('')}
   });
   function nav(s:string){if(s==='agent'&&!state){setError('请先选择模型并创建真实任务');setPage('model')}else setPage(s)}
-  return <div className={rightOpen?'workbench':'workbench hide-right'}><div className="app" id="app"><Sidebar page={page} setPage={nav} taskCount={tasks.length}/><header className="top"><div className="breadcrumb">工作空间 <span>／</span><b>{page==='model'?'模型与研究目标':page==='agent'?'Agent 工作台':page==='monitor'?'运行监控':page==='results'?'结果与证据':'能力与证据'}</b></div><div className="topright"><span className="topstatus"><i/>{config?.credential_available?'在线模型已配置':'在线模型待配置'} · 科研平台</span><button className="squarebtn" aria-label="全屏显示" onClick={()=>guard(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await document.getElementById('app')!.requestFullscreen()})}><Icon name="full"/></button><button className="squarebtn" aria-label="切换审阅面板" onClick={()=>setRightOpen(!rightOpen)}><Icon name="panel"/></button><button className="btn dark sm" disabled={pending} onClick={newTask}>＋ 新建任务</button></div></header><main className={'main '+(page==='agent'?'chat-main':'')}>
+  return <div className={rightOpen?'workbench':'workbench hide-right'}><div className="app" id="app"><Sidebar page={page} setPage={nav} taskCount={tasks.length}/><header className="top"><div className="breadcrumb">工作空间 <span>／</span><b>{page==='model'?'模型与研究目标':page==='agent'?'Agent 工作台':page==='monitor'?'运行监控':page==='results'?'结果与证据':'能力与证据'}</b></div><div className="topright"><span className="topstatus"><i/>{config?.credential_available?'在线模型已配置':'在线模型待配置'} · 科研平台</span><button className="squarebtn" aria-label="全屏显示" onClick={()=>guard(async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await document.getElementById('app')!.requestFullscreen()})}><Icon name="full"/></button><button className="squarebtn" aria-label="切换审阅面板" onClick={()=>setRightOpen(!rightOpen)}><Icon name="panel"/></button><button className="btn dark sm" aria-label="新建任务" disabled={pending} onClick={newTask}>＋ 新建任务</button></div></header><main className={'main '+(page==='agent'?'chat-main':'')}>
     {config?.offline_fixture&&<div className="note" role="status">离线 Fixture 研发实例：工具调用为机械集成测试；未调用真实模型或 Fluent。</div>}{error&&<div className="error-banner" role="alert">{error}<button onClick={()=>setError('')} aria-label="关闭提示">×</button></div>}
     {(notice||uploading)&&<div className="notice-banner" role="status">{uploading||notice}</div>}
+    {(syncError||reconciling)&&<div className="sync-banner" role="status">{reconciling||syncError}<button className="btn sm" onClick={()=>taskId&&void refresh(taskId).catch(()=>{})}>核对状态</button></div>}
 
-    {page==='model'?<ModelGoal models={models} selected={selected} setSelected={selectModel} goal={goal} setGoal={setGoal} create={create} loadModel={loadModel} startResearch={startResearch} busy={pending} onImport={importFile} tasks={tasks} resume={id=>void resume(id)} development={config?.development} resourcePanel={resourcePanel}/>:page==='agent'&&state?<>{resourcePanel}<AgentChat state={state} stage={stage} setStage={setStage} events={events} connection={connection} send={send} busy={busy} onReview={review}/></>:page==='monitor'||page==='results'?<HistoryPage state={state} history={history} results={page==='results'}/>:<div className="main-inner"><h1 className="page-title">能力与证据索引</h1><Section title="真实运行边界"><KV label="Profile" value={config?.route.effective_profile}/><KV label="DSH 固定提交" value={config?.route.commit}/><KV label="代码身份" value={config?.route.ui_code_sha256}/><KV label="上下文" value={config?.native_compaction}/><KV label="Cloudyz 容量" value={config?.context_capacity}/><KV label="输出计量" value={config?.output_meter}/><KV label="P2.6" value={config?.P26}/><KV label="生产" value={config?.production}/></Section><div className="note below">P3/P4 隔离开发工具链继续保留。计算使用独立实验副本并保留原生验证与预算。</div></div>}
-  </main><aside aria-label="三阶段审阅面板" className={'right '+(rightOpen?'open':'')}>{state?<ReviewPanel key={state.task.id+stage+state.stages[stage].draft?.sha} state={state} stage={stage} onReview={review} busy={busy}/>:<><div className="right-head"><strong>研究方案与执行证据</strong></div><div className="right-body"><p>选择模型并启动完整研发会话后，在中间与 DSH 对话；研究方案和执行证据在此显示。</p><p>DSH 自主调用 Fluent；计算遵守参数校验、Gate 和预算。</p></div></>}</aside></div></div>
+    {page==='model'?<ModelGoal models={models} selected={selected} setSelected={selectModel} goal={goal} setGoal={setGoal} create={create} loadModel={loadModel} startResearch={startResearch} busy={pending} onImport={importFile} tasks={tasks} resume={id=>void resume(id)} development={config?.development} resourcePanel={resourcePanel}/>:page==='results'?<HistoryPage state={state} history={history} results={true}/>:page==='evidence'?<div className="main-inner"><h1 className="page-title">能力与证据索引</h1><Section title="真实运行边界"><KV label="Profile" value={config?.route.effective_profile}/><KV label="DSH 固定提交" value={config?.route.commit}/><KV label="代码身份" value={config?.route.ui_code_sha256}/><KV label="上下文" value={config?.native_compaction}/><KV label="Cloudyz 容量" value={config?.context_capacity}/><KV label="输出计量" value={config?.output_meter}/><KV label="P2.6" value={config?.P26}/><KV label="生产" value={config?.production}/></Section><div className="note below">P3/P4 隔离开发工具链继续保留。计算使用独立实验副本并保留原生验证与预算。</div></div>:null}
+  {state&&<div className="persistent-page agent-page" hidden={page!=='agent'}><AgentChat key={state.task.id} state={state} stage={stage} setStage={setStage} events={events} connection={syncError?'连接中断':connection} send={send} busy={busy} onReview={review}/></div>}<div className="persistent-page" hidden={page!=='monitor'}><HistoryPage key={taskId||'empty'} state={state} history={history} results={false}/></div>
+  </main><aside aria-label="三阶段审阅面板" className={'right '+(rightOpen?'open':'')}>{state?<><div className="status-sidebar"><div className="sidebar-heading"><span>任务状态</span><span className="tag">当前 Task</span></div><ActivityStatus activity={state.activity} connected={!syncError&&connection==='实时事件已连接'}/><dl className="status-facts"><div><dt>模型</dt><dd>{state.binding.model.name}</dd></div><div><dt>Fluent</dt><dd>{state.capability?.native?.connection||'尚未连接'}</dd></div><div><dt>浏览器连接</dt><dd>{syncError?'正在恢复':connection}</dd></div><div><dt>作业</dt><dd>{state.activity?.job_state||`${state.current_jobs.length} 个任务作业`}</dd></div></dl><details><summary>任务与模型身份</summary><p className="identity-text">{state.task.id}<br/>{state.task.session_id}<br/>Case {state.binding.model.case_sha256}</p></details></div><ReviewPanel key={state.task.id+stage+state.stages[stage].draft?.sha} state={state} stage={stage} onReview={review} busy={busy}/><details className="runtime-details"><summary>原生工具与研发记录</summary><NativeRuntime task={state.task.id} busy={busy}/><SourceChanges task={state.task.id}/></details></>:<><div className="right-head"><strong>研究方案与执行证据</strong></div><div className="right-body"><p>选择模型并启动完整研发会话后，在中间与 DSH 对话；研究方案和执行证据在此显示。</p><p>DSH 自主调用 Fluent；计算遵守参数校验、Gate 和预算。</p></div></>}</aside></div></div>
 }
 createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('demo')?<DemoReplay/>:<App/>);
+
