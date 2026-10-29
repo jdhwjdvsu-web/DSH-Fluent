@@ -63,6 +63,19 @@ def test_completed_domain_operation_reconciles_lost_final_receipt(dev):
     assert receipt['result']['source']['replayed'] is False
 
 
+def test_qualified_platform_release_can_reconnect_without_rewriting_native_route(dev,monkeypatch):
+    app,c,h=dev;task=create(c,h,upload(c,h).json()['model']['model_id']);controller=app.state.capability
+    original=app.state.store.task(task['id'])['route']
+    app.state.route['ui_code_sha256']='qualified-new-platform-code'
+    native=controller.native_for(task['id'])
+    monkeypatch.setattr(native,'connect',lambda *a,**kw:{'connection':'CONNECTED','task':kw['task'],'session':kw['session']})
+    result=controller.connect_native(task['id'],task['session_id'],controller.resources(task['id']))
+    assert result['connection']=='CONNECTED'
+    assert app.state.store.task(task['id'])['route']==original
+    app.state.route['model']='DIFFERENT_NATIVE_MODEL'
+    with pytest.raises(ValueError,match='HISTORICAL_TASK'):controller.connect_native(task['id'],task['session_id'],controller.resources(task['id']))
+
+
 def test_reference_pair_identity_cannot_silently_drop_scientific_gate(tmp_path):
     from dsh_simulation_agent.capability_unlock.model_execution import preset_for,validate_preset_solver
     case=tmp_path/'case.cas.h5';case.write_bytes(b'OFFLINE_CASE');data=tmp_path/'case.dat.h5';data.write_bytes(b'WRONG_DATA')
@@ -73,6 +86,7 @@ def test_reference_pair_identity_cannot_silently_drop_scientific_gate(tmp_path):
     actual={**expected,'iterations':1200,'iteration_extension_policy':None}
     validate_preset_solver(expected,actual)
     with pytest.raises(ValueError,match='OUTSIDE_QUALIFIED'):validate_preset_solver(expected,{**actual,'iterations':3000})
+    with pytest.raises(ValueError,match='OUTSIDE_QUALIFIED'):validate_preset_solver(expected,{**actual,'iterations':300})
     with pytest.raises(ValueError,match='residual_thresholds'):validate_preset_solver(expected,{**actual,'residual_thresholds':{'energy':1e-2}})
 
 

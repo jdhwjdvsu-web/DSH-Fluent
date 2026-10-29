@@ -31,14 +31,15 @@ def activity(app, task_id):
             if next_state=='failed':error={'code':reason.get('error',{}).get('code','AGENT_TURN_FAILED'),'retryable':False}
         elif typ=='bridge.idle':next_state='completed'
         elif typ=='message.failed':next_state='failed';error={'code':p.get('code','AGENT_TURN_FAILED'),'retryable':False}
+        elif typ=='ui.execution.diagnostic':next_state='failed';error={'code':p.get('code') or p.get('error','EXECUTION_DIAGNOSTIC'),'retryable':False};recovery=None
         elif typ=='RUNTIME_LOST':next_state='disconnected';recovery='RUNTIME_LOST'
         if next_state and next_state!=state:state=next_state;since=row['created_at']
-    if message and message['status']=='agent_idle':
-        state='completed' if state not in {'waiting','failed'} else state
+    if message and message['status']=='agent_idle' and state in {'idle','thinking','completed'}:state='completed'
     running=app.state.running.get(task_id)
     if running and not running.done() and state in {'idle','completed'}:state='thinking'
     elif not live and state in {'thinking','tool_running','recovering'}:state='disconnected';recovery='RUNTIME_LOST'
     controller=getattr(app.state,'capability',None)
+    if controller and task_id in controller.execution.recovering_tasks:state='recovering';recovery='APPROVED_PLAN_TECHNICAL_REFRESH'
     runs=[controller.execution.status(task_id,r['plan']) for r in controller.execution.runs.values() if r['task']==task_id] if controller else []
     job_state=next((j.get('worker_state',j.get('state')) for r in reversed(runs) for j in reversed(r.get('jobs',[]))),None)
     if job_state in {'CREATED','RUNNING'} and state in {'idle','completed'}:state='waiting'

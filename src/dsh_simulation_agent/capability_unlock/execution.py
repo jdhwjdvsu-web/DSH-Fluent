@@ -27,6 +27,7 @@ class ExecutionBroker:
         self.admissions = {}
         self.lock = threading.RLock()
         self.runs = {}
+        self.recovering_tasks=set()
         self.run_file = controller.workspace/'development-executions.json'
         if self.run_file.exists():
             self.runs = json.loads(self.run_file.read_text(encoding='utf-8'))
@@ -345,6 +346,7 @@ class ExecutionBroker:
             content=state['stages']['mapping']['draft']['payload']['content']
             if not content.get('plan_object'):continue
             session=c.app.state.store.task(task)['session_id']
+            self.recovering_tasks.add(task)
             try:
                 # Reject a missing/mismatched paired Data before opening a solver;
                 # a Case-only predecessor cannot borrow another Task's Data.
@@ -363,6 +365,7 @@ class ExecutionBroker:
             except Exception as exc:
                 c.app.state.store.event(task,'ui.execution.diagnostic',{'code':'APPROVED_PLAN_RECOVERY_FAILED','error':str(exc)[:300],
                     'human_review_preserved':True,'automatic_retry':False})
+            finally:self.recovering_tasks.discard(task)
 
     def results(self,task,plan_id):
         value=self.status(task,plan_id)

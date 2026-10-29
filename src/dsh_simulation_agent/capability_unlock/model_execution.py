@@ -90,7 +90,7 @@ def validate_preset_solver(expected,actual):
     if actual.get('iterations')!=expected.get('iterations'):
         count=actual.get('iterations');maximum=(reference or {}).get('maximum_iterations',expected['iterations'])
         window=(expected.get('thermal_guard') or {}).get('window',0)
-        if extension is not None or type(count) is not int or not window<count<=maximum:
+        if extension is not None or type(count) is not int or not window<count<=maximum or count<expected['iterations']:
             raise ValueError('SCIENTIFIC_PRESET_ITERATIONS_OUTSIDE_QUALIFIED_BUDGET')
 
 

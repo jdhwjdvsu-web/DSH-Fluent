@@ -71,7 +71,8 @@ class Controller:
     def connect_native(self,task,session,bound,seconds=600):
         from .resources import NativeResourceConflict
         native=self.native_for(task,session)
-        if self.app.state.store.task(task)['route']!=self.app.state.route:
+        from ..api import route_matches
+        if not route_matches(self.app.state.store.task(task)['route'],self.app.state.route):
             from .resources import BeforeMutationError
             raise BeforeMutationError('HISTORICAL_TASK_USE_CURRENT_MODEL_TASK')
         with self.connection_lock:
