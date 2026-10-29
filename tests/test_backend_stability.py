@@ -184,23 +184,35 @@ def test_task_activity_monitor_replay_report_and_other_owner_denied(dev,tmp_path
     jobs_root=tmp_path/'jobs';atomic_json(fake_root.parent/'runtime-assets.json',{'primary_jobs_root':str(jobs_root)})
     monkeypatch.setattr(controller,'root',fake_root)
     raw=job_spec();store=JobStore(jobs_root);document,_=store.create_or_get(JobSpec.from_dict(raw));jid=document['job_id']
-    result={'iterations_actual':2,'reports':{'heater':{'value':333.,'unit':'K'}},'residuals':{'values':{'energy':.01}}}
+    result={'iterations_actual':2,'reports':{'heater':{'value':333.,'unit':'K'}},'residuals':{'values':{'energy':.01}},
+            'temperature_history':[{'iteration':1,'temperatures':{}},{'iteration':2,'temperatures':{}}]}
     store.save_result(jid,result)
     folder=store.job_dir(jid)/'solver_stdout';folder.mkdir()
-    (folder/'native.log').write_text('iter continuity energy time/iter\n1 1e-2 1e-3 0:01\n2 1e-3 1e-4 0:01\n')
+    from dsh_fluent.codegen import RESULT_MARKER
+    (folder/'native.log').write_text('iter continuity energy time/iter\n1 1e-2 1e-3 0:01\n2 1e-3 1e-4 0:01\n'+
+        RESULT_MARKER+repr({'thermal_history_raw':[[{'heater':[330.,'K']}],[{'heater':[333.,'K']}]]})+'\n')
+    document['job_spec']['experiment_spec']={'solver':{'thermal_guard':{'temperature_reports':['heater']}}}
+    atomic_json(store.job_dir(jid)/'job.json',document)
     output=controller.workspace/'outputs'/'OFFLINE';ledger=output/'trial_ledger'/'campaign';ledger.mkdir(parents=True)
     atomic_json(ledger/'baseline.json',{'campaign_id':'campaign','trial_id':'baseline','job_id':jid,'state':'RUNNING','result':None,'gate':None})
     controller.execution.runs['OFFLINE']={'task':tid,'plan':'OFFLINE','status':'RUNNING','output':str(output)}
+    with app.state.store.db() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS monitor_samples(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT,source_key TEXT,payload TEXT,UNIQUE(task_id,source_key))')
+        db.execute('INSERT INTO monitor_samples(task_id,source_key,payload) VALUES(?,?,?)',
+            (tid,jid+':temperature:0',json.dumps({'job_id':jid,'iteration':1,'temperatures':{},'residuals':{}})))
     first=c.get(f'/api/ui/tasks/{tid}/monitor?limit=1');assert first.status_code==200,first.text
     first=first.json();assert first['has_more'] and len(first['jobs'])==1
     rest=c.get(f'/api/ui/tasks/{tid}/monitor?after='+str(first['next_cursor'])).json()
-    assert len(rest['points'])==2
+    assert len(rest['points'])==3
     replay=c.get(f'/api/ui/tasks/{tid}/monitor').json()
     assert [p['id'] for p in replay['points']]==[p['id'] for p in first['points']+rest['points']]
-    assert replay['points'][0]['observed_at'] and replay['points'][0]['elapsed_seconds'] is None
+    assert replay['points'][0]['temperatures']['heater']['value']==330.
+    residual=next(p for p in replay['points'] if p['residuals'])
+    assert residual['observed_at'] and residual['elapsed_seconds'] is None
     report=c.get(f'/api/ui/tasks/{tid}/report').json()
     assert report['verification']['status']=='NOT_RUN'
     assert report['budget']['elapsed_seconds'] is None
+    assert report['temperature_results'][0]['temperatures']['heater']['value']==333.
     app.state.store.event(tid,'session.event',{'type':'turn/start','seq':1,'data':{}})
     assert c.get(f'/api/ui/tasks/{tid}/activity').json()['state']=='disconnected'
     # Transport liveness, not a browser animation, confirms activity.

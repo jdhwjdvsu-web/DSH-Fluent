@@ -65,6 +65,7 @@ def monitor(app,task_id,after=0,limit=2000):
             if not jid or jid in seen:continue
             seen.add(jid);job=dict(job);jobs.append(job)
             result=job.get('result') or {};folder=None;doc={};raw_temperatures=[]
+            recorded_temperatures=[s for s in result.get('temperature_history',[]) if s.get('temperatures')]
             if jobs_root:
                 folder=safe_path(jobs_root,jobs_root/'jobs'/jid)
                 path=folder/'job.json'
@@ -88,22 +89,21 @@ def monitor(app,task_id,after=0,limit=2000):
                         parsed=diagnose_stdout(stdout)
                         for i,row in enumerate(parsed['residual_rows']):
                             add('residual:'+path.name+':'+str(i),row['iteration'],row['values'],source='worker/solver_stdout/'+path.name,observed_at=observed)
-                        if not result.get('temperature_history'):
+                        if not recorded_temperatures:
                             try:
-                                from dsh_fluent.codegen import extract_result_payload, normalize_spec_reports, parse_last_residuals
-                                from dsh_fluent.spec import ExperimentSpec
-                                spec=ExperimentSpec.from_dict(doc['job_spec']['experiment_spec'])
+                                from dsh_fluent.codegen import extract_result_payload, normalize_computed_reports, parse_last_residuals
                                 raw=extract_result_payload(stdout).get('thermal_history_raw',[])
-                                names=set(spec.solver.thermal_guard['temperature_reports'])
+                                names=set(doc['job_spec']['experiment_spec']['solver']['thermal_guard']['temperature_reports'])
                                 last=(parse_last_residuals(stdout) or {}).get('iteration')
                                 for i,sample in enumerate(raw):
                                     raw_temperatures.append({'iteration':last-len(raw)+i+1 if last is not None else None,
-                                        'temperatures':normalize_spec_reports(sample,spec,names)})
+                                        'temperatures':normalize_computed_reports(sample,names)})
                             except (ValueError,KeyError,TypeError):pass
                     rows=[]
             for i,row in enumerate(rows):add('result-residual:'+str(i),row['iteration'],row['values'],source='worker/result.json')
-            temperatures=result.get('temperature_history') or raw_temperatures
-            for i,row in enumerate(temperatures):add('temperature:'+str(i),row.get('iteration'),temperatures=row.get('temperatures'),source='worker/result.json:temperature_history')
+            temperatures=recorded_temperatures or raw_temperatures
+            temperature_source='worker/result.json:temperature_history' if recorded_temperatures else 'worker/solver_stdout:thermal_history_raw'
+            for i,row in enumerate(temperatures):add('temperature:'+str(i),row.get('iteration'),temperatures=row.get('temperatures'),source=temperature_source)
             if not temperatures:
                 values={k:v for k,v in result.get('reports',{}).items() if isinstance(v,dict) and v.get('unit') in {'K','degC','C'}}
                 if values:add('temperature-final',result.get('iterations_actual',result.get('iterations')),temperatures=values,source='worker/result.json:reports')
@@ -111,6 +111,13 @@ def monitor(app,task_id,after=0,limit=2000):
         db.execute('CREATE TABLE IF NOT EXISTS monitor_samples(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT,source_key TEXT,payload TEXT,UNIQUE(task_id,source_key))')
         for key,sample in samples:
             db.execute('INSERT OR IGNORE INTO monitor_samples(task_id,source_key,payload) VALUES(?,?,?)',(task_id,key,json.dumps(sample,allow_nan=False)))
+            if sample['temperatures']:
+                old=db.execute('SELECT payload FROM monitor_samples WHERE task_id=? AND source_key=?',(task_id,key)).fetchone()
+                if old and not json.loads(old['payload']).get('temperatures') and not json.loads(old['payload']).get('residuals'):
+                    # Backfill a legacy EMPTY projection from original measured
+                    # stdout, preserving its cursor ID and immutable source files.
+                    db.execute('UPDATE monitor_samples SET payload=? WHERE task_id=? AND source_key=?',
+                        (json.dumps(sample,allow_nan=False),task_id,key))
         rows=db.execute('SELECT id,payload FROM monitor_samples WHERE task_id=? AND id>? ORDER BY id LIMIT ?',(task_id,after,limit+1)).fetchall()
     points=[dict(id=r['id'],**json.loads(r['payload'])) for r in rows[:limit]]
     return dict(schema_version=1,task_id=task_id,server_time=now(),points=points,

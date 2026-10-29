@@ -27,10 +27,13 @@ def snapshot(app,task_id):
                   'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs]
     elapsed=[(j.get('result') or {}).get('elapsed_seconds') for j in jobs]
     recorded_elapsed=sum(elapsed) if all(isinstance(v,(int,float)) for v in elapsed) else None
+    final_temperatures={p['job_id']:{k:p.get(k) for k in ('job_id','iteration','temperatures','observed_at','source')}
+                        for p in data['points'] if p.get('temperatures')}
     return dict(schema_version=1,task_id=task_id,generated_at=now(),identity=state['binding'],
         scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
         calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
-        monitor=data,gate=[{'job_id':j['job_id'],'gate':j.get('gate'),'convergence':(j.get('result') or {}).get('convergence'),
+        monitor=data,temperature_results=list(final_temperatures.values()) or {'status':'NOT_AVAILABLE'},
+        gate=[{'job_id':j['job_id'],'gate':j.get('gate'),'convergence':(j.get('result') or {}).get('convergence'),
                             'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs] or {'status':'NOT_RUN'},
         budget={'approved':proposal.get('termination') or {'status':'NOT_AVAILABLE'},
                 'compiled':draft.get('compiled_contract',{}).get('budget'),

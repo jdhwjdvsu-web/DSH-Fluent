@@ -88,6 +88,7 @@ def render(value,path):
         chart(samples,'Temperature / iteration (recorded report units)','temperatures')
         table((k,job.get(k)) for k in ('worker_state','started_at','updated_at','finished_at','iterations','objective_value','result_sha256'))
     heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')
+    table(flatten(value.get('temperature_results') or {'status':'NOT_AVAILABLE'}))
     table([('temperature_results',[{'job_id':j['job_id'],'reports':(j.get('result') or {}).get('reports',{})} for j in value['monitor']['jobs']] or 'NOT_AVAILABLE')])
     table(flatten(value['gate']));table(flatten(value['verification']))
     heading('6. 失败诊断与完整性 / Diagnostics and completeness')
