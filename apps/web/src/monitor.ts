@@ -14,7 +14,13 @@ export function downsample(samples:Sample[],limit=700):Sample[]{
   if(valid.length){picks.push(valid.reduce((a,b)=>a.y!<b.y!?a:b),valid.reduce((a,b)=>a.y!>b.y!?a:b));}
   const gap=bucket.find(p=>p.y===null);if(gap)picks.push(gap);
   result.push(...[...new Set(picks)].sort((a,b)=>bucket.indexOf(a)-bucket.indexOf(b)));
- }result.push(samples.at(-1)!);return result;
+ }result.push(samples.at(-1)!);
+ // Extrema may come from different observed segments. Keep a gap between any
+ // selected pair separated by missing data, even when a bucket holds many gaps.
+ const safe:Sample[]=[];let cursor=0;
+ for(const selected of result){let gap:Sample|undefined;while(cursor<samples.length&&samples[cursor]!==selected){if(samples[cursor].y===null)gap=samples[cursor];cursor++}
+  if(gap&&safe.at(-1)?.y!==null&&selected.y!==null)safe.push(gap);safe.push(selected);cursor++;
+ }return safe;
 }
 export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',key:string):Sample[]{
  return points.map(point=>{const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;

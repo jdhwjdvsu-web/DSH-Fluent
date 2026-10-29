@@ -52,6 +52,8 @@ function App(){
     const key='dsh-receipt-'+id;if(sessionStorage.getItem(key))throw Error('正在核对上次操作，请等待服务端回执。');
     sessionStorage.setItem(key,JSON.stringify(record));setReconciling('正在提交 · 等待服务端回执');
     try{await action();sessionStorage.removeItem(key);if(lastTask.current===id)setReconciling('');await refresh(id)}catch(e){
+      // A concurrent projection can confirm the receipt before the POST times out.
+      if(!sessionStorage.getItem(key)&&!(e instanceof ApiError&&e.status<500))return;
       if(e instanceof ApiError&&e.status>=400&&e.status<500&&e.status!==408&&!e.code.includes('UNCERTAIN')){sessionStorage.removeItem(key);setReconciling('');throw e}
       if(lastTask.current===id)setReconciling('正在核对 · 请求响应中断，尚不能确定操作结果');void refresh(id).catch(()=>{});throw e;
     }
