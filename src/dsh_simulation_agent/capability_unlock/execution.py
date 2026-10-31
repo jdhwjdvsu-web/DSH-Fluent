@@ -560,12 +560,15 @@ class ExecutionBroker:
         output = c.task_output(task,plan_id)/'campaign'
         def action():
             if output.exists():raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
-            output.mkdir()
             remaining=plan['seconds']
             run=self.runs.get(plan_id,{})
             if run.get('deadline_utc'):remaining=min(remaining,run['deadline_utc']-time.time())
+            # OwnedNative takes bounded integer seconds. Round down so preflight
+            # consumption never extends the original approved hard deadline.
+            remaining=math.floor(remaining)
+            if remaining < 1:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
+            output.mkdir()
             deadline=time.monotonic()+remaining
-            if remaining <= 0:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
             native_for(c,task,session).reserve_runtime(remaining)
             # The validated campaign has a finite monotonic deadline.
             state = {'trials':0,'verification':0,'failed':False,'names':set()}

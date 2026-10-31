@@ -321,3 +321,59 @@ def test_expired_auth_rejects_before_mutation_and_new_epoch_restores_same_versio
     assert c.post('/api/ui/authorize',headers={'origin':ORIGIN},json={'ticket':ticket}).status_code==200
     bootstrap=c.get('/api/ui/bootstrap').json();headers={'origin':ORIGIN,'x-ui-human-control':bootstrap['human_control']}
     assert c.post(f'/api/ui/tasks/{tid}/execution-versions',headers=headers,json=body).status_code==201
+
+
+def test_dispatch_remaining_deadline_uses_original_integer_runtime_contract(version_base,monkeypatch):
+    """Real dispatch must reach the strict native boundary, not a stub dispatch."""
+    from dsh_simulation_agent.capability_unlock.operations import Operations
+    broker,_,plan,old=version_base;c=broker.controller
+    c.operations=Operations(c.workspace)
+    def output(task,pid):
+        p=c.workspace/'outputs'/pid;p.mkdir(parents=True,exist_ok=True);return p
+    c.task_output=output
+    broker.runs[old['id']]['deadline_utc']=time.time()+1700.8
+    calls=[];closed=[]
+    def reserve(seconds):
+        # Same unchanged input contract as OwnedNative.reserve_runtime.
+        if type(seconds) is not int or not 1<=seconds<=14400:
+            raise ValueError('BOUNDED_RUNTIME_SECONDS_REQUIRED')
+        calls.append(seconds)
+    c.native.reserve_runtime=reserve;c.native.close=lambda:closed.append(True)
+    async def fixed(*a):return {'solved_points':0,'best_status':'OFFLINE_NO_SOLVE'}
+    monkeypatch.setattr(broker,'_run_points',fixed)
+    result=broker.dispatch('task','session',old['id'],'offline-fractional-budget')
+    assert result['summary']['best_status']=='OFFLINE_NO_SOLVE'
+    assert calls and 1698<=calls[0]<=1700 and closed==[True]
+    assert broker.dispatch('task','session',old['id'],'offline-fractional-budget')==result
+    assert len(calls)==1
+
+
+def test_failed_before_job_report_retains_run_error_and_no_historical_results(api_version_base):
+    app,client,h,task,plan,old,old_review,_=api_version_base;c=app.state.capability;tid=task['id']
+    root=f'/api/ui/tasks/{tid}'
+    r=client.post(root+'/execution-versions',headers=h,json={'request_id':uuid4().hex,
+        'base_execution_sha':old_review['draft_sha'],'plan_object':revision(plan)})
+    assert r.status_code==201
+    v=r.json()['version']
+    c.execution.runs[v['plan_id']]={'task':tid,'session':task['session_id'],'plan':v['plan_id'],
+        'status':'FAILED_REQUIRES_REVIEW','phase':'EXECUTING','error':'BOUNDED_RUNTIME_SECONDS_REQUIRED',
+        'execution_version_id':v['version_id'],'output':str(c.workspace/'offline-no-job')}
+    result=client.get(root+'/report',params={'execution_version':v['version_id']}).json()
+    assert result['completeness']['calculation']=='FAILED_BEFORE_JOB'
+    assert result['budget']['reserved_jobs']==0 and result['budget']['elapsed_seconds'] is None
+    assert result['gate']['status']=='NOT_RUN' and not result['monitor']['points']
+    assert result['verification']['status']=='NOT_RUN'
+    assert result['diagnostics']==[{'plan_id':v['plan_id'],'execution_version_id':v['version_id'],
+        'status':'FAILED_REQUIRES_REVIEW','phase':'EXECUTING','error':'BOUNDED_RUNTIME_SECONDS_REQUIRED',
+        'source':'persisted_execution_run','job_ids':[]}]
+
+
+def test_dispatch_subsecond_budget_never_reserves_campaign_or_native_runtime(version_base):
+    from dsh_simulation_agent.capability_unlock.operations import Operations
+    broker,_,_,old=version_base;c=broker.controller;c.operations=Operations(c.workspace)
+    parent=c.workspace/'outputs';parent.mkdir();c.task_output=lambda *a:parent
+    broker.runs[old['id']]['deadline_utc']=time.time()+.5
+    c.native.reserve_runtime=lambda *a:pytest.fail('Subsecond budget cannot be rounded up')
+    with pytest.raises(ValueError,match='EXECUTION_TIME_BUDGET_EXHAUSTED'):
+        broker.dispatch('task','session',old['id'],'offline-expired-deadline')
+    assert not (parent/'campaign').exists()

@@ -34,6 +34,12 @@ def snapshot(app,task_id,execution_version='current'):
     verification=[v for v in verification if v]
     diagnostics=[{'job_id':j['job_id'],'error':j.get('error'),'solver_diagnostics':(j.get('result') or {}).get('solver_diagnostics'),
                   'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs]
+    # A campaign may fail before a Worker accepts any Job. Keep that controller
+    # failure distinct from missing scientific results and from historical Jobs.
+    diagnostics.extend({'plan_id':r['plan'],'execution_version_id':r.get('execution_version_id'),
+                        'status':r['status'],'phase':r.get('phase'),'error':r['error'],
+                        'source':'persisted_execution_run','job_ids':[j['job_id'] for j in r.get('jobs',[])]}
+                       for r in runs if r.get('error'))
     elapsed=[(j.get('result') or {}).get('elapsed_seconds') for j in jobs]
     recorded_elapsed=sum(elapsed) if elapsed and all(isinstance(v,(int,float)) for v in elapsed) else None
     final_temperatures={p['job_id']:{k:p.get(k) for k in ('job_id','iteration','temperatures','observed_at','source')}
@@ -49,7 +55,7 @@ def snapshot(app,task_id,execution_version='current'):
                 'compiled':draft.get('compiled_contract',{}).get('budget'),
                 'reserved_jobs':len(jobs),'elapsed_seconds':recorded_elapsed},
         verification=verification or {'status':'NOT_RUN','verified':False},diagnostics=diagnostics,
-        completeness={'calculation':'IN_PROGRESS' if any(j.get('worker_state') in {'CREATED','RUNNING'} for j in jobs) else 'RECORDED' if jobs else 'NOT_RUN',
+        completeness={'calculation':'IN_PROGRESS' if any(j.get('worker_state') in {'CREATED','RUNNING'} for j in jobs) else 'RECORDED' if jobs else 'FAILED_BEFORE_JOB' if any(r.get('error') for r in runs) else 'NOT_RUN',
                       'curves':'AVAILABLE' if data['points'] else 'NOT_AVAILABLE',
                       'independent_verification':'AVAILABLE' if verification else 'NOT_RUN',
                       'note':'Only persisted observations are included. Missing measurements and sample timestamps are not inferred.'},
