@@ -519,6 +519,26 @@ class ExecutionBroker:
             'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling'}}}
         if plan.get('execution_version_id'):
             row=self.versions.get(task,plan['execution_version_id'])
+            # Reuse the reviewed mapping, not its historical execution narrative.
+            # Every visible execution claim comes from this version's compiler.
+            current_plan=content['plan_object'];solver=public['solver'];budget=public['budget']
+            objective=next(r for r in public['reports'] if r['name']==public['objective']['report'])
+            content={k:content[k] for k in ('plan_id','plan_object','budget','gate','compiled_contract')}
+            content.update(summary=f"本执行版本：{plan['trial_limit']}次试验，每次固定新增{solver['iterations']}步；{seconds}秒共享硬预算，独立复算{plan['verification_limit']}次。",
+                mode=current_plan.get('prior','NONE'),variables=[],
+                objective={'report':objective['name'],'direction':public['objective']['direction'],'unit':objective.get('unit'),
+                    'definition':json.dumps({k:objective.get(k) for k in ('report_type','field_name','locations')},ensure_ascii=False)},
+                scope='仅执行本版本固定点：'+json.dumps(current_plan.get('points'),ensure_ascii=False) if current_plan.get('points') else '本版本有界试验次数：'+str(plan['trial_limit']),
+                constraints=['保持绑定Case/Data及原物理条件。','保持原科学Gate；失败按原机制停止。','不执行本版本计划与预算外的候选或独立复算。'],
+                uncertainties=['本卡发布时尚无本版本结果；Gate是否通过须由真实求解判定。','采样有额外开销；硬预算内不保证达到合格结果。'],
+                blockers=[],approval_requirement='本版本须新的第三阶段正式审批；批准后自动提交原Runner，不增加第四次审批。',
+                evidence=['复用未改变的先验与映射审批。','本版本以持久化原生扫描证据编译；正式审批后刷新原生资格。'],
+                mapping_reference={'draft_sha':c.app.state.reviews.require(task,'mapping')['draft']['sha'],
+                    'review_id':c.app.state.reviews.require(task,'mapping')['review']['id']},
+                execution_parameters={'fixed_points':plan['trial_limit'],'iterations_per_fixed_point':solver['iterations'],
+                    'independent_best_recompute':plan['verification_limit'],'total_budget_seconds':seconds,'total_runs':plan['evaluations'],
+                    'initialization':solver['initialization'],'temperature_sampling':public.get('temperature_sampling')},
+                verification_strategy='本版本不执行独立复算。' if not plan['verification_limit'] else str(plan['verification_limit'])+'次预算内独立复算。')
             content.update(execution_version_id=row['version_id'],execution_version_number=row['number'],
                 base_execution_sha=row['base_execution_sha'],compile_mode='RECORDED_EVIDENCE_NO_SOLVER',
                 temperature_history_scope=plan['plan_object'].get('temperature_history_scope','window'))

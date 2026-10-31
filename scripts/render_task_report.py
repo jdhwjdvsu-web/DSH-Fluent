@@ -46,7 +46,9 @@ def render(value,path):
     if value.get('execution_version'):
         details={k:v for k,v in (value.get('execution_version_details') or {}).items() if k!='plan_object'}
         table(flatten({'execution_version':value['execution_version'],'execution_version_details':details}))
-    table(flatten(value['identity']))
+    identity=dict(value['identity'])
+    if value.get('execution_version') and 'goal' in identity:identity['original_task_goal']=identity.pop('goal')
+    table(flatten(identity))
     heading('2. 科学配置与三次科研审批 / Scientific configuration')
     scientific=value['scientific_configuration']
     table(flatten(scientific.get('plan_object') or {'status':'NOT_AVAILABLE'}))

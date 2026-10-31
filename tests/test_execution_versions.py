@@ -194,6 +194,23 @@ def test_scientific_contract_mismatch_never_replaces_review_bound_plan(version_b
     assert sha(path)==before and c.app.state.reviews.current('task')['stages']['execution']['draft']['sha']==v['execution_sha']
 
 
+def test_new_execution_card_never_inherits_old_counts_constraints_or_blockers(version_base):
+    broker,_,plan,_=version_base;c=broker.controller;reviews=c.app.state.reviews
+    mapped=reviews.require('task','mapping');stale=copy.deepcopy(mapped['draft']['payload']['content'])
+    stale.update(execution_parameters={'fixed_points':5,'iterations_per_fixed_point':1200,'total_budget_seconds':10800,'independent_best_recompute':1},
+        constraints=['旧五点1200步'],uncertainties=['旧1200编译待确认'],blockers=['旧映射待审批'],scope='旧五点六次10800秒')
+    reviews.publish('task','mapping',stale,mapped['draft']['payload']['evidence_event_ids'])
+    base=reviews.current('task')['stages']['execution']['draft']['sha']
+    broker.versions.create('task',uuid4().hex,base,revision(plan))
+    state=reviews.current('task');content=state['stages']['execution']['draft']['payload']['content']
+    assert content['execution_parameters']['fixed_points']==1 and content['execution_parameters']['iterations_per_fixed_point']==2500
+    assert content['execution_parameters']['total_budget_seconds']==1800 and content['execution_parameters']['independent_best_recompute']==0
+    assert '旧' not in ''.join(content['constraints']+content['uncertainties']+content['blockers'])
+    assert '10800' not in content['scope'] and '1200' not in content['summary']
+    assert state['stages']['mapping']['draft']['payload']['content']==stale
+    assert state['stages']['mapping']['review']['id']==mapped['review']['id']
+
+
 def test_pending_version_mechanically_blocks_native_solver_tools(api_version_base,monkeypatch):
     app,client,h,task,plan,old,review,native=api_version_base;c=app.state.capability;tid=task['id']
     c.execution.versions.create(tid,uuid4().hex,review['draft_sha'],revision(plan))
