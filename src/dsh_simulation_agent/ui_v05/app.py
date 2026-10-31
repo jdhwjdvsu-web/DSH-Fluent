@@ -41,6 +41,11 @@ class ScientificReview(Strict):
 class ResearchGoal(Strict):
     goal: str = Field(min_length=1,max_length=6000)
 
+class ExecutionVersionRequest(Strict):
+    request_id: str = Field(min_length=8,max_length=100)
+    base_execution_sha: str = Field(pattern=r'^[a-f0-9]{64}$')
+    plan_object: dict
+
 
 
 
@@ -273,9 +278,25 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
             state['model_resources'] = controller.model_state(state['binding']['model_id'],task_id)
             state['capability'] = controller.status(task_id)
             state['current_jobs'] = [job for run in state['capability']['execution_runs'] for job in run.get('jobs',[])]
+            state.update(controller.execution.versions.projection(task_id))
         return {'task': app.state.store.task(task_id), **state, 'plans': plans,
                 'activity':activity(task_id),
                 'current_runtime':__import__('dsh_simulation_agent.api',fromlist=['route_matches']).route_matches(app.state.store.task(task_id)['route'],app.state.route)}
+
+    @app.get('/api/ui/tasks/{task_id}/execution-versions')
+    async def execution_versions(task_id:str):
+        owned(task_id)
+        if not controller:raise HTTPException(409,'EXECUTION_VERSION_UNAVAILABLE')
+        return controller.execution.versions.projection(task_id)
+
+    @app.post('/api/ui/tasks/{task_id}/execution-versions')
+    async def create_execution_version(task_id:str,body:ExecutionVersionRequest,request:Request):
+        control(request);owned(task_id)
+        if not controller:raise HTTPException(409,'EXECUTION_VERSION_UNAVAILABLE')
+        async with create_lock:
+            value,created=await asyncio.to_thread(controller.execution.versions.create,task_id,body.request_id,body.base_execution_sha,body.plan_object)
+        return JSONResponse({'version':next(v for v in value['versions'] if v.get('request_id')==body.request_id),
+            'projection':value,'created':created},status_code=201 if created else 200)
 
     @app.post('/api/ui/tasks/{task_id}/goal')
     async def set_goal(task_id: str, body: ResearchGoal, request: Request):
@@ -288,12 +309,28 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         control(request);task=owned(task_id)
         security.owns(security.owner(request),task_id)
         async with create_lock:
+            # A replay of a historical accepted request is read-only, even when a
+            # new execution card is now current. Never route it to the new plan.
+            with reviews.store.db() as db:
+                previous=db.execute('SELECT * FROM ui_reviews WHERE id=?',(body.request_id,)).fetchone()
+            if previous:
+                previous=dict(previous)
+                if (previous['task_id'],previous['stage'],previous['draft_sha'],previous['decision'],previous['feedback'])!=(task_id,stage,body.draft_sha,body.decision,body.feedback):
+                    raise ValueError('IDEMPOTENCY_CONFLICT')
+                run=next((r for r in controller.execution.runs.values() if r.get('review_id')==previous['id'] and r['task']==task_id),None) if controller else None
+                return {'review':previous,'execution':run,'duplicate':True,'automatic_submission':False}
             if controller and any(r['task']==task_id for r in controller.execution.runs.values()):
                 # Once reserved, the finite campaign cannot be changed or repeated.
                 item=reviews.current(task_id)['stages'].get(stage,{})
-                if body.decision!='accept' or not item.get('review') or item['review']['draft_sha']!=body.draft_sha:
+                new_version=(item.get('draft') or {}).get('payload',{}).get('content',{}).get('execution_version_id')
+                if new_version and stage=='execution':
+                    controller.execution.versions.ensure_available(task_id)
+                elif body.decision!='accept' or not item.get('review') or item['review']['draft_sha']!=body.draft_sha:
                     raise ValueError('CAMPAIGN_RESERVED_REVIEW_IMMUTABLE')
             review=reviews.review(task_id,stage,body.draft_sha,body.decision,body.feedback,body.request_id)
+            if stage=='execution' and controller and reviews.current(task_id)['stages']['execution']['draft']['payload']['content'].get('execution_version_id') and body.decision=='revise':
+                # Revision requests do not launch the native solver to compile a review.
+                return {'review':review,'continuation_scheduled':False,'execution_version_revision_required':True}
             if body.decision=='accept' and stage=='execution' and controller:
                 plan=reviews.require(task_id,'execution')['draft']['payload']['content']['plan_id']
                 try:

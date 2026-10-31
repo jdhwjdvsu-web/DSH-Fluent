@@ -75,6 +75,8 @@ def wait_ready(process, port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--resume-task', help='Reauthorize and restore this owned Task without resubmitting operations')
+    parser.add_argument('--reauthorize', action='store_true',help='Restore the browser reauthorization intent; never resubmit a Job')
     args = parser.parse_args()
     lock = WorkspaceLease(RUN)
     lock.path = RUN / 'primary-launch.lock'
@@ -144,6 +146,11 @@ def main():
             bootstrap.raise_for_status()
             if bootstrap.json().get('api_contract_version')!=1:
                 raise RuntimeError('PRIMARY_API_VERSION_MISMATCH_RELEASE_REQUIRED')
+            if args.resume_task:
+                import re
+                if not re.fullmatch(r'p1-task-[a-f0-9]{32}',args.resume_task):raise RuntimeError('INVALID_RESUME_TASK')
+                resumed=client.get(f'http://127.0.0.1:{PORT}/api/ui/tasks/'+args.resume_task)
+                resumed.raise_for_status()
             live_code=read(WORK/'runtime-identity.json')['code_sha256']
             if bootstrap.json()['route'].get('ui_code_sha256')!=live_code:
                 raise RuntimeError('PRIMARY_LIVE_BUILD_MISMATCH_RELEASE_REQUIRED')
@@ -154,7 +161,8 @@ def main():
                                     headers={'authorization': 'Bearer ' + private['admin']},
                                     json={'owner': retained.get('owner')})
                 ticket.raise_for_status()
-                webbrowser.open(f'http://127.0.0.1:{PORT}/?fresh=1#access=' + ticket.json()['ticket'])
+                query=('task='+args.resume_task if args.resume_task else 'reauthorize=1' if args.reauthorize else 'fresh=1')
+                webbrowser.open(f'http://127.0.0.1:{PORT}/?'+query+'#access=' + ticket.json()['ticket'])
         print(json.dumps({'url': f'http://127.0.0.1:{PORT}/', 'web_pid': record['web']['pid'],
                           'worker_pid': worker['pid'], 'source': str(ROOT),
                           'solver_started': False, 'model_called': False}))

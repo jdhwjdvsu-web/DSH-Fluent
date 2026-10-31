@@ -477,7 +477,7 @@ class FluentExperimentRunner:
         constraints = _evaluate_constraints(reports, self.spec.constraints)
         residuals = parse_last_residuals(stdout)
         iteration_statistics = parse_iteration_statistics(stdout, initial_segment_iterations=(
-            self.spec.solver.iterations - self.spec.solver.thermal_guard['window']
+            (1 if (self.spec.execution_contract or {}).get('temperature_history_scope')=='full' else self.spec.solver.iterations - self.spec.solver.thermal_guard['window'])
             if self.spec.solver.thermal_guard else (
                 self.spec.solver.combustion_preset['cold_iterations']
                 if self.spec.solver.combustion_preset else None)))
@@ -507,7 +507,7 @@ class FluentExperimentRunner:
         }
         # Preserve the already measured thermal window, including true iteration
         # indices. No interpolation or guessed per-sample wall-clock timestamps.
-        thermal_raw=payload.get('thermal_history_raw',[])
+        thermal_raw=payload.get('temperature_history_raw',payload.get('thermal_history_raw',[]))
         result['temperature_history']=[]
         if thermal_raw and self.spec.solver.thermal_guard:
             from .codegen import normalize_computed_reports

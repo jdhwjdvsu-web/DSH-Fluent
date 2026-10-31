@@ -52,9 +52,21 @@ def activity(app, task_id):
                 recovery=recovery,error=error,job_state=job_state)
 
 
-def monitor(app,task_id,after=0,limit=2000):
+def select_execution(app,task_id,execution_version):
+    controller=getattr(app.state,'capability',None)
+    if not controller or execution_version in (None,'all'):return None
+    value=controller.execution.versions.projection(task_id)
+    if execution_version=='current':return value['current_execution_version']
+    selected=next((v for v in value['versions'] if v['version_id']==execution_version),None)
+    if not selected:raise ValueError('EXECUTION_VERSION_NOT_FOUND')
+    return selected
+
+
+def monitor(app,task_id,after=0,limit=2000,execution_version=None):
     controller=getattr(app.state,'capability',None);store=app.state.store
     runs=[controller.execution.status(task_id,r['plan']) for r in controller.execution.runs.values() if r['task']==task_id] if controller else []
+    selected=select_execution(app,task_id,execution_version)
+    if selected:runs=[r for r in runs if r['plan']==selected['plan_id']]
     jobs=[];samples=[]
     assets=controller.root.parent/'runtime-assets.json' if controller else None
     jobs_root=Path(json.loads(assets.read_text(encoding='utf-8'))['primary_jobs_root']) if assets and assets.is_file() else None
@@ -118,9 +130,14 @@ def monitor(app,task_id,after=0,limit=2000):
                     # stdout, preserving its cursor ID and immutable source files.
                     db.execute('UPDATE monitor_samples SET payload=? WHERE task_id=? AND source_key=?',
                         (json.dumps(sample,allow_nan=False),task_id,key))
-        rows=db.execute('SELECT id,payload FROM monitor_samples WHERE task_id=? AND id>? ORDER BY id LIMIT ?',(task_id,after,limit+1)).fetchall()
+        condition='';params=[task_id,after]
+        if selected:
+            condition=' AND ('+' OR '.join('source_key LIKE ?' for j in jobs)+')' if jobs else ' AND 0'
+            params.extend(j['job_id']+':%' for j in jobs)
+        rows=db.execute('SELECT id,payload FROM monitor_samples WHERE task_id=? AND id>?'+condition+' ORDER BY id LIMIT ?',(*params,limit+1)).fetchall()
     points=[dict(id=r['id'],**json.loads(r['payload'])) for r in rows[:limit]]
     return dict(schema_version=1,task_id=task_id,server_time=now(),points=points,
+                execution_version=selected['version_id'] if selected else 'all',
                 next_cursor=points[-1]['id'] if points else after,has_more=len(rows)>limit,jobs=jobs,runs=runs,
                 availability='available' if samples else 'pending' if runs else 'not_started')
 
@@ -149,7 +166,7 @@ def install(app,owned):
         owned(task_id)
         return {'operations':app.state.store.tool_receipts(task_id),'server_time':now()}
     @app.get('/api/ui/tasks/{task_id}/monitor')
-    async def get_monitor(task_id:str,after:int=0,limit:int=Query(default=2000,ge=1,le=10000)):
+    async def get_monitor(task_id:str,after:int=0,limit:int=Query(default=2000,ge=1,le=10000),execution_version:str|None=None):
         owned(task_id)
         if after<0:raise HTTPException(422,'INVALID_CURSOR')
-        return monitor(app,task_id,after,limit)
+        return monitor(app,task_id,after,limit,execution_version)

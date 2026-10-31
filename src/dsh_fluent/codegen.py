@@ -127,7 +127,8 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
     if spec.solver.thermal_guard:
         from .thermal_guard import solve_lines
         lines.extend(solve_lines(spec.solver.thermal_guard, spec.solver.iterations,
-                                additional_reports=report_compute_names(spec, set(monitored_reports))))
+                                additional_reports=report_compute_names(spec, set(monitored_reports)),
+                                record_full=(spec.execution_contract or {}).get('temperature_history_scope')=='full'))
     elif spec.solver.combustion_preset:
         from .combustion_preset import solve_lines as combustion_solve_lines
         lines.extend(combustion_solve_lines(
@@ -184,6 +185,8 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
     )
     if spec.solver.combustion_preset:
         lines.append("__vp_payload['combustion_stage_history'] = __vp_combustion_stage_history")
+    if spec.solver.thermal_guard and (spec.execution_contract or {}).get('temperature_history_scope')=='full':
+        lines.append("__vp_payload['temperature_history_raw'] = __vp_full_thermal_history_raw")
     if spec.solver.numerical_policy:
         lines.append("__vp_payload['numerical_policy_evidence'] = __vp_numeric_evidence")
     if axis_names:

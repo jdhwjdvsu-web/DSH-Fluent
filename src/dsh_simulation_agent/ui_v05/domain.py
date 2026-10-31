@@ -264,12 +264,16 @@ class Reviews:
                 material=mapping_contract(content['plan_object']) if 'plan_object' in content else content
             else:
                 material={k:content.get(k) for k in ('plan_object','compiled_contract')}
+                if content.get('execution_version_id'):material['execution_version_id']=content['execution_version_id']
 
             material_sha = fingerprint([state['binding']['binding_sha256'],stage,dependency,material])
             payload['material_sha256'] = material_sha
             h = material_sha
             latest = db.execute('SELECT sha,payload FROM ui_drafts WHERE task_id=? AND stage=? ORDER BY version DESC LIMIT 1', (task_id, stage)).fetchone()
             same_material = latest and json.loads(latest['payload']).get('material_sha256',latest['sha']) == material_sha
+            if (stage=='execution' and latest and not same_material and not content.get('execution_version_id')
+                    and db.execute("SELECT 1 FROM events WHERE task_id=? AND kind='ui.execution.submitted'",(task_id,)).fetchone()):
+                raise ValueError('EXECUTION_VERSION_REQUIRED')
             rejected = state['stages'][stage].get('status') == 'CHANGES_REQUESTED'
             if same_material and not rejected:
                 # Refresh technical handles/evidence without invalidating human decisions.

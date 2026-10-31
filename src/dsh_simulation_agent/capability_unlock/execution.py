@@ -28,6 +28,8 @@ class ExecutionBroker:
         self.lock = threading.RLock()
         self.runs = {}
         self.recovering_tasks=set()
+        from .versions import ExecutionVersions
+        self.versions=ExecutionVersions(self)
         self.run_file = controller.workspace/'development-executions.json'
         if self.run_file.exists():
             self.runs = json.loads(self.run_file.read_text(encoding='utf-8'))
@@ -67,7 +69,13 @@ class ExecutionBroker:
         def admission(*unused):
             for path,expected in plan['files'].items():
                 if sha(self._evidence_path(path))!=expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
-            if plan.get('snapshot_id'):
+            if plan.get('recorded_evidence_only'):
+                row=self.versions.get(plan['task'],plan['execution_version_id'])
+                self.versions.validate_inherited(row)
+                path=Path(row['snapshot_path'])
+                if sha(path)!=row['snapshot_sha256']:raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
+                self.versions.validate_recorded(plan['task'],json.loads(path.read_text(encoding='utf-8')),path)
+            elif plan.get('snapshot_id'):
                 from .model_execution import current_snapshot
                 current_snapshot(c,plan['task'],plan['session'],plan['snapshot_id'])
             else:raise ValueError('RESTORED_PLAN_REQUIRES_FRESH_QUALIFICATION')
@@ -118,27 +126,38 @@ class ExecutionBroker:
             for previous in self.runs.values():
                 if previous.get('review_id')==approved['review']['id'] and previous['task']==task:
                     return dict(previous)
-            plan,_,_=self._current(task,plan_id)
+            raw=self.restore_plan(plan_id)[0]
+            plan,_,_=(self._current(task,plan_id,recorded_only=True) if raw.get('recorded_evidence_only') else self._current(task,plan_id))
             if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
             if 'seconds' not in plan:raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
             if plan_id in self.runs:return dict(self.runs[plan_id])
             run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING',
                  'review_id':approved['review']['id'],
                  'output':str(c.task_output(task,plan_id)/'campaign')}
+            if plan.get('execution_version_id'):
+                run.update(execution_version_id=plan['execution_version_id'],phase='PREPARING',deadline_utc=time.time()+plan['seconds'])
             self.runs[plan_id]=run;self._save()
-            def worker():
-                try:
-                    result=self.dispatch(task,session,plan_id,'campaign-'+plan_id)
-                    run.update(status='FINISHED',result=result)
-                except BaseException as exc:
-                    run.update(status='FAILED_REQUIRES_REVIEW',error=str(exc)[:2000])
-                    c.app.state.store.event(task,'ui.execution.failed',{'plan':plan_id,'error':run['error']})
-                finally:
-                    with self.lock:self._save()
-                    callback=getattr(c.app.state,'scientific_execution_finished',None)
-                    if callback:callback(task,plan_id)
-            threading.Thread(target=worker,name='development-'+plan_id,daemon=True).start()
+            self._launch(task,session,plan_id,plan,run)
             return dict(run)
+
+    def _launch(self,task,session,plan_id,plan,run):
+        c=self.controller
+        def worker():
+            try:
+                if plan.get('recorded_evidence_only') or (run.get('execution_version_id') and run.get('phase')=='PREPARING'):
+                    self.versions.preflight(task,session,plan_id,run)
+                if run.get('execution_version_id'):
+                    run['phase']='EXECUTING';self._save()
+                result=self.dispatch(task,session,plan_id,'campaign-'+plan_id)
+                run.update(status='FINISHED',result=result)
+            except BaseException as exc:
+                run.update(status='FAILED_REQUIRES_REVIEW',error=str(exc)[:2000])
+                c.app.state.store.event(task,'ui.execution.failed',{'plan':plan_id,'error':run['error']})
+            finally:
+                with self.lock:self._save()
+                callback=getattr(c.app.state,'scientific_execution_finished',None)
+                if callback:callback(task,plan_id)
+        threading.Thread(target=worker,name='development-'+plan_id,daemon=True).start()
 
     def stop(self):
         for run in self.runs.values():
@@ -337,9 +356,29 @@ class ExecutionBroker:
         This never resubmits an existing campaign or adopts an unknown solver.
         """
         c=self.controller
+        # New revisions only refresh resources after their own third-stage review.
+        # A reserved/uncertain solve is never resubmitted. PREPARING has no campaign yet.
+        self.versions.db_ready()
+        with c.app.state.store.db() as db:
+            version_tasks=[r[0] for r in db.execute('SELECT DISTINCT task_id FROM ui_execution_versions')]
+        for task in version_tasks:
+            state=c.app.state.reviews.current(task);item=state['stages']['execution']
+            if item['status']!='REVIEWED':continue
+            content=item['draft']['payload']['content'];vid=content.get('execution_version_id')
+            if not vid:continue
+            pid=content['plan_id'];run=self.runs.get(pid)
+            if run:
+                # A Web restart during preflight is explicit recovery, never a solve replay.
+                if run.get('phase')=='PREPARING' and not Path(run['output']).exists() and run['status']=='RECOVERY_REQUIRED_NO_AUTOMATIC_RETRY':
+                    plan=self.restore_plan(pid)[0]
+                    run.update(status='RUNNING');self._save()
+                    self._launch(task,run['session'],pid,plan,run)
+                continue
+            self.start(task,c.app.state.store.task(task)['session_id'],pid)
         with c.app.state.store.db() as db:
             tasks=[r[0] for r in db.execute('SELECT task_id FROM ui_bindings')]
         for task in tasks:
+            if task in version_tasks:continue
             if any(r['task']==task for r in self.runs.values()):continue
             state=c.app.state.reviews.current(task)
             if state['stages']['mapping']['status']!='REVIEWED' or c.app.state.store.task(task)['stopped']:continue
@@ -421,7 +460,7 @@ class ExecutionBroker:
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
             'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
 
-    def _current(self, task, identifier):
+    def _current(self, task, identifier, *, recorded_only=False):
         if identifier not in self.plans:
             try:self.restore_plan(identifier)
             except (OSError,KeyError):raise ValueError('CURRENT_QUALIFIED_EXECUTION_PLAN_REQUIRED') from None
@@ -442,6 +481,9 @@ class ExecutionBroker:
             self._evidence_path(path)
             if sha(path) != expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
         self.admissions[identifier](experiment,registry)
+        if plan.get('recorded_evidence_only'):
+            if not recorded_only:raise ValueError('EXECUTION_VERSION_REQUIRES_APPROVED_PREFLIGHT')
+            return plan,experiment,registry
         gateway = native_for(c,task,plan['session']).require(task,plan['session'])
         if experiment.native_spec.connection.endpoint != gateway.endpoint:
             raise ValueError('OWNED_MCP_ENDPOINT_CHANGED')
@@ -449,9 +491,13 @@ class ExecutionBroker:
             raise ValueError('DEDICATED_WORKER_CHANGED')
         return plan, experiment, registry
 
-    def prepare(self, task, identifier, seconds):
+    @staticmethod
+    def scientific_contract(public):
+        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind')}
+
+    def prepare(self, task, identifier, seconds, *, recorded_only=False):
         self.controller.app.state.reviews.require(task,'mapping')
-        plan, experiment, registry = self._current(task,identifier)
+        plan, experiment, registry = self._current(task,identifier,recorded_only=recorded_only)
         c = self.controller
         if type(seconds) is not int or not 1<=seconds<=14400:
             raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
@@ -469,10 +515,15 @@ class ExecutionBroker:
             'gate':json.dumps({'solver':public['solver'],'reports':public['reports']},ensure_ascii=False,sort_keys=True),
             'verification_strategy':str(plan['verification_limit'])+' budgeted independent verification(s)',
             'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind'}}}
+        if plan.get('execution_version_id'):
+            row=self.versions.get(task,plan['execution_version_id'])
+            content.update(execution_version_id=row['version_id'],execution_version_number=row['number'],
+                base_execution_sha=row['base_execution_sha'],compile_mode='RECORDED_EVIDENCE_NO_SOLVER',
+                temperature_history_scope=plan['plan_object'].get('temperature_history_scope','window'))
         c.app.state.reviews.publish(task,'execution',content,mapped['evidence_event_ids'])
         # A refreshed technical snapshot with identical scientific content reuses
         # the existing human decision; failed preflight is diagnostic, no fourth review.
-        if c.app.state.reviews.current(task)['stages']['execution']['status']=='REVIEWED':
+        if not recorded_only and c.app.state.reviews.current(task)['stages']['execution']['status']=='REVIEWED':
             self.start(task,plan['session'],identifier)
         return public
 
@@ -489,6 +540,8 @@ class ExecutionBroker:
             if output.exists():raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
             output.mkdir()
             remaining=plan['seconds']
+            run=self.runs.get(plan_id,{})
+            if run.get('deadline_utc'):remaining=min(remaining,run['deadline_utc']-time.time())
             deadline=time.monotonic()+remaining
             if remaining <= 0:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
             native_for(c,task,session).reserve_runtime(remaining)

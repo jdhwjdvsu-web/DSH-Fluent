@@ -43,6 +43,9 @@ def render(value,path):
         else:yield prefix,'NOT_AVAILABLE' if item is None else item
     body.extend([paragraph('DSH-Fluent 实验报告 / Experiment report','Title'),paragraph(value['task_id']),paragraph(value['generated_at']),Spacer(1,10),paragraph(value['completeness']['note'])])
     heading('1. 模型、Case/Data 身份与任务 / Identity')
+    if value.get('execution_version'):
+        details={k:v for k,v in (value.get('execution_version_details') or {}).items() if k!='plan_object'}
+        table(flatten({'execution_version':value['execution_version'],'execution_version_details':details}))
     table(flatten(value['identity']))
     heading('2. 科学配置与三次科研审批 / Scientific configuration')
     scientific=value['scientific_configuration']

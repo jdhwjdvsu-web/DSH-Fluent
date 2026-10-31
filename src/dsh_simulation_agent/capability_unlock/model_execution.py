@@ -11,7 +11,8 @@ from dataclasses import replace, asdict
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
+from typing import Literal
 from dsh_fluent.capability_registry import CapabilityRegistry
 from dsh_fluent.parameter_rules import resolve_parameters
 from dsh_fluent.metric_catalog import resolve_metrics
@@ -32,6 +33,13 @@ class PlanObject(BaseModel):
     verify_best: bool = True
     seconds: int = Field(ge=1, le=14400)
     prior: str = Field(default='NONE', pattern='^NONE$')
+    temperature_history_scope: Literal['window','full'] = 'window'
+
+    @model_serializer(mode='wrap')
+    def preserve_legacy_shape(self,handler):
+        value=handler(self)
+        if self.temperature_history_scope=='window':value.pop('temperature_history_scope',None)
+        return value
 
 
 def generation(native):
@@ -158,6 +166,8 @@ def verify_mapping(controller, task, session, snapshot_id, plan_object):
                 'write_readback':'Existing position adapter and Runner verify every write; enhanced mapping NOT_VERIFIED'}
     snapshot,_=current_snapshot(controller,task,session,snapshot_id)
     intent=SimulationTaskObject.model_validate(plan.proposal)
+    if plan.temperature_history_scope=='full' and intent.solver_requirements.iteration_extension_policy is not None:
+        raise ValueError('FULL_TEMPERATURE_HISTORY_REQUIRES_FIXED_ITERATIONS')
     resolved,reg=resolve_mapping(intent,plan.bindings,snapshot['profile'])
     return {'status':'NATIVE_SCAN_AND_REGISTERED_MAPPING_VALIDATED',
             'resolved':resolved.model_dump(mode='json'),
@@ -207,16 +217,18 @@ def resolve_mapping(intent, bindings, profile):
     return resolved,reg
 
 
-def compile_plan(broker, task, session, snapshot_id, plan_object):
+def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=None, version_id=None, identifier=None, publish=True):
     broker.controller.app.state.reviews.require(task,'mapping')
     plan=PlanObject.model_validate(plan_object);c=broker.controller
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
     if mapping_contract(plan_object)!=mapping_contract(approved['plan_object']):
         raise ValueError('APPROVED_MAPPING_CHANGED_REPUBLISH_MAPPING')
-    snapshot,path=current_snapshot(c,task,session,snapshot_id)
+    snapshot,path=recorded if recorded else current_snapshot(c,task,session,snapshot_id)
     profile=snapshot['profile'];reg=registry(profile)
     if plan.mode=='optimization' and not plan.verify_best:raise ValueError('OPTIMIZATION_REQUIRES_BUDGETED_INDEPENDENT_VERIFICATION')
     intent=SimulationTaskObject.model_validate(plan.proposal)
+    if plan.temperature_history_scope=='full' and intent.solver_requirements.iteration_extension_policy is not None:
+        raise ValueError('FULL_TEMPERATURE_HISTORY_REQUIRES_FIXED_ITERATIONS')
     if (not intent.solver_requirements.residual_thresholds or intent.needs_information
             or intent.termination.max_wall_time_seconds is None or intent.termination.max_wall_time_seconds>plan.seconds):
         raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
@@ -240,7 +252,8 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
         # This is a shared campaign budget, not an equal per-point allocation.
         # The controller/Worker clamp each Job to the actual remaining deadline.
         'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds,'heartbeat_seconds':2}}
-    experiment=compile_resolved_experiment(template,profile,resolved,reg,native_for(c,task,session).require(task,session).endpoint,task_id=task)
+    endpoint='http://127.0.0.1:1/mcp' if recorded else native_for(c,task,session).require(task,session).endpoint
+    experiment=compile_resolved_experiment(template,profile,resolved,reg,endpoint,task_id=task)
     def bind(spec):
         if preset:
             from dsh_fluent.spec import ExperimentSpec
@@ -261,11 +274,15 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
                 raw['optimization'][key]=reference.get(key)
             spec=ExperimentSpec.from_dict(raw)
         return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
-            execution_contract={**spec.execution_contract,'execution_context_mode':'FRESH_CONTROLLED',
+            execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full'} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
                 'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
     def evidence(*unused):
-        item,_=current_snapshot(c,task,session,snapshot_id)
+        if recorded:
+            item,path_now=recorded
+            # Recorded evidence may qualify a review, never a running session.
+            broker.versions.validate_recorded(task,item,path_now)
+        else:item,_=current_snapshot(c,task,session,snapshot_id)
         if preset and sha(preset['path'])!=preset['sha256']:raise ValueError('SCIENTIFIC_PRESET_CHANGED')
         return {'mapping':str(path),'objective':str(path),'numerics':item['raw_path'],**({'scientific_preset':preset['path']} if preset else {})}
     # Preset files are trusted configuration outside the experiment output tree.
@@ -276,11 +293,19 @@ def compile_plan(broker, task, session, snapshot_id, plan_object):
         checked=broker.checked_points(experiment,points)
     elif plan.points is not None:raise ValueError('OPTIMIZATION_USES_THE_EXISTING_OPTUNA_SAMPLER')
     result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best)
+    if identifier:
+        previous=result['id'];result['id']=identifier
+        broker.plans[identifier]=broker.plans.pop(previous)
+        broker.admissions[identifier]=broker.admissions.pop(previous)
     if checked:
         result['payload']['fixed_points']=checked
         result['execution_kind']='FIXED_POINTS'
         result['sha256']=digest(result['payload'])
     result['snapshot_id']=snapshot_id
     result['plan_object']=plan.model_dump(mode='json')
-    broker.prepare(task,result['id'],plan.seconds)
+    if version_id:result['execution_version_id']=version_id
+    if version_id:result['seconds']=plan.seconds
+    if recorded:result['recorded_evidence_only']=True
+    broker._persist_plan(result,reg)
+    if publish:broker.prepare(task,result['id'],plan.seconds,recorded_only=bool(recorded))
     return broker.public_plan(result)

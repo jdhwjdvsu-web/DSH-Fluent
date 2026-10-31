@@ -33,9 +33,17 @@ def setup_lines(g):
         "for __vp_file in solver.settings.solution.monitor.report_files.get_object_names():",
         "    solver.settings.solution.monitor.report_files[__vp_file].active = False"]
 
-def solve_lines(g,iterations,*,additional_reports=()):
+def solve_lines(g,iterations,*,additional_reports=(),record_full=False):
     names=[g['heat_net_report'],g['mass_in_report'],g['mass_out_report']]+g['temperature_reports']
     names=list(dict.fromkeys([*names,*additional_reports]))
+    if record_full:
+        return ["__vp_full_thermal_history_raw = []",
+            f"for __vp_sample in range({iterations}):",
+            "    solver.settings.solution.run_calculation.iterate(iter_count=1)",
+            "    __vp_measured = solver.settings.solution.report_definitions.compute("+f"report_defs={names!r})",
+            "    __vp_full_thermal_history_raw.append(__vp_measured)",
+            "    print('VEGAPUNK_FLUENT_TEMPERATURE=' + repr({'iteration_offset': __vp_sample+1, 'reports': __vp_measured}))",
+            f"__vp_thermal_history_raw = __vp_full_thermal_history_raw[-{g['window']}:]"]
     return ["__vp_thermal_history_raw = []",
         f"solver.settings.solution.run_calculation.iterate(iter_count={iterations-g['window']})",
         f"for __vp_sample in range({g['window']}):",

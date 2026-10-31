@@ -9,14 +9,23 @@ from uuid import uuid4
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from ..store import now
-from .observability import monitor
+from .observability import monitor,select_execution
 
 
-def snapshot(app,task_id):
+def snapshot(app,task_id,execution_version='current'):
     state=app.state.reviews.current(task_id);controller=getattr(app.state,'capability',None)
-    data=monitor(app,task_id,0,10000)
+    selected=select_execution(app,task_id,execution_version)
+    if selected:
+        with app.state.store.db() as db:
+            row=db.execute("SELECT * FROM ui_drafts WHERE task_id=? AND stage='execution' AND sha=? ORDER BY version DESC LIMIT 1",(task_id,selected['execution_sha'])).fetchone()
+            review=db.execute("SELECT * FROM ui_reviews WHERE task_id=? AND stage='execution' AND draft_sha=? ORDER BY rowid DESC LIMIT 1",(task_id,selected['execution_sha'])).fetchone()
+        if row:
+            draft=dict(row);draft['payload']=json.loads(draft['payload'])
+            state['stages']['execution']={'draft':draft,'review':dict(review) if review else None,
+                'status':'REVIEWED' if review and review['decision']=='accept' else 'AWAITING_REVIEW'}
+    data=monitor(app,task_id,0,10000,execution_version)
     while data['has_more']:
-        page=monitor(app,task_id,data['next_cursor'],10000)
+        page=monitor(app,task_id,data['next_cursor'],10000,execution_version)
         data['points'].extend(page['points']);data.update(next_cursor=page['next_cursor'],has_more=page['has_more'])
     stages=state['stages'];draft=(stages['execution'].get('draft') or stages['mapping'].get('draft') or {}).get('payload',{}).get('content',{})
     plan=draft.get('plan_object') or {};proposal=plan.get('proposal') or {}
@@ -26,10 +35,11 @@ def snapshot(app,task_id):
     diagnostics=[{'job_id':j['job_id'],'error':j.get('error'),'solver_diagnostics':(j.get('result') or {}).get('solver_diagnostics'),
                   'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs]
     elapsed=[(j.get('result') or {}).get('elapsed_seconds') for j in jobs]
-    recorded_elapsed=sum(elapsed) if all(isinstance(v,(int,float)) for v in elapsed) else None
+    recorded_elapsed=sum(elapsed) if elapsed and all(isinstance(v,(int,float)) for v in elapsed) else None
     final_temperatures={p['job_id']:{k:p.get(k) for k in ('job_id','iteration','temperatures','observed_at','source')}
                         for p in data['points'] if p.get('temperatures')}
     return dict(schema_version=1,task_id=task_id,generated_at=now(),identity=state['binding'],
+        execution_version=selected['version_id'] if selected else 'all',execution_version_details=selected,
         scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
         calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
         monitor=data,temperature_results=list(final_temperatures.values()) or {'status':'NOT_AVAILABLE'},
@@ -46,10 +56,10 @@ def snapshot(app,task_id):
         pdf_url=f'/api/ui/tasks/{task_id}/report.pdf')
 
 
-def generate(app,root,workspace,task_id):
+def generate(app,root,workspace,task_id,execution_version='current'):
     from dsh_fluent.history import atomic_json
     from ..capability_unlock.resources import safe_path
-    value=snapshot(app,task_id)
+    value=snapshot(app,task_id,execution_version)
     directory=safe_path(workspace,Path(workspace)/'reports'/task_id)
     directory.mkdir(parents=True,exist_ok=True)
     stem=uuid4().hex;source=directory/(stem+'.json');output=directory/(stem+'.pdf')
@@ -67,10 +77,10 @@ def generate(app,root,workspace,task_id):
 
 def install(app,root,workspace,owned):
     @app.get('/api/ui/tasks/{task_id}/report')
-    async def get_report(task_id:str):
-        owned(task_id);return await asyncio.to_thread(snapshot,app,task_id)
+    async def get_report(task_id:str,execution_version:str='current'):
+        owned(task_id);return await asyncio.to_thread(snapshot,app,task_id,execution_version)
     @app.get('/api/ui/tasks/{task_id}/report.pdf')
-    async def get_pdf(task_id:str):
+    async def get_pdf(task_id:str,execution_version:str='current'):
         owned(task_id)
-        output=await asyncio.to_thread(generate,app,root,workspace,task_id)
+        output=await asyncio.to_thread(generate,app,root,workspace,task_id,execution_version)
         return FileResponse(output,media_type='application/pdf',filename='DSH-Fluent-'+task_id+'.pdf')

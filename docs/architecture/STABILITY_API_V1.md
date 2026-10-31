@@ -66,6 +66,52 @@ Desktop launch uses `/?fresh=1#access=...` without task ID. Frontend must show a
 new session and must NOT call reset/delete or restore localStorage's previous task.
 History and running Jobs stay intact. Existing owner identity is retained for history.
 
+### Execution revisions and reauthorization (2026-10-31)
+
+The same Task retains prior/mapping approvals when their model identities and mapping
+contract are unchanged. POST `/api/ui/tasks/{id}/execution-versions` accepts
+`{request_id,base_execution_sha,plan_object}` through the existing human-control/owner
+boundary. It compiles against pinned persisted native evidence without connecting
+Fluent. A new scientific version always requires a new execution-stage review, even
+if its plan is identical to a previous version. The original third-stage review is
+the sole execution trigger; no fourth approval, new Agent or new Runner is introduced.
+Old campaign, draft and review records remain history. Native connection/scanning and
+fresh admission run only after the new execution approval, within its hard budget.
+
+GET `/execution-versions` and Task projection expose `execution_versions` (GET also
+aliases `versions`) and `current_execution_version` (object/null). Version fields:
+`{version_id,number,request_id,execution_sha,plan_id,base_execution_sha,created_at,
+status,review_id,campaign_id}`. Legacy cards use `legacy:<plan_id>`. POST returns
+`{version,projection,created}` with201/200 for creation/exact idempotent replay.
+Historical approval-request replay returns only its historical receipt and never
+approves/submits the current version. Different payload with the same key is409.
+
+Monitor accepts optional `execution_version` (default `all`); report/PDF default to
+`current`. Canonical version IDs, `current`, and `all` are accepted. JSON responds
+with its canonical `execution_version`. Filtering applies to Jobs AND persistent
+sample IDs; an unrun new version has no old curves, temperatures or Gate conclusion.
+
+PlanObject optionally accepts `temperature_history_scope: full`. With a thermal
+guard the existing Runner computes and records real reports after every actual
+iteration. The last201 samples alone still feed the unchanged Gate; full histories
+are descriptive observations, never interpolated or a different convergence rule.
+Samples currently become available when the MCP solve response is returned.
+
+LOCAL_AUTH_REQUIRED403 means8-hour credential expiry or a new service epoch. It
+does not imply a scientific operation failed. UI retains unknown request IDs, blocks
+POST actions, and explicitly directs the user to the original desktop launcher.
+Launcher `--resume-task <owned_task_id>` or `--reauthorize` safely reissues the same
+owner's short-lived ticket without widening permissions. A recorded browser reauth
+intent can resume that Task after launcher authorization; ordinary launches without
+such intent still open blank. Restored clients refresh bootstrap/CSRF then reconcile
+receipts and replay events using GET only. TTL, HttpOnly, same-origin and owner
+checks remain unchanged.
+
+Additional409 codes: EXECUTION_VERSION_BASE_CHANGED, EXECUTION_VERSION_MAPPING_CHANGED,
+EXECUTION_VERSION_BUSY, EXECUTION_VERSION_UNCERTAIN, EXECUTION_VERSION_EVIDENCE_INVALID,
+EXECUTION_VERSION_NOT_FOUND, EXECUTION_VERSION_REQUIRES_APPROVED_PREFLIGHT,
+EXECUTION_VERSION_COMPILED_CONTRACT_CHANGED, EXECUTION_VERSION_REQUIRED.
+
 Error codes use existing `{code}` or FastAPI `{detail:code}` envelopes:
 403 LOCAL_AUTH_REQUIRED / HUMAN_CONTROL_REQUIRED; 404 TASK_NOT_FOUND_OR_NOT_OWNED;
 409 IDEMPOTENCY_CONFLICT / OPERATION_UNCERTAIN_NO_REPLAY / EXECUTION_EVIDENCE_OR_MODEL_CHANGED /
