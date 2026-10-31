@@ -87,13 +87,21 @@ class ExecutionVersions:
         profile=item['profile']
         if profile.get('case_sha256')!=resources.get('case') or profile.get('signature_sha256')!=digest(profile['signature']):
             raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
-        if sha(safe_path(c.evidence,item['raw_path'],exists=True))!=item['raw_sha256']:
+        if sha(self.evidence_path(item['raw_path']))!=item['raw_sha256']:
             raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
+
+    def evidence_path(self,path):
+        p=Path(path)
+        # Only pinned original-plan evidence is passed here. A prior Web instance
+        # has its own immutable evidence directory under the same owned root.
+        historical=self.c.root/'evidence/ui-v05'
+        if p.is_relative_to(historical):return safe_path(historical,p,exists=True)
+        return self.broker._evidence_path(p)
 
     def recorded(self,task,base_plan):
         c=self.c
         for p,expected in base_plan['files'].items():
-            if sha(self.broker._evidence_path(p))!=expected:raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
+            if sha(self.evidence_path(p))!=expected:raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
         for p in base_plan['files']:
             path=Path(p)
             if path.suffix!='.json' or not path.is_relative_to(c.workspace):continue

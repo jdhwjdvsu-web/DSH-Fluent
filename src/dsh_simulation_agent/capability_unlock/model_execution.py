@@ -292,7 +292,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
         if len(points)!=intent.termination.max_trials:raise ValueError('POINT_COUNT_MUST_MATCH_PLAN_TRIAL_BUDGET')
         checked=broker.checked_points(experiment,points)
     elif plan.points is not None:raise ValueError('OPTIMIZATION_USES_THE_EXISTING_OPTUNA_SAMPLER')
-    result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best)
+    result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best,recorded=bool(recorded))
     if identifier:
         previous=result['id'];result['id']=identifier
         broker.plans[identifier]=broker.plans.pop(previous)

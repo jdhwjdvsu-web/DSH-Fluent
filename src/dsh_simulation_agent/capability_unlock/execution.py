@@ -68,7 +68,8 @@ class ExecutionBroker:
             ExperimentSpec.from_dict(p['native_spec']),ResolvedTaskObject.model_validate(p['resolved_task']))
         def admission(*unused):
             for path,expected in plan['files'].items():
-                if sha(self._evidence_path(path))!=expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
+                checked=self.versions.evidence_path(path) if plan.get('recorded_evidence_only') else self._evidence_path(path)
+                if sha(checked)!=expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
             if plan.get('recorded_evidence_only'):
                 row=self.versions.get(plan['task'],plan['execution_version_id'])
                 self.versions.validate_inherited(row)
@@ -190,7 +191,7 @@ class ExecutionBroker:
             raise ValueError('NONZERO_FIXED_CANDIDATE_REQUIRED')
         return result
 
-    def stage_qualified(self, task, experiment, registry, *, independent_admission, fixed_points=None, verification=None):
+    def stage_qualified(self, task, experiment, registry, *, independent_admission, fixed_points=None, verification=None, recorded=False):
         """Trusted Python integration hook, not a remotely callable qualification API.
 
         independent_admission must re-read the current domain evidence and raise on
@@ -232,7 +233,7 @@ class ExecutionBroker:
         for path in evidence.values():
             if not isinstance(path,(str,Path)):
                 raise ValueError('QUALIFICATION_ARTIFACT_PATH_REQUIRED_NOT_PASS_FLAG')
-            path = str(self._evidence_path(path))
+            path = str(self.versions.evidence_path(path) if recorded else self._evidence_path(path))
             files[path] = sha(path)
         trials = experiment.resolved_task.task.termination.max_trials
         if not 1 <= trials <= 100:
@@ -478,7 +479,7 @@ class ExecutionBroker:
                 or digest(plan['payload']) != plan['sha256']):
             raise ValueError('EXECUTION_CODE_OR_PAYLOAD_CHANGED')
         for path, expected in plan['files'].items():
-            self._evidence_path(path)
+            (self.versions.evidence_path(path) if plan.get('recorded_evidence_only') else self._evidence_path(path))
             if sha(path) != expected:raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
         self.admissions[identifier](experiment,registry)
         if plan.get('recorded_evidence_only'):

@@ -42,9 +42,13 @@ EXTRA=[
 ]
 # Structured plan objects are accepted only here; every other execution tool takes a plan_id.
 from .model_execution import PlanObject
+# The review-only HTTP version API owns recording options. Preserve the existing
+# native DSH tool contract/Session fingerprint; no native tool is added or changed.
+_native_plan_schema=PlanObject.model_json_schema()
+_native_plan_schema['properties'].pop('temperature_history_scope',None)
 EXTRA += [
  ('simulation_scan','Read the current connected independent Case with the existing strict read-only scanner. Registers actual parameters, metrics, inlet-angle conventions and solver/Gate defaults from matching scientific configuration. Never initializes or solves. Use fluent_connect first. Query capability_operations for the complete proposal_schema before preparing a plan.',obj()),
- ('simulation_prepare','Compile a structured plan_object against a current snapshot_id. proposal is SimulationTaskObject; bindings map each variable ID to direct parameter_id or inlet_direction_angle_xy object_name. Modes fixed_points (baseline first) or optimization. Plan budgets include optional independent verification. Returns plan_id; never submits a Job.',obj({'snapshot_id':STRING,'plan_object':PlanObject.model_json_schema()},['snapshot_id','plan_object'])),
+ ('simulation_prepare','Compile a structured plan_object against a current snapshot_id. proposal is SimulationTaskObject; bindings map each variable ID to direct parameter_id or inlet_direction_angle_xy object_name. Modes fixed_points (baseline first) or optimization. Plan budgets include optional independent verification. Returns plan_id; never submits a Job.',obj({'snapshot_id':STRING,'plan_object':_native_plan_schema},['snapshot_id','plan_object'])),
  ('simulation_submit','Submit a prepared plan_id through the existing Worker, Runner and Gate. Includes the budgeted independent best verification. Idempotent; never pass prose or a plan object as plan_id.',obj({'plan_id':{'type':'string','pattern':'^execution-[a-f0-9]{32}$'}},['plan_id'])),
  ('simulation_status','Read this Task plan/campaign status and persistent Job IDs. Agent idle is not Job completion.',obj({'plan_id':STRING},['plan_id'])),
  ('simulation_results','Read available results and Gate evidence for this Task plan_id. Never creates a Job or substitutes historical results.',obj({'plan_id':STRING},['plan_id'])),

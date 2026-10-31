@@ -91,6 +91,31 @@ def test_full_history_preserves_exact_iteration_work_and_original_last201_gate(c
     assert len(capsys.readouterr().out.splitlines())==2500
 
 
+def test_native_tool_schema_is_byte_compatible_with_existing_sessions(tmp_path):
+    from dsh_simulation_agent.capability_unlock.tools import UnlockTools
+    from dsh_simulation_agent.ui_v05.domain import fingerprint
+    tools=UnlockTools(NS(workspace=tmp_path,scans={}),NS(app=None))
+    assert fingerprint(tools.schemas())=='dcaec96bb2974d16b9f4f0579055ce3170acd0cea3f1403d473a4c943bc4ff7b'
+
+
+def test_pinned_scan_from_previous_web_instance_compiles_without_contacting_fluent(thermal,monkeypatch):
+    broker,oldscan,plan,_,signature=thermal;c=broker.controller
+    previous=c.root/'evidence/ui-v05/previous-instance';previous.mkdir(parents=True);c.evidence=previous
+    def host(code):
+        p=previous/'native-host.json';p.write_text(json.dumps({'code':code,'value':signature}))
+        return {'value':copy.deepcopy(signature),'evidence':str(p),'sha256':sha(p)}
+    monkeypatch.setattr(c.native,'host',host)
+    scan=collect_snapshot(c.native,resources=c.resources('task'),code_identity=c.code_identity())
+    old=broker.compile('task','session',scan['snapshot_id'],plan)
+    human_accept(c.app.state.reviews,'task','execution')
+    current=c.root/'evidence/ui-v05/new-instance';current.mkdir();c.evidence=current
+    monkeypatch.setattr(c.native,'require',lambda *a:pytest.fail('recorded compilation must not start Fluent'))
+    base=c.app.state.reviews.current('task')['stages']['execution']['draft']['sha']
+    result,_=broker.versions.create('task',uuid4().hex,base,revision(plan))
+    assert result['current_execution_version']['status']=='AWAITING_REVIEW'
+    with pytest.raises(ValueError):broker.versions.evidence_path(c.root.parent/'outside.json')
+
+
 def test_response_loss_after_draft_publish_recovers_one_version(version_base,monkeypatch):
     broker,_,plan,_=version_base;c=broker.controller
     base=c.app.state.reviews.current('task')['stages']['execution']['draft']['sha'];request=uuid4().hex
