@@ -159,7 +159,8 @@ class ExecutionVersions:
         plan_id='execution-'+uuid5(NAMESPACE_URL,identifier).hex
         try:
             public=compile_plan(self.broker,task,c.app.state.store.task(task)['session_id'],row['snapshot_sha256'],row['plan_object'],
-                recorded=(item,snapshot_path),version_id=identifier,identifier=plan_id)
+                recorded=(item,snapshot_path),version_id=identifier,identifier=plan_id,
+                expected_contract=reviews.current(task)['stages']['execution']['draft']['payload']['content']['compiled_contract'] if row.get('execution_sha') else None)
         except (ValueError,OSError) as exc:
             row.update(status='COMPILE_FAILED',error=str(exc)[:300]);self._save(row)
             raise
@@ -190,12 +191,13 @@ class ExecutionVersions:
                 result=self.c.tools.call(name,args,task_id=task,session_id=session,call_id='version-preflight-'+uuid5(NAMESPACE_URL,row['version_id']+name+now()).hex)
                 self.c.app.state.store.event(task,'tool.result',result)
                 if not result.get('ok'):raise ValueError(result.get('error',{}).get('code','EXECUTION_VERSION_PREFLIGHT_FAILED'))
-            previous=self.broker.plans[plan_id][0]
-            compiled=compile_plan(self.broker,task,session,result['data']['snapshot_id'],row['plan_object'],
-                version_id=row['version_id'],identifier=plan_id,publish=False)
-            # Approval binds the scientific contract, never a historical endpoint.
-            if self.broker.scientific_contract(compiled)!=self.broker.scientific_contract(self.broker.public_plan(previous)):
+            approved=self.c.app.state.reviews.require(task,'execution')
+            content=approved['draft']['payload']['content']
+            if content.get('execution_version_id')!=row['version_id'] or content['plan_object']!=row['plan_object']:
                 raise ValueError('EXECUTION_VERSION_COMPILED_CONTRACT_CHANGED')
+            compiled=compile_plan(self.broker,task,session,result['data']['snapshot_id'],row['plan_object'],
+                version_id=row['version_id'],identifier=plan_id,publish=False,expected_contract=content['compiled_contract'])
+            # Approval binds the scientific contract, never a historical endpoint.
             self.broker.plans[plan_id][0]['seconds']=row['plan_object']['seconds']
             self.broker._persist_plan(self.broker.plans[plan_id][0],self.broker.plans[plan_id][2])
             self.c.app.state.store.event(task,'ui.recovery.completed',{'code':'EXECUTION_VERSION_PREFLIGHT_COMPLETE','version_id':row['version_id']})

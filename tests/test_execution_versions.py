@@ -179,6 +179,21 @@ def test_pending_version_can_refresh_qualified_platform_code_without_new_scienti
     assert broker.plans[v['plan_id']][0]['code']=='OFFLINE_NEW_QUALIFIED_RELEASE'
 
 
+def test_scientific_contract_mismatch_never_replaces_review_bound_plan(version_base):
+    from dsh_simulation_agent.capability_unlock.model_execution import compile_plan
+    broker,_,plan,_=version_base;c=broker.controller
+    base=c.app.state.reviews.current('task')['stages']['execution']['draft']['sha']
+    v=broker.versions.create('task',uuid4().hex,base,revision(plan))[0]['current_execution_version'];row=broker.versions.get('task',v['version_id'])
+    path=c.workspace/'execution-plan-records'/(v['plan_id']+'.json');before=sha(path)
+    expected=copy.deepcopy(c.app.state.reviews.current('task')['stages']['execution']['draft']['payload']['content']['compiled_contract'])
+    expected['budget']['iterations']=2499
+    source=Path(row['snapshot_path']);item=json.loads(source.read_text(encoding='utf-8'))
+    with pytest.raises(ValueError,match='COMPILED_CONTRACT_CHANGED'):
+        compile_plan(broker,'task','session',row['snapshot_sha256'],row['plan_object'],recorded=(item,source),
+            version_id=v['version_id'],identifier=v['plan_id'],expected_contract=expected)
+    assert sha(path)==before and c.app.state.reviews.current('task')['stages']['execution']['draft']['sha']==v['execution_sha']
+
+
 def test_pending_version_mechanically_blocks_native_solver_tools(api_version_base,monkeypatch):
     app,client,h,task,plan,old,review,native=api_version_base;c=app.state.capability;tid=task['id']
     c.execution.versions.create(tid,uuid4().hex,review['draft_sha'],revision(plan))

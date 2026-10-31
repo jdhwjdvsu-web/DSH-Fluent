@@ -217,7 +217,7 @@ def resolve_mapping(intent, bindings, profile):
     return resolved,reg
 
 
-def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=None, version_id=None, identifier=None, publish=True):
+def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=None, version_id=None, identifier=None, publish=True, expected_contract=None):
     broker.controller.app.state.reviews.require(task,'mapping')
     plan=PlanObject.model_validate(plan_object);c=broker.controller
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
@@ -293,10 +293,6 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
         checked=broker.checked_points(experiment,points)
     elif plan.points is not None:raise ValueError('OPTIMIZATION_USES_THE_EXISTING_OPTUNA_SAMPLER')
     result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best,recorded=bool(recorded))
-    if identifier:
-        previous=result['id'];result['id']=identifier
-        broker.plans[identifier]=broker.plans.pop(previous)
-        broker.admissions[identifier]=broker.admissions.pop(previous)
     if checked:
         result['payload']['fixed_points']=checked
         result['execution_kind']='FIXED_POINTS'
@@ -306,6 +302,12 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     if version_id:result['execution_version_id']=version_id
     if version_id:result['seconds']=plan.seconds
     if recorded:result['recorded_evidence_only']=True
+    if expected_contract is not None and broker.scientific_contract(broker.public_plan(result))!=expected_contract:
+        raise ValueError('EXECUTION_VERSION_COMPILED_CONTRACT_CHANGED')
+    if identifier:
+        previous=result['id'];result['id']=identifier
+        broker.plans[identifier]=broker.plans.pop(previous)
+        broker.admissions[identifier]=broker.admissions.pop(previous)
     broker._persist_plan(result,reg)
     if publish:broker.prepare(task,result['id'],plan.seconds,recorded_only=bool(recorded))
     return broker.public_plan(result)
