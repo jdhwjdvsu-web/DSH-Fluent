@@ -17,8 +17,8 @@ const authListeners=new Set<(expired:boolean)=>void>();
 export function authRequired(){return authExpired}
 export function onAuthChange(listener:(expired:boolean)=>void){authListeners.add(listener);return ()=>{authListeners.delete(listener)}}
 function setAuthExpired(value:boolean){authExpired=value;for(const listener of authListeners)listener(value)}
-export function responseError(status:number,code:string){if(code==='LOCAL_AUTH_REQUIRED')setAuthExpired(true);return new ApiError(status,code)}
-export function uncertainResponse(error:unknown){return !(error instanceof ApiError)||error.code==='LOCAL_AUTH_REQUIRED'||error.status>=500||error.status===408||error.code.includes('UNCERTAIN')}
+export function responseError(status:number,code:string){if(['LOCAL_AUTH_REQUIRED','HUMAN_CONTROL_REQUIRED'].includes(code))setAuthExpired(true);return new ApiError(status,code)}
+export function uncertainResponse(error:unknown){return !(error instanceof ApiError)||['LOCAL_AUTH_REQUIRED','HUMAN_CONTROL_REQUIRED'].includes(error.code)||error.status>=500||error.status===408||error.code.includes('UNCERTAIN')}
 
 const explanations:Record<string,string>={
   TASK_EXECUTION_ACTIVE_NO_RESET:'当前模型仍有运行中的实验，请先结束实验后再新建任务。',
