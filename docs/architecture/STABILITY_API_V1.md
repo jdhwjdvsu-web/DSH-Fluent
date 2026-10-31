@@ -92,8 +92,10 @@ with its canonical `execution_version`. Filtering applies to Jobs AND persistent
 sample IDs; an unrun new version has no old curves, temperatures or Gate conclusion.
 
 PlanObject optionally accepts `temperature_history_scope: full`. With a thermal
-guard the existing Runner computes and records real reports after every actual
-iteration. The last201 samples alone still feed the unchanged Gate; full histories
+guard the existing Runner computes real reports every5 iterations before the last
+window, then every iteration for the last201. Explicit measured iteration offsets
+preserve actual indices across unequal chunks; no missing points are invented.
+The last201 samples alone still feed the unchanged Gate; full histories
 are descriptive observations, never interpolated or a different convergence rule.
 Samples currently become available when the MCP solve response is returned.
 

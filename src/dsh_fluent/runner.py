@@ -477,7 +477,7 @@ class FluentExperimentRunner:
         constraints = _evaluate_constraints(reports, self.spec.constraints)
         residuals = parse_last_residuals(stdout)
         iteration_statistics = parse_iteration_statistics(stdout, initial_segment_iterations=(
-            (1 if (self.spec.execution_contract or {}).get('temperature_history_scope')=='full' else self.spec.solver.iterations - self.spec.solver.thermal_guard['window'])
+            (min(5,self.spec.solver.iterations-self.spec.solver.thermal_guard['window']) if (self.spec.execution_contract or {}).get('temperature_history_scope')=='full' else self.spec.solver.iterations - self.spec.solver.thermal_guard['window'])
             if self.spec.solver.thermal_guard else (
                 self.spec.solver.combustion_preset['cold_iterations']
                 if self.spec.solver.combustion_preset else None)))
@@ -513,11 +513,19 @@ class FluentExperimentRunner:
             from .codegen import normalize_computed_reports
             names=set(self.spec.solver.thermal_guard['temperature_reports'])
             last=(residuals or {}).get('iteration')
+            offsets=payload.get('temperature_iteration_offsets')
+            if offsets is not None:
+                if (len(offsets)!=len(thermal_raw) or any(type(x) is not int for x in offsets)
+                        or any(a>=b for a,b in zip(offsets,offsets[1:])) or offsets[0]<1
+                        or offsets[-1]!=iteration_statistics['iterations_actual']):
+                    raise FluentExperimentError('Recorded temperature iteration offsets do not match actual solve work')
             for index,snapshot in enumerate(thermal_raw):
                 # Thermal-guard report definitions are generated separately and
                 # need not be members of the task's general ReportSpec list.
                 reports_at_iteration=normalize_computed_reports(snapshot,names)
-                result['temperature_history'].append({'iteration':last-len(thermal_raw)+index+1 if last is not None else None,
+                iteration=(last-iteration_statistics['iterations_actual']+offsets[index] if last is not None and offsets is not None else
+                    last-len(thermal_raw)+index+1 if last is not None else None)
+                result['temperature_history'].append({'iteration':iteration,
                     'temperatures':reports_at_iteration})
         from .native_command_errors import native_command_errors
         result['native_command_errors'] = native_command_errors(stdout)

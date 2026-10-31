@@ -274,7 +274,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
                 raw['optimization'][key]=reference.get(key)
             spec=ExperimentSpec.from_dict(raw)
         return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
-            execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full'} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
+            execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full','temperature_sampling':{'before_window_interval':5,'gate_window_interval':1,'interpolation':False}} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
                 'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
     def evidence(*unused):

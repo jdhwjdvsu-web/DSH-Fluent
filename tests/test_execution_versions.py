@@ -1,5 +1,5 @@
 """Execution revision fault contracts. Provider/Fluent boundaries are OFFLINE ONLY."""
-import copy,json,time
+import asyncio,copy,json,time
 from pathlib import Path
 from types import SimpleNamespace as NS
 from uuid import uuid4
@@ -75,20 +75,22 @@ def test_full_history_preserves_exact_iteration_work_and_original_last201_gate(c
     count=2500
     def iterate(iter_count):
         nonlocal count
-        assert iter_count==1;count+=iter_count
+        assert iter_count in (1,4,5);count+=iter_count
     def compute(report_defs):
         # Initial large drift must remain visible without changing the original last-window Gate.
         return [{'heat':[0.,'W'],'in':[1.,'kg/s'],'out':[-1.,'kg/s'],'max':[330.+(5000-count)*.0001,'K'],'avg':[329.+(5000-count)*.0001,'K']}]
     env={'solver':NS(settings=NS(solution=NS(run_calculation=NS(iterate=iterate),report_definitions=NS(compute=compute))))}
     exec('\n'.join(solve_lines(guard,2500,record_full=True)),env)
-    full=env['__vp_full_thermal_history_raw'];tail=env['__vp_thermal_history_raw'];assert len(full)==2500 and count==5000
+    full=env['__vp_full_thermal_history_raw'];tail=env['__vp_thermal_history_raw'];assert len(full)==661 and count==5000
+    offsets=env['__vp_temperature_iteration_offsets']
+    assert offsets[:2]==[5,10] and offsets[-202:]==list(range(2299,2501))
     assert tail==full[-201:]
     thresholds={n:.001 for n in ['continuity','x-velocity','y-velocity','z-velocity','energy','k','omega']}
     stdout='\n'.join(str(i)+' '+' '.join(['1e-7']*7)+' 0:00:00 0' for i in range(2500,5001))
     result=evaluate_thermal_guard(guard,tail,stdout,thresholds)
     assert result['passed'] and result['samples']==201
     assert max(result['temperature_spans_K'].values())<.1
-    assert len(capsys.readouterr().out.splitlines())==2500
+    assert len(capsys.readouterr().out.splitlines())==661
 
 
 def test_native_tool_schema_is_byte_compatible_with_existing_sessions(tmp_path):
@@ -96,6 +98,40 @@ def test_native_tool_schema_is_byte_compatible_with_existing_sessions(tmp_path):
     from dsh_simulation_agent.ui_v05.domain import fingerprint
     tools=UnlockTools(NS(workspace=tmp_path,scans={}),NS(app=None))
     assert fingerprint(tools.schemas())=='dcaec96bb2974d16b9f4f0579055ce3170acd0cea3f1403d473a4c943bc4ff7b'
+
+
+@pytest.mark.parametrize('bad_offset',[False,True])
+def test_runner_keeps_sparse_native_indices_and_rejects_fabricated_offsets(thermal,tmp_path,monkeypatch,bad_offset):
+    from dsh_fluent.runner import FluentExperimentRunner,FluentExperimentError
+    broker,scan,plan,_,_=thermal
+    compiled=broker.compile('task','session',scan['snapshot_id'],revision(plan));_,experiment,registry=broker.plans[compiled['id']]
+    spec=experiment.native_spec;guard=spec.solver.thermal_guard
+    offsets=list(range(5,2299,5))+[2299]+list(range(2300,2501))
+    raw=[[{guard['heat_net_report']:[0.,'W'],guard['mass_in_report']:[1.,'kg/s'],guard['mass_out_report']:[-1.,'kg/s'],
+        guard['temperature_reports'][0]:[330.-x*.00001,'K'],guard['temperature_reports'][1]:[329.-x*.00001,'K']}] for x in offsets]
+    parameters=spec.design_points[0].values
+    reports={r.name:[329.975 if r.unit=='K' else 0.,r.unit] for r in spec.reports}
+    payload={'parameters':parameters,'computed_reports':reports,'thermal_history_raw':raw[-201:],
+        'temperature_history_raw':raw,'temperature_iteration_offsets':offsets,
+        'execution_context_load_ack':{'state':'VALID','case_load_acknowledged':True,'case_sha256':spec.connection.baseline_sha256,
+            'data_load_acknowledged':True,'data_sha256':guard['data_sha256']}}
+    if bad_offset:payload['temperature_iteration_offsets']=offsets[:-1]+[2499]
+    header='iter continuity x-velocity y-velocity z-velocity energy k omega time/iter'
+    stdout=header+'\n'+'\n'.join(str(i)+' '+' '.join(['1e-7']*7)+' 0:00:00 '+str(5 if i==2500 else 0) for i in range(2500,5001))
+    stdout+='\nVEGAPUNK_FLUENT_RESULT='+repr(payload)
+    runner=FluentExperimentRunner(spec,tmp_path/'runner',execution_context=(experiment,registry));runner._client=object()
+    runner._session_observation=NS(fluent_session_id='OFFLINE',identity_status='OFFLINE',mcp_server_epoch_id='OFFLINE',connection_generation=1)
+    async def checked(*a,**kw):pass
+    async def execute(*a,**kw):return {'stdout':stdout}
+    monkeypatch.setattr(runner,'_check_session',checked);monkeypatch.setattr(runner,'_validated_run_code',execute)
+    if bad_offset:
+        with pytest.raises(FluentExperimentError,match='offsets'):asyncio.run(runner.evaluate_point(parameters,name='OFFLINE'))
+    else:
+        result=asyncio.run(runner.evaluate_point(parameters,name='OFFLINE'))
+        assert result['iterations_actual']==2500 and len(result['temperature_history'])==661
+        assert result['temperature_history'][0]['iteration']==2505 and result['temperature_history'][-1]['iteration']==5000
+        assert [x['iteration'] for x in result['temperature_history'][-201:]]==list(range(4800,5001))
+        assert result['thermal_guard']['samples']==201 and result['thermal_guard']['passed']
 
 
 def test_pinned_scan_from_previous_web_instance_compiles_without_contacting_fluent(thermal,monkeypatch):

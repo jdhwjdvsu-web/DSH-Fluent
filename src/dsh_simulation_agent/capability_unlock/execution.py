@@ -459,6 +459,7 @@ class ExecutionBroker:
         return {k:v for k,v in plan.items() if k!='payload'}|{'full_plan_artifact':str(path),
             'full_plan_file_sha256':sha(path),'fixed_points':plan['payload'].get('fixed_points'),
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
+            **({'temperature_sampling':raw.get('execution_contract',{}).get('temperature_sampling')} if raw.get('execution_contract',{}).get('temperature_sampling') else {}),
             'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
 
     def _current(self, task, identifier, *, recorded_only=False):
@@ -494,7 +495,7 @@ class ExecutionBroker:
 
     @staticmethod
     def scientific_contract(public):
-        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind')}
+        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling') if k in public}
 
     def prepare(self, task, identifier, seconds, *, recorded_only=False):
         self.controller.app.state.reviews.require(task,'mapping')
@@ -515,7 +516,7 @@ class ExecutionBroker:
             'budget':json.dumps(public['budget'],ensure_ascii=False,sort_keys=True),
             'gate':json.dumps({'solver':public['solver'],'reports':public['reports']},ensure_ascii=False,sort_keys=True),
             'verification_strategy':str(plan['verification_limit'])+' budgeted independent verification(s)',
-            'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind'}}}
+            'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling'}}}
         if plan.get('execution_version_id'):
             row=self.versions.get(task,plan['execution_version_id'])
             content.update(execution_version_id=row['version_id'],execution_version_number=row['number'],

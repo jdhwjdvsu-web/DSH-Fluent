@@ -187,6 +187,7 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
         lines.append("__vp_payload['combustion_stage_history'] = __vp_combustion_stage_history")
     if spec.solver.thermal_guard and (spec.execution_contract or {}).get('temperature_history_scope')=='full':
         lines.append("__vp_payload['temperature_history_raw'] = __vp_full_thermal_history_raw")
+        lines.append("__vp_payload['temperature_iteration_offsets'] = __vp_temperature_iteration_offsets")
     if spec.solver.numerical_policy:
         lines.append("__vp_payload['numerical_policy_evidence'] = __vp_numeric_evidence")
     if axis_names:
