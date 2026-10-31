@@ -1,5 +1,5 @@
 export type MonitorPoint={id:number;job_id:string;trial_id?:string;iteration:number;residuals:Record<string,number|null>;temperatures:Record<string,{value:number|null;unit:string}>;gate:any;observed_at:string|null;elapsed_seconds:number|null;source:string};
-export type MonitorData={schema_version:number;task_id:string;server_time:string;points:MonitorPoint[];next_cursor:number;has_more:boolean;jobs:any[];runs:any[];availability:string};
+export type MonitorData={execution_version?:string;schema_version:number;task_id:string;server_time:string;points:MonitorPoint[];next_cursor:number;has_more:boolean;jobs:any[];runs:any[];availability:string};
 export type Sample={x:number;y:number|null;point:MonitorPoint};
 export function mergePoints(old:MonitorPoint[],incoming:MonitorPoint[]){
  const map=new Map(old.map(p=>[p.id,p]));for(const p of incoming)if(Number.isFinite(p.id)&&Number.isFinite(p.iteration))map.set(p.id,p);

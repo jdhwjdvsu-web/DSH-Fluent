@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {visibleText,observable,connectEvents,sendMessage} from '../src/api.ts';
+import {api,ApiError,authRequired,onAuthChange,uncertainResponse,bootstrap,visibleText,observable,connectEvents,sendMessage} from '../src/api.ts';
 
 test('browser projection excludes hidden reasoning and provider replay',()=>{
   const row={id:1,kind:'session.event',created_at:'2026-01-01',payload:{type:'assistant/message',data:{message:{content:[{type:'reasoning',text:'HIDDEN'},{type:'text',text:'VISIBLE'}]}}}};
@@ -41,4 +41,10 @@ test('SSE failure closes stream and explicitly backfills after last delivered cu
  class Events {handlers:Record<string,Function>={};closed=false;constructor(){source=this}addEventListener(name:string,fn:Function){this.handlers[name]=fn}close(){this.closed=true}}
  (globalThis as any).EventSource=Events;(globalThis as any).window={setTimeout:(fn:Function)=>{reconnect=fn;return 1}};
  try{const close=connectEvents('TEST',rows=>ids.push(...rows.map(r=>r.id)),()=>{});await new Promise(r=>setTimeout(r,0));const first=source;first.onerror();assert.equal(first.closed,true);reconnect();await new Promise(r=>setTimeout(r,0));assert.match(paths[1],/after=5$/);assert.deepEqual(ids,[5,6]);close()}finally{globalThis.fetch=prior.fetch;(globalThis as any).EventSource=prior.source;(globalThis as any).window=prior.window}
+});
+
+test('expired authorization blocks mutations, retains unknown receipt semantics and permits GET-only recovery',async()=>{
+ const previous=globalThis.fetch;const priorLocation=(globalThis as any).location;const calls:string[]=[];const transitions:boolean[]=[];const stop=onAuthChange(v=>transitions.push(v));
+ globalThis.fetch=(async(path:any,options:any)=>{calls.push((options?.method||'GET')+' '+path);return {ok:path==='/api/ui/bootstrap',status:403,json:async()=>path==='/api/ui/bootstrap'?{human_control:'test'}:{detail:'LOCAL_AUTH_REQUIRED'}} as Response}) as typeof fetch;
+ try{await assert.rejects(api('/protected'),/本地授权已失效/);assert.equal(authRequired(),true);await assert.rejects(sendMessage('test','never send'),/本地授权已失效/);assert.deepEqual(calls,['GET /protected']);assert.equal(uncertainResponse(new ApiError(403,'LOCAL_AUTH_REQUIRED')),true);assert.equal(uncertainResponse(new ApiError(409,'INVALID_PLAN')),false);(globalThis as any).location={hash:''};await bootstrap();assert.equal(authRequired(),false);assert.deepEqual(calls,['GET /protected','GET /api/ui/bootstrap']);assert.deepEqual(transitions,[true,true,false])}finally{stop();globalThis.fetch=previous;(globalThis as any).location=priorLocation}
 });

@@ -1,3 +1,5 @@
+import {useState} from 'react';
+import {currentVersion,versionRuns} from '../executionVersions';
 import type {History,Projection} from '../api';
 import {Tag} from './shared';
 import {RunMonitor} from './RunMonitor';
@@ -22,10 +24,14 @@ function evidence(run:any){
 }
 
 export function HistoryPage({state,history,results}:{state?:Projection|null;history:History|null;results:boolean}){
- const runs=state?.capability?.execution_runs||[];
+ const [selected,setSelected]=useState('');
+ const versions=state?.execution_versions||[];const current=currentVersion(state);const versionId=versions.some(v=>v.version_id===selected)?selected:current;const version=versions.find(v=>v.version_id===versionId);
+ const runs=versionRuns(state?.capability?.execution_runs||[],version);
  return <div className="main-inner"><div className="page-heading"><div><div className="eyebrow">{results?'RESULTS & EVIDENCE':'LIVE SIMULATION'}</div><h1 className="page-title">{results?'结果与真实证据':'运行监控'}</h1><p className="page-subtitle">{state?`${state.binding.model.name} · 当前任务的真实计算记录`:'请先在模型页面建立研究任务。'}</p></div><Tag>{state?'Task '+state.task.id.slice(-8):'未选择任务'}</Tag></div>
- {!results&&<RunMonitor key={state?.task.id||'empty'} task={state?.task.id}/>}
- {!runs.length&&<div className="note">当前任务尚未提交计算。三次科研审批完成后自动开始；历史结果不会作为本任务的新结果。</div>}
+ {!!versions.length&&<div className="monitor-selector"><label>执行版本<select aria-label="查看执行版本" value={versionId} onChange={e=>setSelected(e.target.value)}>{versions.map(v=><option key={v.version_id} value={v.version_id}>版本 {v.number} · {v.status}{v.version_id===current?' · 当前':' · 历史只读'}</option>)}</select></label><span>曲线与报告仅对应所选版本；审批始终针对右侧最新草案。</span></div>}
+ {!results&&<RunMonitor key={(state?.task.id||'empty')+versionId} task={state?.task.id} executionVersion={versionId}/>}
+
+ {!runs.length&&<div className="note">所选执行版本尚未提交计算。第三阶段审批完成后才会开始；旧版本结果不会作为新版本结果。</div>}
  {runs.map((run:any)=>{const summary=run.result?.summary,proof=summary?.verification;return <section className="card below" key={run.plan}>
   <div className="cardhead"><strong>计划 {run.plan}</strong><Tag>{run.status}</Tag></div><div className="cardbody">
   {run.error&&<p role="alert">{run.error}</p>}{run.jobs?.some((j:any)=>j.termination_status==='CONFIRMED_STOPPED')&&<p>已确认专属Worker终止；上方保留原异常记录，本次未重放或补写求解结果。</p>}<p>Job 数量：{run.jobs?.length||0} · 结论：{summary?.best_status||'尚未形成最终最优点或独立复算结论'}</p>

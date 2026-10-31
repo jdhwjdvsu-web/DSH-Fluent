@@ -5,17 +5,27 @@ export type DraftContent = {summary:string;mode?:string;physical_facts?:string[]
 export type Draft = {version:number;sha:string;payload:{content:DraftContent;evidence_event_ids:number[];trust:string;native_readback:string;formal_frozen_prior:boolean}};
 export type Review = {id:string;stage:Stage;draft_sha:string;decision:string;feedback:string;created_at?:string};
 export type EventRow = {id:number;kind:string;payload:any;created_at:string};
-export type Projection = {activity?:AgentActivity;capability?:{native:any;execution_plans:any[];execution_runs:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;status:string;review?:Review}>;messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
+export type ExecutionVersion={version_id:string;number:number;status:string;execution_sha:string;plan_id:string;base_execution_sha:string;created_at:string;review_id?:string;campaign_id?:string;request_id?:string};
+export type Projection = {execution_versions?:ExecutionVersion[];current_execution_version?:ExecutionVersion|string|null;activity?:AgentActivity;capability?:{native:any;execution_plans:any[];execution_runs:any[]};task:{id:string;session_id:string;stopped:number};binding:{model:Model;model_id:string;goal:string;binding_sha256:string};model_resources?:Model;identity_status:string;stages:Record<Stage,{draft:Draft|null;status:string;review?:Review}>;messages:{id:string;text:string;status:string;result:string|null}[];plans:any[];blockers:string[];execution_enabled:boolean;current_jobs:unknown[]};
 export type AgentActivity = {state:string;since?:string;last_activity_at?:string;server_time?:string;received_at?:number;connection?:string;recovery?:string|null;job_state?:string;error?:{code:string;retryable:boolean}|null;tool_name?:string;detail?:string;elapsed_seconds?:number;stale?:boolean};
 export type History = {jobs:any[];comparison:any;source:string;current_task_jobs:number};
 
 let human='';
+export const AUTH_MESSAGE='本地授权已失效，请通过原桌面快捷方式重新授权';
+let authExpired=false;
+const authListeners=new Set<(expired:boolean)=>void>();
+export function authRequired(){return authExpired}
+export function onAuthChange(listener:(expired:boolean)=>void){authListeners.add(listener);return ()=>{authListeners.delete(listener)}}
+function setAuthExpired(value:boolean){authExpired=value;for(const listener of authListeners)listener(value)}
+export function responseError(status:number,code:string){if(code==='LOCAL_AUTH_REQUIRED')setAuthExpired(true);return new ApiError(status,code)}
+export function uncertainResponse(error:unknown){return !(error instanceof ApiError)||error.code==='LOCAL_AUTH_REQUIRED'||error.status>=500||error.status===408||error.code.includes('UNCERTAIN')}
+
 const explanations:Record<string,string>={
   TASK_EXECUTION_ACTIVE_NO_RESET:'当前模型仍有运行中的实验，请先结束实验后再新建任务。',
   TASK_OPERATION_ACTIVE_OR_UNCERTAIN_NO_RESET:'当前模型仍有未完成或结果不确定的操作，旧记录已保留，请先核实实际状态。',
   UNSAVED_NATIVE_STATE_PRESERVED:'当前 Fluent 会话有未保存修改，请先保存后再清空任务。',
   OWNED_CLEANUP_UNCONFIRMED_NO_RESET:'Fluent 会话尚未确认退出，任务记录暂时保留。',
-  LOCAL_AUTH_REQUIRED:'当前页面未获得本机访问凭据或凭据已失效，请重新运行研发启动脚本。',
+  LOCAL_AUTH_REQUIRED:AUTH_MESSAGE,
   LAUNCH_TICKET_INVALID_OR_EXPIRED:'启动凭据已使用或超过有效期，请重新运行研发启动脚本。',
   HUMAN_CONTROL_REQUIRED:'页面授权已更新，请刷新页面后重试。',
   FILE_TYPE_DOES_NOT_MATCH_IMPORT_ENTRY:'文件类型与入口不符：模型入口只接受 .cas.h5；Data 请使用独立关联入口。',
@@ -39,6 +49,7 @@ const explanations:Record<string,string>={
 };
 export class ApiError extends Error {constructor(public status:number, public code:string){super(`${explanations[code]||'请求失败，请根据下列原因处理。'}（HTTP ${status} · ${code}）`)}}
 export async function api<T=any>(path:string, init:RequestInit={}):Promise<T>{
+  if(authExpired&&init.method&&!['GET','HEAD'].includes(init.method)&&path!=='/api/ui/authorize')throw responseError(403,'LOCAL_AUTH_REQUIRED');
   const headers=new Headers(init.headers); if(init.body && typeof init.body==='string')headers.set('content-type','application/json');
   if(init.method && init.method!=='GET')headers.set('x-ui-human-control',human);
   let response:Response;
@@ -47,14 +58,14 @@ export async function api<T=any>(path:string, init:RequestInit={}):Promise<T>{
   try{response=await fetch(path,{...init,signal,headers,credentials:'same-origin'})}
   catch{throw new Error('连接中断，正在核对服务端状态。已启动的计算由 Worker 独立运行，请勿重复提交。')}
   const data=await response.json().catch(()=>{throw new ApiError(502,'INVALID_RESPONSE')});
-  if(!response.ok)throw new ApiError(response.status,typeof data.detail==='string'?data.detail:data.code||JSON.stringify(data.detail)||'INVALID_RESPONSE');
+  if(!response.ok)throw responseError(response.status,typeof data.detail==='string'?data.detail:data.code||JSON.stringify(data.detail)||'INVALID_RESPONSE');
   return data;
 }
 export async function bootstrap(){
   const params=new URLSearchParams(location.hash.slice(1));
   const ticket=params.get('access')||params.get('ticket');
   if(ticket){history.replaceState(null,'',location.pathname+location.search);await api('/api/ui/authorize',{method:'POST',body:JSON.stringify({ticket})})}
-  const result=await api('/api/ui/bootstrap');human=result.human_control;return result}
+  const result=await api('/api/ui/bootstrap');human=result.human_control;setAuthExpired(false);return result}
 export const post=<T=any>(path:string, data:unknown={})=>api<T>(path,{method:'POST',body:JSON.stringify(data)});
 export const uid=()=>crypto.randomUUID();
 export function sendMessage(task:string,text:string,id='p1-message-'+uid()){
