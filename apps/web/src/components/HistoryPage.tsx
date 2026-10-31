@@ -29,7 +29,7 @@ export function HistoryPage({state,history,results}:{state?:Projection|null;hist
  const runs=versionRuns(state?.capability?.execution_runs||[],version);
  return <div className="main-inner"><div className="page-heading"><div><div className="eyebrow">{results?'RESULTS & EVIDENCE':'LIVE SIMULATION'}</div><h1 className="page-title">{results?'结果与真实证据':'运行监控'}</h1><p className="page-subtitle">{state?`${state.binding.model.name} · 当前任务的真实计算记录`:'请先在模型页面建立研究任务。'}</p></div><Tag>{state?'Task '+state.task.id.slice(-8):'未选择任务'}</Tag></div>
  {!!versions.length&&<div className="monitor-selector"><label>执行版本<select aria-label="查看执行版本" value={versionId} onChange={e=>setSelected(e.target.value)}>{versions.map(v=><option key={v.version_id} value={v.version_id}>版本 {v.number} · {v.status}{v.version_id===current?' · 当前':' · 历史只读'}</option>)}</select></label><span>曲线与报告仅对应所选版本；审批始终针对右侧最新草案。</span></div>}
- {!results&&<RunMonitor key={(state?.task.id||'empty')+versionId} task={state?.task.id} executionVersion={versionId}/>}
+ {!results&&<RunMonitor key={(state?.task.id||'empty')+versionId} task={state?.task.id} executionVersion={versionId} version={version} runs={runs}/>}
 
  {!runs.length&&<div className="note">所选执行版本尚未提交计算。第三阶段审批完成后才会开始；旧版本结果不会作为新版本结果。</div>}
  {runs.map((run:any)=>{const summary=run.result?.summary,proof=summary?.verification;return <section className="card below" key={run.plan}>
