@@ -151,6 +151,12 @@ class UnlockTools(WorkbenchTools):
 
     def call(self,name,arguments,*,task_id,session_id,call_id,stopped=False,_parent_key=None):
         common=dict(task_id=task_id,session_id=session_id,call_id=call_id,stopped=stopped)
+        if self.reviews and (name in {'simulation_scan','simulation_prepare'} or (name.startswith('fluent_') and name!='fluent_disconnect')):
+            state=self.reviews.current(task_id);execution=state['stages']['execution']
+            content=(execution.get('draft') or {}).get('payload',{}).get('content',{})
+            if content.get('execution_version_id') and execution['status']!='REVIEWED':
+                return {'ok':False,'tool':name,**common,'error':{'code':'EXECUTION_VERSION_REVIEW_REQUIRED','recoverable':False},
+                    'source':{'solver_contacted':False,'execution_version_id':content['execution_version_id']}}
         if name in {'development_submit','development_changes_status'} and getattr(self,'source_changes',None):
             result={'ok':False,'tool':name,**common,'source':{'solver_contacted':False}}
             try:

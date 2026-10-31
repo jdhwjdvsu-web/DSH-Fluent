@@ -119,7 +119,14 @@ class ExecutionVersions:
         if old:
             if old['request_sha']!=request_sha:raise ValueError('IDEMPOTENCY_CONFLICT')
             row=self.get(task,old['version_id'])
-            if row.get('execution_sha'):return self.projection(task),False
+            if row.get('execution_sha'):
+                stage=reviews.current(task)['stages']['execution']
+                path=safe_path(c.workspace,c.workspace/'execution-plan-records'/(row['plan_id']+'.json'),exists=True)
+                prepared=json.loads(path.read_text(encoding='utf-8'))
+                # A separately qualified platform release may refresh an unapproved
+                # technical compilation. Scientific content and the review SHA stay fixed.
+                if (stage['status']!='AWAITING_REVIEW' or stage['draft']['sha']!=row['execution_sha']
+                        or prepared['code']==c.code_identity()):return self.projection(task),False
         else:
             state=reviews.current(task);base=state['stages']['execution'].get('draft')
             if not base or base['sha']!=base_sha:raise ValueError('EXECUTION_VERSION_BASE_CHANGED')
@@ -158,8 +165,8 @@ class ExecutionVersions:
             raise
         draft=reviews.current(task)['stages']['execution']['draft']
         row.update(plan_id=public['id'],execution_sha=draft['sha'],status='AWAITING_REVIEW');self._save(row)
-        c.app.state.store.event(task,'ui.execution_version.created',dict(version_id=identifier,number=row['number'],execution_sha=draft['sha'],solver_started=False))
-        return self.projection(task),True
+        c.app.state.store.event(task,'ui.execution_version.created',dict(version_id=identifier,number=row['number'],execution_sha=draft['sha'],solver_started=False,technical_refresh=bool(old)))
+        return self.projection(task),not bool(old)
 
     def validate_inherited(self,row):
         state=self.c.app.state.reviews.current(row['task_id'])

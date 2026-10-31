@@ -132,6 +132,26 @@ def test_response_loss_after_draft_publish_recovers_one_version(version_base,mon
         assert db.execute("SELECT COUNT(*) FROM ui_drafts WHERE task_id='task' AND stage='execution'").fetchone()[0]==2
 
 
+def test_pending_version_can_refresh_qualified_platform_code_without_new_scientific_review(version_base,monkeypatch):
+    broker,_,plan,_=version_base;c=broker.controller
+    base=c.app.state.reviews.current('task')['stages']['execution']['draft']['sha'];rid=uuid4().hex
+    v=broker.versions.create('task',rid,base,revision(plan))[0]['current_execution_version']
+    monkeypatch.setattr(c,'code_identity',lambda:'OFFLINE_NEW_QUALIFIED_RELEASE')
+    monkeypatch.setattr(c.native,'require',lambda *a:pytest.fail('No solver before approval'))
+    latest,created=broker.versions.create('task',rid,base,revision(plan))
+    assert not created and latest['current_execution_version']['execution_sha']==v['execution_sha']
+    assert broker.plans[v['plan_id']][0]['code']=='OFFLINE_NEW_QUALIFIED_RELEASE'
+
+
+def test_pending_version_mechanically_blocks_native_solver_tools(api_version_base,monkeypatch):
+    app,client,h,task,plan,old,review,native=api_version_base;c=app.state.capability;tid=task['id']
+    c.execution.versions.create(tid,uuid4().hex,review['draft_sha'],revision(plan))
+    monkeypatch.setattr(c,'connect_native',lambda *a,**kw:pytest.fail('Fluent cannot launch before new execution review'))
+    for name,args in [('fluent_connect',{}),('simulation_scan',{}),('simulation_prepare',{})]:
+        result=c.tools.call(name,args,task_id=tid,session_id=task['session_id'],call_id=uuid4().hex)
+        assert not result['ok'] and result['error']['code']=='EXECUTION_VERSION_REVIEW_REQUIRED'
+
+
 def test_approved_preflight_restart_preserves_deadline_and_executing_is_not_replayed(version_base,monkeypatch):
     broker,_,plan,_=version_base;c=broker.controller
     base=c.app.state.reviews.current('task')['stages']['execution']['draft']['sha']
