@@ -27,6 +27,40 @@ from fluent.test_validity import optimization_spec
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def test_extension_windows_recover_without_freezing_first_temperature(dev,tmp_path,monkeypatch):
+    app,c,h=dev;task=create(c,h,upload(c,h).json()['model']['model_id']);tid=task['id']
+    controller=app.state.capability;fake_root=tmp_path/'install'/'source';fake_root.mkdir(parents=True)
+    jobs_root=tmp_path/'jobs';atomic_json(fake_root.parent/'runtime-assets.json',{'primary_jobs_root':str(jobs_root)})
+    monkeypatch.setattr(controller,'root',fake_root)
+    store=JobStore(jobs_root);document,_=store.create_or_get(JobSpec.from_dict(job_spec()));jid=document['job_id']
+    document['job_spec']['experiment_spec']={'solver':{'thermal_guard':{'temperature_reports':['heater']}}}
+    atomic_json(store.job_dir(jid)/'job.json',document)
+    output=controller.workspace/'outputs'/'OFFLINE';ledger=output/'trial_ledger'/'campaign';ledger.mkdir(parents=True)
+    atomic_json(ledger/'baseline.json',{'campaign_id':'campaign','trial_id':'baseline','job_id':jid,'state':'RUNNING','result':None,'gate':None})
+    controller.execution.runs['OFFLINE']={'task':tid,'plan':'OFFLINE','status':'RUNNING','output':str(output)}
+    folder=store.job_dir(jid)/'solver_stdout';folder.mkdir();path=folder/'native.log'
+    from dsh_fluent.codegen import RESULT_MARKER
+    def segment(start,values):
+        return 'iter continuity energy time/iter\n'+''.join(f'{start+i} 1e-4 1e-7 0:01\n' for i in range(len(values)))+RESULT_MARKER+repr({'thermal_history_raw':[[{'heater':[v,'K']}] for v in values]})+'\n'
+    first=segment(3499,[330.,331.]);path.write_text(first)
+    before=c.get(f'/api/ui/tasks/{tid}/monitor').json();cursor=before['next_cursor']
+    old={p['id']:p for p in before['points']}
+    path.write_text(first+segment(3749,[332.,333.]))
+    delta=c.get(f'/api/ui/tasks/{tid}/monitor?after={cursor}').json()
+    assert [p['iteration'] for p in delta['points'] if p['temperatures']]==[3749,3750]
+    report=c.get(f'/api/ui/tasks/{tid}/report').json()
+    assert report['temperature_results'][0]['iteration']==3750
+    assert report['temperature_results'][0]['temperatures']['heater']['value']==333.
+    replay=c.get(f'/api/ui/tasks/{tid}/monitor').json()
+    assert all(next(p for p in replay['points'] if p['id']==i)==p for i,p in old.items())
+    assert [p['id'] for p in c.get(f'/api/ui/tasks/{tid}/monitor').json()['points']]==[p['id'] for p in replay['points']]
+    # Legacy cached index 0 must also survive a latest-window-only recovery.
+    path.write_text(segment(3999,[334.,335.]))
+    recovered=c.get(f'/api/ui/tasks/{tid}/monitor').json()
+    assert any(p['iteration']==4000 and p['temperatures']['heater']['value']==335. for p in recovered['points'] if p['temperatures'])
+    assert all(next(p for p in recovered['points'] if p['id']==i)==p for i,p in old.items())
+
+
 @pytest.mark.parametrize('uncertain',[False,True])
 def test_native_transport_recovers_same_session_without_replaying_prompt(dev,monkeypatch,uncertain):
     app,c,h=dev;task=create(c,h,upload(c,h).json()['model']['model_id'])

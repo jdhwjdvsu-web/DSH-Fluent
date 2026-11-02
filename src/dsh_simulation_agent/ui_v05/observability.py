@@ -101,27 +101,45 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                         parsed=diagnose_stdout(stdout)
                         for i,row in enumerate(parsed['residual_rows']):
                             add('residual:'+path.name+':'+str(i),row['iteration'],row['values'],source='worker/solver_stdout/'+path.name,observed_at=observed)
-                        if not recorded_temperatures:
-                            try:
-                                from dsh_fluent.codegen import extract_result_payload, normalize_computed_reports, parse_last_residuals
-                                raw=extract_result_payload(stdout).get('thermal_history_raw',[])
-                                names=set(doc['job_spec']['experiment_spec']['solver']['thermal_guard']['temperature_reports'])
-                                last=(parse_last_residuals(stdout) or {}).get('iteration')
+                        # Every serialized extension emits a measured window.
+                        # Replay all windows, not only the last payload, so a
+                        # late reconnect can recover the same observations.
+                        try:
+                            from dsh_fluent.codegen import RESULT_MARKER, extract_result_payload, normalize_computed_reports, parse_last_residuals
+                            names=set(doc['job_spec']['experiment_spec']['solver']['thermal_guard']['temperature_reports'])
+                            chunk=[]
+                            for line in stdout.splitlines():
+                                chunk.append(line)
+                                if not line.startswith(RESULT_MARKER):continue
+                                segment='\n'.join(chunk);chunk=[]
+                                payload=extract_result_payload(segment)
+                                raw=payload.get('thermal_history_raw',[])
+                                last=(parse_last_residuals(segment) or {}).get('iteration')
                                 for i,sample in enumerate(raw):
                                     raw_temperatures.append({'iteration':last-len(raw)+i+1 if last is not None else None,
-                                        'temperatures':normalize_computed_reports(sample,names)})
-                            except (ValueError,KeyError,TypeError):pass
+                                        'temperatures':normalize_computed_reports(sample,names),'source':'worker/solver_stdout:thermal_history_raw'})
+                        except (ValueError,KeyError,TypeError):pass
                     rows=[]
             for i,row in enumerate(rows):add('result-residual:'+str(i),row['iteration'],row['values'],source='worker/result.json')
-            temperatures=recorded_temperatures or raw_temperatures
+            # Result metadata may supply the final window as well. Prefer its
+            # values without duplicating the same measured native iteration.
+            temperatures=list({(r.get('iteration') if r.get('iteration') is not None else ('unknown',i)):r
+                               for i,r in enumerate(raw_temperatures+recorded_temperatures)}.values())
+            temperatures.sort(key=lambda r:(r.get('iteration') is None,r.get('iteration') or 0))
             temperature_source='worker/result.json:temperature_history' if recorded_temperatures else 'worker/solver_stdout:thermal_history_raw'
-            for i,row in enumerate(temperatures):add('temperature:'+str(i),row.get('iteration'),temperatures=row.get('temperatures'),source=temperature_source)
+            for i,row in enumerate(temperatures):add('temperature:'+str(i),row.get('iteration'),temperatures=row.get('temperatures'),source=row.get('source',temperature_source))
             if not temperatures:
                 values={k:v for k,v in result.get('reports',{}).items() if isinstance(v,dict) and v.get('unit') in {'K','degC','C'}}
                 if values:add('temperature-final',result.get('iterations_actual',result.get('iterations')),temperatures=values,source='worker/result.json:reports')
     with store.db() as db:
         db.execute('CREATE TABLE IF NOT EXISTS monitor_samples(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT,source_key TEXT,payload TEXT,UNIQUE(task_id,source_key))')
         for key,sample in samples:
+            if sample['temperatures'] and sample['iteration'] is not None:
+                old=db.execute('SELECT payload FROM monitor_samples WHERE task_id=? AND source_key=?',(task_id,key)).fetchone()
+                if old and json.loads(old['payload']).get('iteration')!=sample['iteration']:
+                    # Legacy keys used a sliding-window index. Preserve those
+                    # records; a later window must receive a new cursor ID.
+                    key=sample['job_id']+':temperature:iteration:'+str(sample['iteration'])
             db.execute('INSERT OR IGNORE INTO monitor_samples(task_id,source_key,payload) VALUES(?,?,?)',(task_id,key,json.dumps(sample,allow_nan=False)))
             if sample['temperatures']:
                 old=db.execute('SELECT payload FROM monitor_samples WHERE task_id=? AND source_key=?',(task_id,key)).fetchone()
