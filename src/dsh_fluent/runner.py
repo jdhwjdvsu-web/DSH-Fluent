@@ -510,7 +510,6 @@ class FluentExperimentRunner:
         thermal_raw=payload.get('temperature_history_raw',payload.get('thermal_history_raw',[]))
         result['temperature_history']=[]
         if thermal_raw and self.spec.solver.thermal_guard:
-            from .codegen import normalize_computed_reports
             names=set(self.spec.solver.thermal_guard['temperature_reports'])
             last=(residuals or {}).get('iteration')
             offsets=payload.get('temperature_iteration_offsets')
