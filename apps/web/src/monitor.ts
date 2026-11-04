@@ -27,9 +27,28 @@ export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',
   return {x:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};});
 }
 
-// Job iterations count work in this run; Fluent sample counters may include loaded Data history.
-export function actualIterations(job:{iterations?:number|null}|undefined,last:MonitorPoint|undefined){
- return job?.iterations??last?.iteration??null;
+export type IterationCounters={iterations?:number|null;iterations_added?:number|null;native_iteration_start?:number|null;native_iteration_latest?:number|null;segment_index?:number|null;segment_iterations_completed?:number|null;segment_iterations_requested?:number|null;counter_source?:string;counter_status?:string};
+export const counter=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?value:null;
+// Native chart coordinates must never substitute for work performed in this Job.
+export function actualIterations(job:IterationCounters|undefined,_last?:MonitorPoint){
+ return counter(job?.iterations_added!==undefined?job.iterations_added:job?.iterations);
+}
+export function segmentIterations(job:IterationCounters|undefined){
+ const done=counter(job?.segment_iterations_completed),requested=counter(job?.segment_iterations_requested),index=counter(job?.segment_index);
+ return done===null?'未知':`${index===null?'':`第 ${index} 段 · `}${done}${requested===null?'':` / ${requested}`}`;
+}
+// Replayed historical checkpoints can arrive with newer event IDs. Keep only
+// counter facts monotonic within the same task/version/Job and load anchor.
+// Unknown input stays unknown; retaining old numbers would hide truncated logs.
+export function mergeMonitorCounters(previous:MonitorData|null,incoming:MonitorData):MonitorData{
+ if(!previous||previous.task_id!==incoming.task_id||previous.execution_version!==incoming.execution_version)return incoming;
+ const fields=['iterations_added','native_iteration_start','native_iteration_latest','segment_index','segment_iterations_completed','segment_iterations_requested','counter_source'] as const;
+ return {...incoming,jobs:incoming.jobs.map(job=>{
+  const old=previous.jobs.find(j=>(j.job_id||j.id)===(job.job_id||job.id));
+  if(!old||!job.job_id&&!job.id||counter(job.iterations_added)===null||counter(old.iterations_added)===null||counter(job.native_iteration_start)===null||old.native_iteration_start!==job.native_iteration_start)return job;
+  if(job.iterations_added>=old.iterations_added)return job;
+  const retained={...job};for(const key of fields)retained[key]=old[key];retained.counter_status='last_verified';return retained;
+ })};
 }
 export function pointsForKind(points:MonitorPoint[],kind:'residuals'|'temperatures'){
  const hasValues=(point:MonitorPoint,metric:'residuals'|'temperatures')=>Object.values(point[metric]||{}).some(entry=>{const value=typeof entry==='object'&&entry!==null?entry.value:entry;return typeof value==='number'&&Number.isFinite(value)});

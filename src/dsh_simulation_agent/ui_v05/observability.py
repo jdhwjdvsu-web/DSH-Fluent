@@ -76,7 +76,7 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
             jid=job.get('job_id')
             if not jid or jid in seen:continue
             seen.add(jid);job=dict(job);jobs.append(job)
-            result=job.get('result') or {};folder=None;doc={};raw_temperatures=[]
+            result=job.get('result') or {};folder=None;doc={};raw_temperatures=[];counter_logs=[]
             recorded_temperatures=[s for s in result.get('temperature_history',[]) if s.get('temperatures')]
             if jobs_root:
                 folder=safe_path(jobs_root,jobs_root/'jobs'/jid)
@@ -98,6 +98,7 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                         path=safe_path(jobs_root,path,exists=True)
                         observed=datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat()
                         stdout=path.read_text(encoding='utf-8',errors='replace')
+                        counter_logs.append(stdout)
                         parsed=diagnose_stdout(stdout)
                         for i,row in enumerate(parsed['residual_rows']):
                             add('residual:'+path.name+':'+str(i),row['iteration'],row['values'],source='worker/solver_stdout/'+path.name,observed_at=observed)
@@ -120,6 +121,8 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                                         'temperatures':normalize_computed_reports(sample,names),'source':'worker/solver_stdout:thermal_history_raw'})
                         except (ValueError,KeyError,TypeError):pass
                     rows=[]
+            from .iteration_counts import iteration_counts
+            job.update(iteration_counts(result,doc.get('job_spec',{}).get('experiment_spec',{}),counter_logs))
             for i,row in enumerate(rows):add('result-residual:'+str(i),row['iteration'],row['values'],source='worker/result.json')
             # Result metadata may supply the final window as well. Prefer its
             # values without duplicating the same measured native iteration.
@@ -133,6 +136,19 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                 if values:add('temperature-final',result.get('iterations_actual',result.get('iterations')),temperatures=values,source='worker/result.json:reports')
     with store.db() as db:
         db.execute('CREATE TABLE IF NOT EXISTS monitor_samples(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT,source_key TEXT,payload TEXT,UNIQUE(task_id,source_key))')
+        for job in jobs:
+            # A truncated/rewound file must not turn an older checkpoint into
+            # current progress after a browser restart. Keep the original sample
+            # cursors; history supplies a native observation, never added work.
+            cached=db.execute('SELECT payload FROM monitor_samples WHERE task_id=? AND source_key LIKE ?',
+                              (task_id,job['job_id']+':%')).fetchall()
+            from .iteration_counts import counter
+            latest=max((n for row in cached if (n:=counter(json.loads(row['payload']).get('iteration'))) is not None),default=None)
+            native=job.get('native_iteration_latest')
+            if latest is not None and native is not None and latest>native:
+                job.update(iterations_added=None,native_iteration_latest=latest,
+                           segment_index=None,segment_iterations_completed=None,segment_iterations_requested=None,
+                           counter_source='unknown',counter_status='last_verified')
         for key,sample in samples:
             if sample['temperatures'] and sample['iteration'] is not None:
                 old=db.execute('SELECT payload FROM monitor_samples WHERE task_id=? AND source_key=?',(task_id,key)).fetchone()

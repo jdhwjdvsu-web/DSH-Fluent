@@ -1,0 +1,66 @@
+"""Read-only counter projection. No requests, solver state or sample IDs change."""
+from dsh_fluent.codegen import RESULT_MARKER, parse_iteration_statistics
+
+
+def counter(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def iteration_counts(result, spec, logs):
+    value = dict(iterations_added=None, native_iteration_start=None,
+                 native_iteration_latest=None, segment_index=None,
+                 segment_iterations_completed=None, segment_iterations_requested=None,
+                 counter_source='unknown', counter_status='unknown')
+    solver = spec.get('solver') or {}
+    policy = solver.get('iteration_extension_policy') or {}
+    base = counter(policy.get('base_iterations', solver.get('iterations')))
+    extension = counter(policy.get('extension_iterations'))
+    window = counter((solver.get('thermal_guard') or {}).get('window', 0))
+    # One file represents a serialized trial. Never join separate attempts.
+    if len(logs) == 1 and base and window is not None:
+        parts = []; chunk = []
+        for line in logs[0].splitlines():
+            chunk.append(line)
+            if line.startswith(RESULT_MARKER):
+                parts.append(('\n'.join(chunk), True)); chunk = []
+        if chunk: parts.append(('\n'.join(chunk), False))
+        total = 0; start = None; previous = None
+        for index, (text, completed) in enumerate(parts):
+            if not text.strip(): continue
+            budget = base if index == 0 else extension
+            if not budget or budget <= window: break
+            stats = parse_iteration_statistics(text, initial_segment_iterations=budget-window)
+            count = counter(stats['iterations_actual']); end = counter(stats['last_iteration_number'])
+            if count is None or end is None or count > budget or end < count:
+                if value['iterations_added'] is not None: value['counter_status'] = 'last_verified'
+                break
+            segment_start = end-count
+            if previous is not None and segment_start != previous:
+                value['counter_status'] = 'last_verified'
+                break
+            if start is None: start = segment_start
+            total += count; previous = end
+            value.update(iterations_added=total, native_iteration_start=start,
+                         native_iteration_latest=end, segment_index=index+1,
+                         segment_iterations_completed=count, segment_iterations_requested=budget,
+                         counter_source='worker/solver_stdout:verified_increments', counter_status='verified')
+            if not completed or count != budget: break
+    # Worker actuals take precedence, but requested counts are never actuals.
+    actual = counter(result.get('iterations_actual'))
+    end = counter(result.get('last_iteration_number'))
+    if actual is not None:
+        value.update(iterations_added=actual, native_iteration_start=end-actual if end is not None and end >= actual else None,
+                     native_iteration_latest=end, segment_index=None,
+                     segment_iterations_completed=None, segment_iterations_requested=None,
+                     counter_source='worker/result.json:iterations_actual', counter_status='verified')
+        checks = result.get('iteration_checks') or []
+        if not isinstance(checks,list): checks = []
+        # Determine segment work from measured cumulative checkpoints, not from
+        # floor/modulo of the request (a solve may stop short or be uncertain).
+        counts = [counter(row.get('iterations_actual')) if isinstance(row,dict) else None for row in checks]
+        if (counts and all(n is not None for n in counts) and counts[-1] == actual
+                and all(b > a for a, b in zip([0]+counts[:-1], counts))):
+            previous = counts[-2] if len(counts)>1 else 0
+            value.update(segment_index=len(counts), segment_iterations_completed=actual-previous,
+                         segment_iterations_requested=base if len(counts)==1 else extension)
+    return value

@@ -1,13 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {actualIterations,pointsForKind,downsample,mergePoints,seriesFor,type MonitorPoint} from '../src/monitor.ts';
+import {actualIterations,segmentIterations,mergeMonitorCounters,pointsForKind,downsample,mergePoints,seriesFor,type MonitorData,type MonitorPoint} from '../src/monitor.ts';
 const point=(id:number,extra:Partial<MonitorPoint>={}):MonitorPoint=>({id,job_id:'fixture-only',iteration:id,residuals:{energy:id===0?0:1/id},temperatures:{temperature:{value:0,unit:'K'}},gate:null,observed_at:null,elapsed_seconds:null,source:'TEST_ONLY',...extra});
 test('history replay deduplicates immutable sample IDs and preserves source identity',()=>{const result=mergePoints([point(2),point(1)],[point(2),point(3)]);assert.deepEqual(result.map(p=>p.id),[1,2,3]);assert.ok(result.every(p=>p.source==='TEST_ONLY'))});
 test('missing samples and invalid log residuals remain gaps, real zero temperature is retained',()=>{assert.equal(seriesFor([point(0)],'residuals','energy')[0].y,null);assert.equal(seriesFor([point(1)],'temperatures','temperature')[0].y,0);assert.equal(seriesFor([point(1)],'temperatures','missing')[0].y,null)});
 test('large curve keeps endpoints, extrema and gaps without inventing averages',()=>{const samples=Array.from({length:10000},(_,i)=>({x:i,y:i===300?1000:i===301?-1000:i===400?null:Math.sin(i),point:point(i)}));const result=downsample(samples,700);assert.ok(result.length<=700);assert.equal(result[0],samples[0]);assert.equal(result.at(-1),samples.at(-1));assert.ok(result.some(p=>p.y===1000));assert.ok(result.some(p=>p.y===-1000));assert.ok(result.some(p=>p.y===null));assert.ok(result.every(p=>samples.includes(p)))});
 test('downsampling never connects selected points across unobserved segments',()=>{const samples=Array.from({length:10000},(_,i)=>({x:i,y:i%3===0?null:Math.sin(i),point:point(i)}));const result=downsample(samples,500);for(let i=1;i<result.length;i++){const a=result[i-1],b=result[i];if(a.y!==null&&b.y!==null)assert.ok(samples.slice(a.x+1,b.x).every(p=>p.y!==null))}assert.ok(result.length<1000)});
 
-test('run iteration KPI prefers actual work while chart preserves loaded Data counters',()=>{const last=point(1201,{iteration:3700});assert.equal(actualIterations({iterations:1200},last),1200);assert.equal(actualIterations({iterations:0},last),0);assert.equal(actualIterations(undefined,last),3700);assert.equal(actualIterations(undefined,undefined),null);assert.equal(seriesFor([last],'residuals','energy')[0].x,3700)});
+test('run iteration KPI never substitutes native or requested counters for actual work',()=>{const last=point(1201,{iteration:3700});assert.equal(actualIterations({iterations:1200},last),1200);assert.equal(actualIterations({iterations:0},last),0);assert.equal(actualIterations(undefined,last),null);assert.equal(actualIterations(undefined,undefined),null);assert.equal(actualIterations({iterations:1200,iterations_added:null},last),null);assert.equal(actualIterations({iterations_added:NaN},last),null);assert.equal(actualIterations({iterations_added:-1},last),null);assert.equal(seriesFor([last],'residuals','energy')[0].x,3700)});
+
+const snapshot=(added:number|null,extra:any={}):MonitorData=>({schema_version:1,task_id:'offline-task',execution_version:'v1',server_time:'',points:[],next_cursor:0,has_more:false,runs:[],availability:'available',jobs:[{job_id:'job-a',iterations_added:added,native_iteration_start:2500,native_iteration_latest:added===null?null:2500+added,segment_index:2,segment_iterations_completed:added===null?null:added-1000,segment_iterations_requested:250,...extra}]});
+test('late events and replay preserve verified counts but leave event IDs and charts untouched',()=>{
+ const previous=snapshot(1250),late=snapshot(1000);late.points=[point(100,{iteration:3500})];late.next_cursor=100;
+ const merged=mergeMonitorCounters(previous,late);assert.equal(merged.jobs[0].iterations_added,1250);assert.equal(merged.jobs[0].native_iteration_latest,3750);assert.equal(merged.jobs[0].counter_status,'last_verified');assert.equal(merged.next_cursor,100);assert.equal(merged.points,late.points);
+ assert.equal(mergeMonitorCounters(merged,snapshot(1500)).jobs[0].iterations_added,1500);
+});
+test('empty or truncated recovery is unknown and never filled with cached work',()=>{
+ assert.equal(mergeMonitorCounters(snapshot(1250),snapshot(null)).jobs[0].iterations_added,null);
+ assert.equal(actualIterations(mergeMonitorCounters(null,snapshot(null)).jobs[0]),null);
+});
+test('Job, task, execution version and load anchor switches never inherit another counter',()=>{
+ const old=snapshot(2500);
+ for(const fresh of [snapshot(10,{job_id:'job-b'}),{...snapshot(10),task_id:'other'},{...snapshot(10),execution_version:'v2'},snapshot(10,{native_iteration_start:0})])assert.equal(mergeMonitorCounters(old,fresh).jobs[0].iterations_added,10);
+});
+test('segment counters are measured progress and a separate requested denominator',()=>{
+ assert.equal(segmentIterations(undefined),'未知');assert.equal(segmentIterations({segment_iterations_requested:250}),'未知');
+ assert.equal(segmentIterations({segment_index:7,segment_iterations_completed:200,segment_iterations_requested:250}),'第 7 段 · 200 / 250');
+ assert.equal(segmentIterations({segment_iterations_completed:0}),'0');
+});
 test('separate metric records at the same native iteration are not false gaps or hover targets',()=>{
  const residual=point(1,{iteration:3500,temperatures:{}}),temperature=point(2,{iteration:3500,residuals:{},temperatures:{heater:{value:327.998,unit:'K'}}}),gap=point(3,{iteration:3501,residuals:{},temperatures:{}}),partial=point(4,{iteration:3502,residuals:{},temperatures:{heater:{value:null,unit:'K'},other:{value:0,unit:'K'}}});
  const samples=[point(0,{iteration:2500,temperatures:{}}),residual,temperature,gap,partial];
