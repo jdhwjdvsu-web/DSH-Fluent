@@ -170,6 +170,8 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
             params.extend(j['job_id']+':%' for j in jobs)
         rows=db.execute('SELECT id,payload FROM monitor_samples WHERE task_id=? AND id>?'+condition+' ORDER BY id LIMIT ?',(*params,limit+1)).fetchall()
     points=[dict(id=r['id'],**json.loads(r['payload'])) for r in rows[:limit]]
+    from .iteration_counts import scope_samples
+    points=scope_samples(points,jobs)
     return dict(schema_version=1,task_id=task_id,server_time=now(),points=points,
                 execution_version=selected['version_id'] if selected else 'all',
                 next_cursor=points[-1]['id'] if points else after,has_more=len(rows)>limit,jobs=jobs,runs=runs,

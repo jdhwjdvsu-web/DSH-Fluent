@@ -1,4 +1,4 @@
-export type MonitorPoint={id:number;job_id:string;trial_id?:string;iteration:number;residuals:Record<string,number|null>;temperatures:Record<string,{value:number|null;unit:string}>;gate:any;observed_at:string|null;elapsed_seconds:number|null;source:string};
+export type MonitorPoint={id:number;job_id:string;trial_id?:string;iteration:number;added_iteration?:number|null;sample_scope?:string;residuals:Record<string,number|null>;temperatures:Record<string,{value:number|null;unit:string}>;gate:any;observed_at:string|null;elapsed_seconds:number|null;source:string};
 export type MonitorData={execution_version?:string;schema_version:number;task_id:string;server_time:string;points:MonitorPoint[];next_cursor:number;has_more:boolean;jobs:any[];runs:any[];availability:string};
 export type Sample={x:number;y:number|null;point:MonitorPoint};
 export function mergePoints(old:MonitorPoint[],incoming:MonitorPoint[]){
@@ -22,9 +22,10 @@ export function downsample(samples:Sample[],limit=700):Sample[]{
   if(gap&&safe.at(-1)?.y!==null&&selected.y!==null)safe.push(gap);safe.push(selected);cursor++;
  }return safe;
 }
-export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',key:string):Sample[]{
- return points.map(point=>{const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;
-  return {x:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};});
+export function analysisPoints(points:MonitorPoint[]){return points.filter(p=>p.sample_scope==='current_job'&&typeof p.added_iteration==='number'&&p.added_iteration>0)}
+export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',key:string,axis:'added'|'native'='added'):Sample[]{
+ return analysisPoints(points).map(point=>{const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;
+  return {x:axis==='added'?point.added_iteration!:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};});
 }
 
 export type IterationCounters={iterations?:number|null;iterations_added?:number|null;native_iteration_start?:number|null;native_iteration_latest?:number|null;segment_index?:number|null;segment_iterations_completed?:number|null;segment_iterations_requested?:number|null;counter_source?:string;counter_status?:string};

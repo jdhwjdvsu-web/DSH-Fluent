@@ -64,3 +64,15 @@ def iteration_counts(result, spec, logs):
             value.update(segment_index=len(counts), segment_iterations_completed=actual-previous,
                          segment_iterations_requested=base if len(counts)==1 else extension)
     return value
+
+
+def scope_samples(points,jobs):
+    """Annotate responses only; original cursor payloads stay immutable."""
+    by_job={j['job_id']:j for j in jobs}
+    output=[]
+    for point in points:
+        job=by_job.get(point['job_id'],{});start=counter(job.get('native_iteration_start'))
+        native=counter(point.get('iteration'));added=native-start if native is not None and start is not None else None
+        scope='unknown' if added is None else 'loaded_data' if added<=0 else 'current_job'
+        output.append(dict(point,added_iteration=added if added is not None and added>=0 else None,sample_scope=scope))
+    return output

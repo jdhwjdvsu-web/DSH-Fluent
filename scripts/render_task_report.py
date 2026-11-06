@@ -56,12 +56,12 @@ def render(value,path):
     heading('3. 计算参数与预算 / Parameters and budget')
     table(flatten(value['calculation_parameters']));table(flatten(value['budget']))
     heading('4. 真实迭代曲线 / Recorded iteration curves')
-    points=value['monitor']['points']
+    points=[p for p in value['monitor']['points'] if p.get('sample_scope')=='current_job' and (p.get('added_iteration') or 0)>0]
     if not points:body.append(paragraph('NOT_AVAILABLE - 当前任务尚无真实迭代样本。'))
     def chart(samples,title,field,log=False):
         series={}
         for sample in samples:
-            x=sample.get('iteration')
+            x=sample.get('added_iteration')
             if x is None:continue
             for name,v in sample.get(field,{}).items():
                 y=v.get('value') if isinstance(v,dict) else v
@@ -89,8 +89,8 @@ def render(value,path):
     for job in value['monitor']['jobs']:
         jid=job['job_id'];samples=[p for p in points if p['job_id']==jid]
         body.append(paragraph(jid+' / '+str(job.get('trial_id'))))
-        chart(samples,'Residuals (log scale) / iteration','residuals',True)
-        chart(samples,'Temperature / iteration (recorded report units)','temperatures')
+        chart(samples,'Residuals (log scale) / added iteration','residuals',True)
+        chart(samples,'Temperature / added iteration (recorded report units)','temperatures')
         table((k,job.get(k)) for k in ('worker_state','started_at','updated_at','finished_at','iterations','objective_value','result_sha256'))
     heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')
     table(flatten(value.get('temperature_results') or {'status':'NOT_AVAILABLE'}))

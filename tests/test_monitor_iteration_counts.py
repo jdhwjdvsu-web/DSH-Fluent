@@ -94,3 +94,12 @@ def test_monitor_http_projection_replay_preserves_cursors_and_rewound_log_is_unk
     assert rewind['jobs'][0]['native_iteration_latest']==2508
     assert rewind['jobs'][0]['counter_status']=='last_verified'
     assert [p['id'] for p in rewind['points']]==[p['id'] for p in recovered['points']]
+
+
+def test_scope_excludes_loaded_data_and_never_borrows_another_job():
+    from dsh_simulation_agent.ui_v05.iteration_counts import scope_samples
+    points=[dict(id=i,job_id=job,iteration=n) for i,(job,n) in enumerate([('a',2500),('a',2501),('a',3500),('b',2501),('c',3000)])]
+    output=scope_samples(points,[{'job_id':'a','native_iteration_start':2500},{'job_id':'b','native_iteration_start':2501}])
+    assert [p['sample_scope'] for p in output]==['loaded_data','current_job','current_job','loaded_data','unknown']
+    assert [p['added_iteration'] for p in output]==[0,1,1000,0,None]
+    assert all('sample_scope' not in p for p in points)
