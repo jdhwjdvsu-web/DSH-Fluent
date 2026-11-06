@@ -289,16 +289,17 @@ class ExecutionBroker:
         return compile_plan(self,task,session,snapshot_id,plan_object)
 
     @staticmethod
-    def checked_points(experiment,points):
+    def checked_points(experiment,points,*,diagnostic=False):
         from dsh_fluent.validity import validate_parameter_values
         if not points:raise ValueError('AT_LEAST_ONE_POINT_REQUIRED')
+        if diagnostic and len(points)!=1:raise ValueError('DIAGNOSTIC_REQUIRES_ONE_TARGET')
         output=[]
         for i,values in enumerate(points):
             normalized,gate=validate_parameter_values(experiment.semantic_spec,values)
             if not gate.passed:raise ValueError('FIXED_POINT_OUTSIDE_QUALIFIED_DOMAIN')
-            if i==0 and normalized!=experiment.semantic_spec.design_points[0].values:
+            if i==0 and not diagnostic and normalized!=experiment.semantic_spec.design_points[0].values:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
-            output.append({'name':'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i),'parameters':normalized})
+            output.append({'name':'diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i),'parameters':normalized})
         return output
 
     def status(self,task,plan_id):
@@ -458,6 +459,7 @@ class ExecutionBroker:
         raw=plan['payload']['native_spec']
         return {k:v for k,v in plan.items() if k!='payload'}|{'full_plan_artifact':str(path),
             'full_plan_file_sha256':sha(path),'fixed_points':plan['payload'].get('fixed_points'),
+            **({'diagnostic_target':plan['payload']['diagnostic_target']} if plan['payload'].get('diagnostic_target') else {}),
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
             **({'temperature_sampling':raw.get('execution_contract',{}).get('temperature_sampling')} if raw.get('execution_contract',{}).get('temperature_sampling') else {}),
             'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
@@ -475,7 +477,9 @@ class ExecutionBroker:
         if plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
             payload['fixed_points']=self.fixed_pair(experiment,[p['parameters'] for p in plan['payload']['fixed_points']])
         elif plan['execution_kind']=='FIXED_POINTS':
-            payload['fixed_points']=self.checked_points(experiment,[p['parameters'] for p in plan['payload']['fixed_points']])
+            payload['fixed_points']=self.checked_points(experiment,[p['parameters'] for p in plan['payload']['fixed_points']],diagnostic=bool(plan['payload'].get('diagnostic_target')))
+            if plan['payload'].get('diagnostic_target'):
+                payload['diagnostic_target']={'native_initial':experiment.semantic_spec.design_points[0].values,'target':payload['fixed_points'][0]['parameters']}
         if (plan['code'] != c.code_identity() or digest(payload) != plan['sha256']
                 or digest(plan['payload']) != plan['sha256']):
             raise ValueError('EXECUTION_CODE_OR_PAYLOAD_CHANGED')
@@ -495,7 +499,7 @@ class ExecutionBroker:
 
     @staticmethod
     def scientific_contract(public):
-        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling') if k in public}
+        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target') if k in public}
 
     def prepare(self, task, identifier, seconds, *, recorded_only=False):
         self.controller.app.state.reviews.require(task,'mapping')
@@ -516,7 +520,7 @@ class ExecutionBroker:
             'budget':json.dumps(public['budget'],ensure_ascii=False,sort_keys=True),
             'gate':json.dumps({'solver':public['solver'],'reports':public['reports']},ensure_ascii=False,sort_keys=True),
             'verification_strategy':str(plan['verification_limit'])+' budgeted independent verification(s)',
-            'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling'}}}
+            'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target'}}}
         if plan.get('execution_version_id'):
             row=self.versions.get(task,plan['execution_version_id'])
             # Reuse the reviewed mapping, not its historical execution narrative.

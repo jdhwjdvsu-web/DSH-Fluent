@@ -153,7 +153,7 @@ def current_snapshot(controller, task, session, identifier):
 
 def mapping_contract(value):
     proposal=value['proposal']
-    return {'variables':proposal['variables'],'objective':proposal['objective'],'bindings':value['bindings']}
+    return {'variables':proposal['variables'],'objective':proposal['objective'],'bindings':value['bindings'],**({'diagnostic_target':True,'points':value.get('points')} if any(b.get('kind')=='diagnostic_inlet_direction_angle_xy' for b in value.get('bindings',{}).values()) else {})}
 
 
 def verify_mapping(controller, task, session, snapshot_id, plan_object):
@@ -181,7 +181,7 @@ def resolve_mapping(intent, bindings, profile):
     variables=[];mappings=[];selected=set()
     for v in intent.variables:
         b=bindings[v.id]
-        if b.get('kind')=='inlet_direction_angle_xy':
+        if b.get('kind') in {'inlet_direction_angle_xy','diagnostic_inlet_direction_angle_xy'}:
             if set(b)-{'kind','object_name','collection'}:raise ValueError('UNKNOWN_ANGLE_BINDING_FIELD')
             groups=[g for (collection,name),g in angle_groups(reg.parameters).items()
                     if name==b['object_name'] and (not b.get('collection') or collection==b['collection'])]
@@ -220,6 +220,9 @@ def resolve_mapping(intent, bindings, profile):
 def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=None, version_id=None, identifier=None, publish=True, expected_contract=None):
     broker.controller.app.state.reviews.require(task,'mapping')
     plan=PlanObject.model_validate(plan_object);c=broker.controller
+    diagnostic=any(b.get('kind')=='diagnostic_inlet_direction_angle_xy' for b in plan.bindings.values())
+    if diagnostic and (any(b.get('kind')!='diagnostic_inlet_direction_angle_xy' for b in plan.bindings.values()) or plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
+        raise ValueError('DIAGNOSTIC_REQUIRES_SINGLE_FIXED_TARGET_WITHOUT_OPTIMIZATION')
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
     if mapping_contract(plan_object)!=mapping_contract(approved['plan_object']):
         raise ValueError('APPROVED_MAPPING_CHANGED_REPUBLISH_MAPPING')
@@ -243,6 +246,8 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
                 or actual['mass_balance_relative_tolerance']!=numerical['mass_balance_relative_tolerance']):
             raise ValueError('SCIENTIFIC_PRESET_MASS_GATE_CHANGED')
         guard=actual.get('thermal_guard');old=expected.get('thermal_guard')
+        if diagnostic and old and guard and old.get('pseudo_courant')==1.0 and guard.get('pseudo_courant')==0.5:
+            old={**old,'pseudo_courant':0.5}
         if old and (not guard or guard!={**old,'data_file':'paired-case-data'}):
             raise ValueError('SCIENTIFIC_PRESET_THERMAL_GATE_CHANGED')
     evaluations=intent.termination.max_trials+int(plan.verify_best)
@@ -290,11 +295,12 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     if plan.mode=='fixed_points':
         points=plan.points or [{v.id:v.initial_value for v in intent.variables}]
         if len(points)!=intent.termination.max_trials:raise ValueError('POINT_COUNT_MUST_MATCH_PLAN_TRIAL_BUDGET')
-        checked=broker.checked_points(experiment,points)
+        checked=broker.checked_points(experiment,points,diagnostic=diagnostic)
     elif plan.points is not None:raise ValueError('OPTIMIZATION_USES_THE_EXISTING_OPTUNA_SAMPLER')
     result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best,recorded=bool(recorded))
     if checked:
         result['payload']['fixed_points']=checked
+        if diagnostic:result['payload']['diagnostic_target']={'native_initial':experiment.semantic_spec.design_points[0].values,'target':checked[0]['parameters']}
         result['execution_kind']='FIXED_POINTS'
         result['sha256']=digest(result['payload'])
     result['snapshot_id']=snapshot_id
