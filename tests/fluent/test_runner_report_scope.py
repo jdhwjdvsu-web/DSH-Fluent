@@ -10,8 +10,9 @@ from dsh_fluent.spec import ExperimentSpec
 from .test_validity import optimization_spec
 
 
+@pytest.mark.parametrize('capture',[False,True])
 @pytest.mark.parametrize('extend', [False, True])
-def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch, extend):
+def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch, extend,capture):
     case = tmp_path / 'case.cas.h5'; case.write_bytes(b'offline case')
     data = tmp_path / 'data.dat.h5'; data.write_bytes(b'offline data')
     guard = dict(data_file=str(data), data_sha256=hashlib.sha256(data.read_bytes()).hexdigest(),
@@ -30,6 +31,7 @@ def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch, 
     raw['solver'] = dict(initialization='none', iterations=1000, thermal_guard=guard,
                          residual_thresholds=policy['residual_thresholds'], iteration_extension_policy=policy)
     raw['execution_contract'] = {'execution_context_mode':'FRESH_CONTROLLED'}
+    if capture:raw['execution_contract']['diagnostic_capture']={'reports':['max','avg'],'required_metrics':['max','avg']}
     runner = FluentExperimentRunner(ExperimentSpec.from_dict(raw), tmp_path / 'run')
     runner._client = object()
     calls = []
@@ -37,6 +39,13 @@ def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch, 
         return dict(connected=True, mcp_server_epoch_id='offline', connection_generation=1,
                     context_generation=len(calls)+1)
     async def execute(client, code):
+        if 'VEGAPUNK_DIAGNOSTIC_CAPTURE=' in code:
+            folder=tmp_path/'run/diagnostic-capture/offline'
+            (folder/'final.cas.h5').write_bytes(b'SYNTHETIC_FINAL_CASE')
+            (folder/'final.dat.h5').write_bytes(b'SYNTHETIC_FINAL_DATA')
+            count=1250 if extend else 1000
+            (folder/'iterations.out').write_text('"Iteration" "max" "avg"\n'+''.join(f'{i} 328 327\n' for i in range(count+1)))
+            return dict(status='ok',stdout='VEGAPUNK_DIAGNOSTIC_CAPTURE='+repr({'save_acknowledged':True}))
         start = 0 if not calls else 1000
         budget = 1000 if not calls else 250
         calls.append(code)
@@ -61,3 +70,8 @@ def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch, 
     assert result['thermal_guard']['passed'] is True
     assert result['temperature_history'][-1]['temperatures']['max']['value'] == 328.
     assert (tmp_path/'run/iteration_checks/offline.json').exists()
+
+    if capture:
+        assert result['diagnostic_capture']['status']=='COMPLETE'
+        assert len(result['diagnostic_capture']['history']['records'])==result['iterations_actual']
+        assert 'final.dat.h5' in result['diagnostic_capture']['files']

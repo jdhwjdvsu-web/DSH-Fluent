@@ -12,6 +12,12 @@ from ..store import now
 from .observability import monitor,select_execution
 
 
+def capture_summary(value):
+    if not value:return None
+    history=value.get('history') or {}
+    return {**{k:v for k,v in value.items() if k!='history'},'history':{k:v for k,v in history.items() if k!='records'},'record_count':len(history.get('records',[]))}
+
+
 def snapshot(app,task_id,execution_version='current'):
     state=app.state.reviews.current(task_id);controller=getattr(app.state,'capability',None)
     selected=select_execution(app,task_id,execution_version)
@@ -31,9 +37,9 @@ def snapshot(app,task_id,execution_version='current'):
     plan=draft.get('plan_object') or {};proposal=plan.get('proposal') or {}
     runs=data['runs'];jobs=data['jobs']
     verification=[r.get('result',{}).get('summary',{}).get('verification') for r in runs]
-    verification=[v for v in verification if v]
+    verification=[v for v in verification if v and v.get('status')!='NOT_APPLICABLE_DIAGNOSTIC']
     diagnostics=[{'job_id':j['job_id'],'error':j.get('error'),'solver_diagnostics':(j.get('result') or {}).get('solver_diagnostics'),
-                  'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs]
+                  'thermal_guard':(j.get('result') or {}).get('thermal_guard'),'diagnostic_capture':capture_summary((j.get('result') or {}).get('diagnostic_capture'))} for j in jobs]
     # A campaign may fail before a Worker accepts any Job. Keep that controller
     # failure distinct from missing scientific results and from historical Jobs.
     diagnostics.extend({'plan_id':r['plan'],'execution_version_id':r.get('execution_version_id'),
@@ -48,9 +54,10 @@ def snapshot(app,task_id,execution_version='current'):
         execution_version=selected['version_id'] if selected else 'all',execution_version_details=selected,
         scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
         calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
+        diagnostic_experiments=[r.get('result',{}).get('summary') for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='SINGLE_POINT_DIAGNOSTIC'],
         monitor=data,temperature_results=list(final_temperatures.values()) or {'status':'NOT_AVAILABLE'},
         gate=[{'job_id':j['job_id'],'gate':j.get('gate'),'convergence':(j.get('result') or {}).get('convergence'),
-                            'thermal_guard':(j.get('result') or {}).get('thermal_guard')} for j in jobs] or {'status':'NOT_RUN'},
+                            'thermal_guard':(j.get('result') or {}).get('thermal_guard'),'diagnostic_capture':capture_summary((j.get('result') or {}).get('diagnostic_capture'))} for j in jobs] or {'status':'NOT_RUN'},
         budget={'approved':proposal.get('termination') or {'status':'NOT_AVAILABLE'},
                 'compiled':draft.get('compiled_contract',{}).get('budget'),
                 'reserved_jobs':len(jobs),'elapsed_seconds':recorded_elapsed},

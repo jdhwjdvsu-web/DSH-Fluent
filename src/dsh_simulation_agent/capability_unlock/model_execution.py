@@ -4,6 +4,7 @@ No model name, surface name or Case identity selects an execution route here.
 Scientific presets are data, matched to immutable input identities.
 """
 from .sessions import native_for
+from .diagnostic_workflow import request as diagnostic_request, reference_solver, KEY as DIAGNOSTIC_KEY
 import json
 import math
 import time
@@ -152,8 +153,9 @@ def current_snapshot(controller, task, session, identifier):
 
 
 def mapping_contract(value):
-    proposal=value['proposal']
-    return {'variables':proposal['variables'],'objective':proposal['objective'],'bindings':value['bindings'],**({'diagnostic_target':True,'points':value.get('points')} if any(b.get('kind')=='diagnostic_inlet_direction_angle_xy' for b in value.get('bindings',{}).values()) else {})}
+    proposal=value['proposal'];diagnostic=diagnostic_request(value['bindings'])
+    return {'variables':proposal['variables'],'objective':proposal['objective'],'bindings':value['bindings'],
+            **({'diagnostic':diagnostic,'points':value.get('points'),'solver_requirements':proposal.get('solver_requirements')} if diagnostic else {})}
 
 
 def verify_mapping(controller, task, session, snapshot_id, plan_object):
@@ -177,6 +179,8 @@ def verify_mapping(controller, task, session, snapshot_id, plan_object):
 
 def resolve_mapping(intent, bindings, profile):
     reg=registry(profile)
+    diagnostic_request(bindings)
+    bindings={k:v for k,v in bindings.items() if k!=DIAGNOSTIC_KEY}
     if set(bindings)!=set(v.id for v in intent.variables):raise ValueError('EXACT_VARIABLE_BINDINGS_REQUIRED')
     variables=[];mappings=[];selected=set()
     for v in intent.variables:
@@ -220,8 +224,8 @@ def resolve_mapping(intent, bindings, profile):
 def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=None, version_id=None, identifier=None, publish=True, expected_contract=None):
     broker.controller.app.state.reviews.require(task,'mapping')
     plan=PlanObject.model_validate(plan_object);c=broker.controller
-    diagnostic=any(b.get('kind')=='diagnostic_inlet_direction_angle_xy' for b in plan.bindings.values())
-    if diagnostic and (any(b.get('kind')!='diagnostic_inlet_direction_angle_xy' for b in plan.bindings.values()) or plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
+    diagnostic=diagnostic_request(plan.bindings)
+    if diagnostic and (plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
         raise ValueError('DIAGNOSTIC_REQUIRES_SINGLE_FIXED_TARGET_WITHOUT_OPTIMIZATION')
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
     if mapping_contract(plan_object)!=mapping_contract(approved['plan_object']):
@@ -237,16 +241,18 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
         raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
     resolved,reg=resolve_mapping(intent,plan.bindings,profile)
     resources=c.resources(task);preset=preset_for(c.root,resources)
+    if diagnostic and diagnostic['solver_changes'] and not preset:raise ValueError('QUALIFIED_NUMERICAL_REFERENCE_REQUIRED')
     # A matched scientific reference preserves its validated solver/Gate contract.
     if preset:
         expected=preset['spec']['solver'];actual=intent.solver_requirements.model_dump(mode='json')
+        if diagnostic:expected=reference_solver(expected,actual,diagnostic)
         validate_preset_solver(expected,actual)
         numerical=preset['spec']['optimization']
         if (actual['mass_balance_required']!=numerical['enable_legacy_mass_balance']
                 or actual['mass_balance_relative_tolerance']!=numerical['mass_balance_relative_tolerance']):
             raise ValueError('SCIENTIFIC_PRESET_MASS_GATE_CHANGED')
         guard=actual.get('thermal_guard');old=expected.get('thermal_guard')
-        if diagnostic and old and guard and old.get('pseudo_courant')==1.0 and guard.get('pseudo_courant')==0.5:
+        if diagnostic and not diagnostic['solver_changes'] and old and guard and old.get('pseudo_courant')==1.0 and guard.get('pseudo_courant')==0.5:
             old={**old,'pseudo_courant':0.5}
         if old and (not guard or guard!={**old,'data_file':'paired-case-data'}):
             raise ValueError('SCIENTIFIC_PRESET_THERMAL_GATE_CHANGED')
@@ -280,8 +286,13 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
             spec=ExperimentSpec.from_dict(raw)
         return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
             execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full','temperature_sampling':{'before_window_interval':5,'gate_window_interval':1,'interpolation':False}} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
+                **({'diagnostic_request':diagnostic} if diagnostic else {}),
+                **({'diagnostic_capture':diagnostic['capture']} if diagnostic and diagnostic['capture'] else {}),
                 'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
+    if diagnostic:
+        from dsh_fluent.diagnostic_capture import validate_contract
+        validate_contract(experiment.native_spec)
     def evidence(*unused):
         if recorded:
             item,path_now=recorded
@@ -300,7 +311,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best,recorded=bool(recorded))
     if checked:
         result['payload']['fixed_points']=checked
-        if diagnostic:result['payload']['diagnostic_target']={'native_initial':experiment.semantic_spec.design_points[0].values,'target':checked[0]['parameters']}
+        if diagnostic:result['payload']['diagnostic_target']={'native_initial':experiment.semantic_spec.design_points[0].values,'target':checked[0]['parameters'],'request':diagnostic}
         result['execution_kind']='FIXED_POINTS'
         result['sha256']=digest(result['payload'])
     result['snapshot_id']=snapshot_id

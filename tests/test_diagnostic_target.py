@@ -19,7 +19,7 @@ def diagnostic(thermal):
 
 def test_compile_distinct_target_preserves_true_zero_initial_and_gate(thermal):
     b,s,p=diagnostic(thermal);public=b.compile('task','session',s['snapshot_id'],p);result=b.plans[public['id']][0]
-    assert result['payload']['diagnostic_target']=={'native_initial':{'theta_plus':0.0,'theta_minus':0.0},'target':p['points'][0]}
+    assert {k:v for k,v in result['payload']['diagnostic_target'].items() if k!='request'}=={'native_initial':{'theta_plus':0.0,'theta_minus':0.0},'target':p['points'][0]}
     assert result['payload']['fixed_points'][0]['name']=='diagnostic'
     assert [v['initial_value'] for v in p['proposal']['variables']]==[0,0]
     assert result['verification_limit']==0

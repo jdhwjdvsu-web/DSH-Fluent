@@ -352,7 +352,6 @@ class FluentExperimentRunner:
             from .thermal_guard import verify_thermal_data
             verify_thermal_data(self.spec.solver.thermal_guard)
         point = DesignPointSpec(name=name, values=values)
-        code = build_evaluate_point_code(self.spec, point)
         stem = re_safe_name(artifact_stem or name, fallback="trial")
         code_dir = self.output_dir / "generated_code"
         log_dir = self.output_dir / "solver_stdout"
@@ -369,6 +368,13 @@ class FluentExperimentRunner:
         verify_inventory(self.spec.connection.connect_kwargs.get('case_file_name', ''),
                          self.spec.connection.auxiliary_inventory)
         await self._check_session("before_trial", stem)
+        capture_config=(self.spec.execution_contract or {}).get('diagnostic_capture')
+        capture_directory=None
+        if capture_config:
+            capture_directory=self.output_dir/'diagnostic-capture'/stem
+            if not capture_directory.resolve().is_relative_to(self.output_dir.resolve()):raise ValueError('CAPTURE_PATH_ESCAPES_JOB')
+            capture_directory.mkdir(parents=True,exist_ok=False)
+        code=build_evaluate_point_code(self.spec,point,capture_directory=capture_directory) if capture_config else build_evaluate_point_code(self.spec,point)
         (code_dir / f"{stem}.py").write_text(code, encoding="utf-8")
 
         started = time.perf_counter()
@@ -445,7 +451,7 @@ class FluentExperimentRunner:
                     break
                 # Exact counter continuity before and after EACH serialized segment.
                 await self._check_session('before_trial', stem)
-                extension_code = build_extension_code(self.spec, point)
+                extension_code = build_extension_code(self.spec, point,capture_directory=capture_directory) if capture_config else build_extension_code(self.spec,point)
                 (code_dir / f'{stem}-extension-{len(extension_audit):02d}.py').write_text(extension_code, encoding='utf-8')
                 extension_execution = await self._validated_run_code(self._client, extension_code)
                 segment_stdout = str(extension_execution.get('stdout', ''))
@@ -585,6 +591,19 @@ class FluentExperimentRunner:
             result['execution_context'] = {**payload['execution_context_load_ack'],
                 'mcp_server_epoch_id':self._session_observation.mcp_server_epoch_id,
                 'connection_generation':self._session_observation.connection_generation}
+        if payload.get('diagnostic_numerical_readback') is not None:
+            result['diagnostic_numerical_readback']=payload['diagnostic_numerical_readback']
+        if capture_config:
+            if type(result.get('iterations_actual')) is not int or type(result.get('last_iteration_number')) is not int:
+                result['diagnostic_capture']={'status':'INCOMPLETE','reason':'UNVERIFIED_EXECUTED_COUNTERS'}
+                return result
+            from .diagnostic_capture import save_code,archive
+            await self._validated_run_code(self._client,save_code(capture_directory))
+            result['diagnostic_capture']=archive(capture_directory,
+                native_start=result['last_iteration_number']-result['iterations_actual'],
+                actual_added=result['iterations_actual'],names=capture_config['reports'],
+                required_metrics=capture_config['required_metrics'])
+            result['elapsed_seconds']=time.perf_counter()-started
         return result
 
     async def close_session(self) -> str | None:

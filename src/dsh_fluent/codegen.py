@@ -119,6 +119,10 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
         from .perforated_wall_position import basic_pre_solve_lines
         lines.extend(_report_setup_lines(spec))
         lines.extend(basic_pre_solve_lines())
+    diagnostic=(spec.execution_contract or {}).get('diagnostic_request')
+    if diagnostic:
+        from .diagnostic_capture import numerical_readback_lines
+        lines.extend(numerical_readback_lines(spec))
     monitored_reports = []
     if spec.optimization is not None:
         monitored_reports = sorted(
@@ -211,11 +215,12 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
     from .execution_context import fresh_controlled
     if fresh_controlled(spec):
         lines.append("__vp_payload['execution_context_load_ack'] = __vp_execution_context_load_ack")
+    if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
     lines.append(f"print({RESULT_MARKER!r} + repr(__vp_payload))")
     return "\n".join(lines) + "\n"
 
 
-def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str:
+def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, capture_directory=None) -> str:
     """Build an isolated trial that reloads the immutable baseline case first."""
 
     case_file = spec.connection.connect_kwargs.get("case_file_name")
@@ -244,17 +249,22 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> s
             'data_path':spec.solver.thermal_guard['data_file'] if spec.solver.thermal_guard else None,
             'data_sha256':spec.solver.thermal_guard['data_sha256'] if spec.solver.thermal_guard else None,
             'scope':'Sequential baseline reload and solve in one serialized Runner transaction'}))
+    from .diagnostic_capture import setup_lines as capture_setup
+    lines.extend(capture_setup(spec,capture_directory))
     lines.extend(transaction)
     return "\n".join(lines) + "\n"
 
 
-def build_extension_code(spec: ExperimentSpec, point: DesignPointSpec) -> str:
+def build_extension_code(spec: ExperimentSpec, point: DesignPointSpec, *, capture_directory=None) -> str:
     """Continue the same model; no reload, parameter mutation or initialization."""
     from .thermal_guard import solve_lines
     iterations = spec.solver.iteration_extension_policy['extension_iterations']
     monitors = {m.report for m in spec.optimization.numerical_monitors} if spec.optimization else set()
     lines = solve_lines(spec.solver.thermal_guard, iterations,
                         additional_reports=report_compute_names(spec, monitors))
+    from .diagnostic_capture import setup_lines as capture_setup
+    from .diagnostic_capture import numerical_readback_lines
+    lines = numerical_readback_lines(spec)+capture_setup(spec,capture_directory,continuation=True)+lines
     lines.append('__vp_computed = solver.settings.solution.report_definitions.compute'
                  + f'(report_defs={report_compute_names(spec)!r})')
     lines.append('__vp_payload = ' + repr({'name': point.name, 'parameters': point.values,

@@ -433,6 +433,9 @@ class ExecutionBroker:
             return MappingRunnerAdapter(spec,path,native_spec=experiment.native_spec,
                 resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         rows=await ExecutionBroker._point_records(experiment,output,registry,plan['payload']['fixed_points'],factory)
+        if plan['payload'].get('diagnostic_target'):
+            from .diagnostic_workflow import summary
+            return summary(plan['payload']['diagnostic_target'],rows)
         valid=[r for r in rows if r['gate']['passed']]
         summary={'points':rows,'solved_points':len(rows),'best_status':'NO_QUALIFIED_RESULT'}
         if valid:
@@ -479,7 +482,7 @@ class ExecutionBroker:
         elif plan['execution_kind']=='FIXED_POINTS':
             payload['fixed_points']=self.checked_points(experiment,[p['parameters'] for p in plan['payload']['fixed_points']],diagnostic=bool(plan['payload'].get('diagnostic_target')))
             if plan['payload'].get('diagnostic_target'):
-                payload['diagnostic_target']={'native_initial':experiment.semantic_spec.design_points[0].values,'target':payload['fixed_points'][0]['parameters']}
+                payload['diagnostic_target']={'native_initial':experiment.semantic_spec.design_points[0].values,'target':payload['fixed_points'][0]['parameters'],'request':plan['payload']['diagnostic_target']['request']}
         if (plan['code'] != c.code_identity() or digest(payload) != plan['sha256']
                 or digest(plan['payload']) != plan['sha256']):
             raise ValueError('EXECUTION_CODE_OR_PAYLOAD_CHANGED')

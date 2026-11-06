@@ -84,6 +84,9 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                 if path.is_file():
                     doc=json.loads(path.read_text(encoding='utf-8'))
                     job.update({k:doc.get(k) for k in ('created_at','updated_at','started_at','finished_at','error')})
+            capture=(result.get('diagnostic_capture') or {}).get('history',{})
+            temp_names=(doc.get('job_spec',{}).get('experiment_spec',{}).get('solver',{}).get('thermal_guard') or {}).get('temperature_reports',[])
+            recorded_temperatures=[{'iteration':r['native_iteration'],'temperatures':{k:{'value':v,'unit':'K'} for k,v in r['reports'].items() if k in temp_names},'source':'worker/result.json:diagnostic_capture'} for r in capture.get('records',[])]+recorded_temperatures
             def add(key,iteration,residuals=None,temperatures=None,source=None,observed_at=None):
                 samples.append((jid+':'+key,dict(job_id=jid,trial_id=job.get('trial_id'),iteration=iteration,
                     residuals=residuals or {},temperatures=temperatures or {},gate=job.get('gate'),

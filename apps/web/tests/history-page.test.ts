@@ -20,3 +20,8 @@ test('monitor renders version4 submit failure above empty curves without legacy 
  assert.match(html,/执行失败 · 提交前/);assert.match(html,/本执行版本 0 个 Job/);assert.match(html,/BOUNDED_RUNTIME_SECONDS_REQUIRED/);
  assert.match(html,/尚无真实残差数据/);assert.doesNotMatch(html,/SUCCEEDED|求解状态<\/span><strong>尚未提交/);
 });
+
+test('single-point diagnostic never renders an optimum or verified-best claim',()=>{
+ const html=render({experiment_mode:'SINGLE_POINT_DIAGNOSTIC',diagnostic_status:'GATE_PASS',native_initial:{theta:0},approved_target:{theta:-45},native_readback:{theta:-45},verification:{status:'NOT_APPLICABLE_DIAGNOSTIC',verified:false}});
+ assert.match(html,/单点诊断 · GATE_PASS/);assert.match(html,/单点诊断不生成最优结果验证/);assert.doesNotMatch(html,/最佳合格观测温度|已通过（BEST_VERIFIED）/);
+});

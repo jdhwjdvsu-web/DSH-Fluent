@@ -11,3 +11,16 @@ Do not edit active services or claim tests imply Fluent success.
 Fluent tools autonomously operate independent experiment copies; parameter validity, native Gate, finite compute budgets and real results are required.
 Use the registered Fluent tools and preserve original Case/Data, resource identity and compute budgets.
 Follow the current user's simulation scope. Research tasks use autonomous Fluent tools within their scientific and compute limits. Source maintenance and offline tests must not start Fluent or submit solver Jobs.
+
+## Single-point diagnostic planning contract
+
+For a user-requested single-point scientific hypothesis, reuse the existing prior,
+mapping and execution reviews. Keep mode=fixed_points, exactly one approved point,
+max_trials=1 and verify_best=false. Keep real scanned initial_value unchanged.
+The existing extensible bindings dictionary accepts the reserved __diagnostic__
+entry documented in docs/reviews/single-point-v1/IMPLEMENTATION.md; it binds the
+hypothesis, explicit qualified numerical initial/target changes and capture needs.
+Ordinary optimization plans do not use this entry. Unsupported controls or missing
+capture qualifications must remain unavailable, never guessed. Do not claim a
+diagnostic observation is BEST_VERIFIED. This describes a data contract and grants
+no additional execution permission; the user's current scope still governs.

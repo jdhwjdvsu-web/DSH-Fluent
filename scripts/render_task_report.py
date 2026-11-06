@@ -92,6 +92,9 @@ def render(value,path):
         chart(samples,'Residuals (log scale) / added iteration','residuals',True)
         chart(samples,'Temperature / added iteration (recorded report units)','temperatures')
         table((k,job.get(k)) for k in ('worker_state','started_at','updated_at','finished_at','iterations','objective_value','result_sha256'))
+    for diagnostic in value.get('diagnostic_experiments',[]):
+        heading('单点诊断 / Single-point diagnostic - not an optimum')
+        table((key,diagnostic.get(key)) for key in ('experiment_mode','diagnostic_status','native_initial','approved_target','native_readback','numerical_readback','gate'))
     heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')
     table(flatten(value.get('temperature_results') or {'status':'NOT_AVAILABLE'}))
     table([('temperature_results',[{'job_id':j['job_id'],'reports':(j.get('result') or {}).get('reports',{})} for j in value['monitor']['jobs']] or 'NOT_AVAILABLE')])
