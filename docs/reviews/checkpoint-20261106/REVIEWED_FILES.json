@@ -1,0 +1,397 @@
+{
+  "branch": "codex/diagnostic-admission-20261106",
+  "head": "eadc54bdd1ae2f90fcc1bff7a238b6a9f376b929",
+  "changed_from_production_count": 48,
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 2652,
+      "sha256": "f0d279c21f52a7efd665308da58c0ec1ca65e6af59194b2ad144c3561c1a78b1",
+      "committed_at_head": true,
+      "review_purpose": "Documents the existing single-point planning contract; does not grant execution or proxy approval."
+    },
+    {
+      "path": "apps/web/src/components/HistoryPage.tsx",
+      "bytes": 5599,
+      "sha256": "ca136d84aa9e08f7caa2399a8638bd90a1e97d861711bcb7052106e429168d14",
+      "committed_at_head": true,
+      "review_purpose": "Renders single-point diagnostic status without an optimum/independent verification claim."
+    },
+    {
+      "path": "apps/web/tests/history-page.test.ts",
+      "bytes": 3877,
+      "sha256": "def324510b1154bf5fe4cdfaec9d182cc4c2d5e5e1d9a832710fb70e89658a17",
+      "committed_at_head": true,
+      "review_purpose": "Regression for diagnostic result semantics."
+    },
+    {
+      "path": "config/fluent/diagnostic-capture-profiles/100w-native-261.json",
+      "bytes": 2538,
+      "sha256": "6be1712c84b9a10e9a7cdadda2fe629c216f51f8cb52e1974d53c32aa6b981cd",
+      "committed_at_head": true,
+      "review_purpose": "Input-hash-bound native field qualification and explicit cadence/unsupported metric limits; no scientific Gate change."
+    },
+    {
+      "path": "docs/reviews/20261106/READINESS.md",
+      "bytes": 10004,
+      "sha256": "a2872c34d8d3b7fbe960344fe88343333a56316941337cef397e0c6f3d5bfdcf",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/.gitattributes",
+      "bytes": 105,
+      "sha256": "16c0e45c987308dad2d1e15a894562492daee577d61471d21e27b232483b2441",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/CODE_DIFF.patch",
+      "bytes": 64967,
+      "sha256": "0b1789e5efc46a630e49fc26733bfe297275731fc89cb1364199b58c6bd0a736",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/EVIDENCE_MANIFEST.json",
+      "bytes": 2099,
+      "sha256": "0a5cbb0b7cef4683c4d55054d63e4fd5e07d3b09da1a26edf22b82b375b3699f",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/FIELD_QUALIFICATION.json",
+      "bytes": 17807,
+      "sha256": "2ac5851baa532c479d65454173bf932921859c9dce6917eaa95c70f2749f2835",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/PRECONDITIONS.json",
+      "bytes": 3873,
+      "sha256": "aae746da74a48b250984f71d503b5dedb42753ec0f3b95c9c74ecdfafa321eaf",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/REVIEW.md",
+      "bytes": 12525,
+      "sha256": "98d39bf58398d05aed02c98f92cec76e599c7e803084d6866384a70ea84254c0",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/SAFETY_CHECK.json",
+      "bytes": 2056,
+      "sha256": "99fd7670caa02eaa08fa17333a97bef2efc699e5f6a9e49359e20759cda0b1f2",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/TEST_RESULTS.json",
+      "bytes": 20110,
+      "sha256": "9c231fd598909d5a9a587e08002fc7a2887373821eacb6428ea7d5680db2e116",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/.gitattributes",
+      "bytes": 96,
+      "sha256": "5592b0680492b477eae74f2141a057cf4a01393079a21b64c6d1e17b85e50f54",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/build.log",
+      "bytes": 447,
+      "sha256": "0dfb0489e20b526def37adc2bae7bf31f167479668987925cf7619b839317b21",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/enthalpy-probe-closed.json",
+      "bytes": 2773,
+      "sha256": "4db8dc7f059bdb97d3aee1e6986bc0101bf8caa4e36411d4d4ee56a1f53aeccf",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/enthalpy-probe-receipt.json",
+      "bytes": 66868,
+      "sha256": "ea1377da403c28aaea34f24300edf2674fff67a3e8647ec01105d4018cdb9ed3",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/enthalpy-probe-response.json",
+      "bytes": 79912,
+      "sha256": "be0912d24229276c2e1227e7e2a0f27fab4e881db83add96f1ed16cbdb6388b2",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/frontend.log",
+      "bytes": 4919,
+      "sha256": "5e8c8f4f473a83af8ea37336c210b71205112c74cfda609d0c31401b2bac9990",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/native-closed.json",
+      "bytes": 2766,
+      "sha256": "c03fa6f9b387063634e35745e121c81798d0a167fa8535dab431e87125b7f129",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/native-host-receipt.json",
+      "bytes": 73977,
+      "sha256": "bdd8b568a692c981aef1788e3bdbe9c4971d5c3746ae6c938f6cc0ec5308376d",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/native-report-units.json",
+      "bytes": 30265,
+      "sha256": "ea0a8a5905d630474d7f21255d3ccfaa79748ffd75fe6803160067361a20532e",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/native-request.json",
+      "bytes": 24253,
+      "sha256": "f967f38514dd973c82ea9a56b367a68d2bde14d646b70ae073fbc8ffe8d8bc72",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/native-response.json",
+      "bytes": 70883,
+      "sha256": "e30d8ce4b12d14b096a3b6e00c4f142bd6f503e5619fab3af8a2cc6d1848945a",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/readback-and-save.json",
+      "bytes": 13164,
+      "sha256": "1f9e07dbdea220499d2728311c95994a713fd249004a59c8303d95335416fd01",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/regression.xml",
+      "bytes": 25943,
+      "sha256": "bd6c4558ebafe879de45b16ccbba15eb58ad867aaa17bb9845d5fa6ed01ae00e",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/native-capture-v1/evidence/vendor-header-qualification.json",
+      "bytes": 709,
+      "sha256": "883f708dffbb051a232a7b1c57075fba81b663167da7621076ee07a74105ba13",
+      "committed_at_head": true,
+      "review_purpose": "Necessary immutable zero-iteration native receipt or offline test evidence; retained with existing checksum, never treated as solved Job data."
+    },
+    {
+      "path": "docs/reviews/single-point-v1/IMPLEMENTATION.md",
+      "bytes": 10699,
+      "sha256": "6c133ae8bae764302d5b1a97bd581795aa75bb7693cf49c70d2ccf8c06347f49",
+      "committed_at_head": true,
+      "review_purpose": "Existing review, qualification, evidence manifest or unresolved-condition documentation; retained without rewriting history."
+    },
+    {
+      "path": "scripts/render_task_report.py",
+      "bytes": 7985,
+      "sha256": "a5b86c444d77780aa9d2088970e410eea7e87c90ee997533e6c1769b092de7b1",
+      "committed_at_head": true,
+      "review_purpose": "Renders diagnostic initial/target/readback/Gate information without claiming an optimum."
+    },
+    {
+      "path": "scripts/verify_native_zero_api_evidence.py",
+      "bytes": 5563,
+      "sha256": "e17e3081039d38e05c0e3ef838239b5726f83cae211ff5529807e8a466210774",
+      "committed_at_head": true,
+      "review_purpose": "Offline receipt/hash/HDF verifier; does not launch or connect to Fluent."
+    },
+    {
+      "path": "src/dsh_fluent/codegen.py",
+      "bytes": 24434,
+      "sha256": "dc8c9c4c4d4f2ea790608bfe7d0bbb69814de68539f4d62873992ae9ca8a9e77",
+      "committed_at_head": true,
+      "review_purpose": "Adds fixed diagnostic setup/readback/capture hooks to existing base and extension code; no new iteration policy."
+    },
+    {
+      "path": "src/dsh_fluent/diagnostic_capture.py",
+      "bytes": 10122,
+      "sha256": "c5ee60d6e7fb46d85861f96a24fde5aae5a05a86ae0c85bcfe1eb1c1e5308aa2",
+      "committed_at_head": true,
+      "review_purpose": "Report-file continuity, actual-Job history scope, initial/target readbacks, safe-save ACK and artifact provenance."
+    },
+    {
+      "path": "src/dsh_fluent/diagnostic_evidence.py",
+      "bytes": 2379,
+      "sha256": "8847f701fe3e9d5980a580572a5113b994b2116fa642e668e1d4f50e666862b7",
+      "committed_at_head": true,
+      "review_purpose": "Read-only reductions of measured face transport, current-Job samples and cell hotspots; missing evidence stays explicit."
+    },
+    {
+      "path": "src/dsh_fluent/diagnostic_hdf.py",
+      "bytes": 2262,
+      "sha256": "4fb6c88f0422f8cf9e69bed312040c9a1eedcce155e9d11b301319475a7abc57",
+      "committed_at_head": true,
+      "review_purpose": "Read-only partition-aware saved-field adapter with explicit loaded-input versus final snapshot scope."
+    },
+    {
+      "path": "src/dsh_fluent/native_diagnostic_fields.py",
+      "bytes": 8035,
+      "sha256": "abe85527c74b37a050d35869a6734f415bd637bd6b00ee9e7ad51e6612a5e4b2",
+      "committed_at_head": true,
+      "review_purpose": "Native face/cell fields, sign/unit checks, single heater wall side and tetra hotspot mapping; static enthalpy remains limited."
+    },
+    {
+      "path": "src/dsh_fluent/runner.py",
+      "bytes": 43623,
+      "sha256": "56143e1f6665c1e58321e1bfa1db9f9a2eafee72d3718a73cb8421b83275c292",
+      "committed_at_head": true,
+      "review_purpose": "Existing Runner capture/save lifecycle and continuity/UNCERTAIN protections; original solve/extension mechanism retained."
+    },
+    {
+      "path": "src/dsh_fluent_worker/fluent_worker.py",
+      "bytes": 2887,
+      "sha256": "a6039d186ceb5aee4b67b47a1c89b2fdf09c58a2582a5a044d667a9cd843b41a",
+      "committed_at_head": true,
+      "review_purpose": "Associates existing Job identity with saved diagnostic artifacts; no alternate Worker."
+    },
+    {
+      "path": "src/dsh_simulation_agent/capability_unlock/diagnostic_workflow.py",
+      "bytes": 3499,
+      "sha256": "3b1163fd2b8a058772043eae16ee923b5b36d0e254d48b413aeb499c0f85ff8b",
+      "committed_at_head": true,
+      "review_purpose": "Single fixed point, real initial/target separation, allowlisted numerical changes, evidence status and no verified-best claim."
+    },
+    {
+      "path": "src/dsh_simulation_agent/capability_unlock/execution.py",
+      "bytes": 48852,
+      "sha256": "c3fb6b68ee4b90734319773051dc0306063522941ac88352190cb287d6e71fa7",
+      "committed_at_head": true,
+      "review_purpose": "Existing execution/recovery contract retains diagnostic target and qualified profile hash; no agent approval route."
+    },
+    {
+      "path": "src/dsh_simulation_agent/capability_unlock/model_execution.py",
+      "bytes": 23382,
+      "sha256": "58931a9c73123ddfe2eec463ecff657ea88502ade86d4e764d93153a99f79a38",
+      "committed_at_head": true,
+      "review_purpose": "Binds reviewed scientific changes, one target and capture qualification into existing mapping/compiler fingerprints."
+    },
+    {
+      "path": "src/dsh_simulation_agent/ui_v05/observability.py",
+      "bytes": 16106,
+      "sha256": "8732af135065f8bf70f8a133aac7102b8ce12ace8426b4c1f11e5826289b3332",
+      "committed_at_head": true,
+      "review_purpose": "Projects current Job report-file temperature records through existing monitoring path and cursor."
+    },
+    {
+      "path": "src/dsh_simulation_agent/ui_v05/reports.py",
+      "bytes": 7267,
+      "sha256": "70f91e8179981d2afc82fdec3704e0dd8eaf2b85c58c4bfea6f3f02ca55e8d1c",
+      "committed_at_head": true,
+      "review_purpose": "Preserves diagnostic evidence status and separates diagnostic results from optimization verification."
+    },
+    {
+      "path": "tests/fluent/test_runner_report_scope.py",
+      "bytes": 6642,
+      "sha256": "f7b2185ab4113389e6501122148b8371db07b5b66ff1ed6bb302ff403c44ae31",
+      "committed_at_head": true,
+      "review_purpose": "Fake-boundary base/extension, 201-point window, early stop, append and lost-save/disconnect regressions."
+    },
+    {
+      "path": "tests/test_diagnostic_evidence.py",
+      "bytes": 1678,
+      "sha256": "38827c727855fbd22771477543b8a4ca82574c9c9c0b464e6e9ba4bc6d5fb0d9",
+      "committed_at_head": true,
+      "review_purpose": "Offline directional transport, current-Job scope and hotspot reducers."
+    },
+    {
+      "path": "tests/test_diagnostic_target.py",
+      "bytes": 2723,
+      "sha256": "3a9bde5e1216670521deb9f5ab1da3291371a65daf3dcf4e19e1e514f031bae7",
+      "committed_at_head": true,
+      "review_purpose": "Single-target admission, unchanged true initial values and existing approval/Gate protections."
+    },
+    {
+      "path": "tests/test_native_diagnostic_capture.py",
+      "bytes": 10310,
+      "sha256": "90661a58dfd17dd469135ede9f6ca4475a373c757332b48c179fe844e56350de",
+      "committed_at_head": true,
+      "review_purpose": "Capture definitions, counter scoping, missing/duplicate data, initial Courant, save ACK, version and qualification checks."
+    },
+    {
+      "path": "tests/test_native_diagnostic_fields.py",
+      "bytes": 4718,
+      "sha256": "f49ede730e043a6ea6d8960b9c9c81809dad891ab1c749c8492ecc08b5940078",
+      "committed_at_head": true,
+      "review_purpose": "Fake native field API sign/unit/wall-side/hotspot and failure checks; not scientific simulation acceptance."
+    },
+    {
+      "path": "tests/test_single_point_workflow.py",
+      "bytes": 6622,
+      "sha256": "66fddfb0b21aea820f5f7f931c69fe791c788b83a7b4ff7c93154af57eec2a70",
+      "committed_at_head": true,
+      "review_purpose": "Compiler/restart fingerprint, numerical change, no optimization verification and profile mutation protections."
+    }
+  ],
+  "credential_pattern_findings": [],
+  "database_cache_or_solver_files": [],
+  "files_over_1_MiB": [],
+  "protected_source_files_unchanged_from_production": [
+    "src/dsh_fluent/thermal_guard.py",
+    "src/dsh_fluent/iteration_extension.py",
+    "src/dsh_fluent/validity.py",
+    "src/dsh_simulation_agent/ui_v05/app.py",
+    "src/dsh_simulation_agent/ui_v05/domain.py",
+    "src/dsh_simulation_agent/ui_v05/security.py",
+    "config/fluent/scientific-presets/thermal-continuation-reference.json"
+  ],
+  "verification_mode": "EXISTING_MATCHING_SOURCE_RESULTS_REVALIDATED_NOT_RERUN",
+  "temporary_artifacts_not_committed": [
+    "evidence/",
+    "workspace/",
+    "apps/web/dist/",
+    "node_modules/"
+  ],
+  "privacy_review": "Existing immutable native receipts include local paths and technical IDs; retained as necessary provenance. New review records exclude machine hostname, OS account paths and runtime credentials.",
+  "review_result": "RETAIN_EXISTING_ISOLATED_CODE_AND_NECESSARY_EVIDENCE_NO_FUNCTIONAL_EDITS",
+  "new_commit_intent": "Add only this checkpoint review, canonical 185-test record, verification summary and existing preflight PDF.",
+  "pdf": {
+    "path": "output/pdf/100w-single-point-release-preflight-20261106.pdf",
+    "sha256": "02bede2aed94f4cb4a5dde257b882a946f277b85abb9b7e06feb0603e0158840",
+    "bytes": 197590,
+    "qualification": "Two-page preflight/blocker review only, not an experiment report. Text/metadata reviewed for unnecessary private details."
+  },
+  "excluded_this_commit": [
+    {
+      "path": "evidence/",
+      "reason": "Raw runtime logs, test workspaces, temporary databases, native session validation copies and original solver snapshots; necessary curated records already retained separately."
+    },
+    {
+      "path": "workspace/",
+      "reason": "Local runtime/task workspaces and session state, not source."
+    },
+    {
+      "path": "apps/web/dist/",
+      "reason": "Reproducible generated frontend bundle."
+    },
+    {
+      "path": "node_modules/",
+      "reason": "Shared installed dependencies, not this task source."
+    },
+    {
+      "path": "__pycache__/ and .pytest_cache/",
+      "reason": "Caches; ignored."
+    },
+    {
+      "path": "config/dsh/model.json, config/dsh/network.json, config/dsh/security/, .env*",
+      "reason": "Host-specific configuration or potentially sensitive material; ignored, not staged."
+    }
+  ]
+}

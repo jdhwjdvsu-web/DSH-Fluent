@@ -1,0 +1,2 @@
+# Keep the verification record byte-identical for its recorded SHA256.
+REGRESSION_185.xml -text
