@@ -1,0 +1,61 @@
+{
+  "scope": "ZERO_ITERATION_NATIVE_API_VALIDATION",
+  "production_modified": false,
+  "jobs_submitted": 0,
+  "formal_plan_created": false,
+  "reviews_entered": false,
+  "files": {
+    "build.log": {
+      "sha256": "0dfb0489e20b526def37adc2bae7bf31f167479668987925cf7619b839317b21",
+      "bytes": 447
+    },
+    "enthalpy-probe-closed.json": {
+      "sha256": "4db8dc7f059bdb97d3aee1e6986bc0101bf8caa4e36411d4d4ee56a1f53aeccf",
+      "bytes": 2773
+    },
+    "enthalpy-probe-receipt.json": {
+      "sha256": "ea1377da403c28aaea34f24300edf2674fff67a3e8647ec01105d4018cdb9ed3",
+      "bytes": 66868
+    },
+    "enthalpy-probe-response.json": {
+      "sha256": "be0912d24229276c2e1227e7e2a0f27fab4e881db83add96f1ed16cbdb6388b2",
+      "bytes": 79912
+    },
+    "frontend.log": {
+      "sha256": "5e8c8f4f473a83af8ea37336c210b71205112c74cfda609d0c31401b2bac9990",
+      "bytes": 4919
+    },
+    "native-closed.json": {
+      "sha256": "c03fa6f9b387063634e35745e121c81798d0a167fa8535dab431e87125b7f129",
+      "bytes": 2766
+    },
+    "native-host-receipt.json": {
+      "sha256": "bdd8b568a692c981aef1788e3bdbe9c4971d5c3746ae6c938f6cc0ec5308376d",
+      "bytes": 73977
+    },
+    "native-report-units.json": {
+      "sha256": "ea0a8a5905d630474d7f21255d3ccfaa79748ffd75fe6803160067361a20532e",
+      "bytes": 30265
+    },
+    "native-request.json": {
+      "sha256": "f967f38514dd973c82ea9a56b367a68d2bde14d646b70ae073fbc8ffe8d8bc72",
+      "bytes": 24253
+    },
+    "native-response.json": {
+      "sha256": "e30d8ce4b12d14b096a3b6e00c4f142bd6f503e5619fab3af8a2cc6d1848945a",
+      "bytes": 70883
+    },
+    "readback-and-save.json": {
+      "sha256": "1f9e07dbdea220499d2728311c95994a713fd249004a59c8303d95335416fd01",
+      "bytes": 13164
+    },
+    "regression.xml": {
+      "sha256": "bd6c4558ebafe879de45b16ccbba15eb58ad867aaa17bb9845d5fa6ed01ae00e",
+      "bytes": 25943
+    },
+    "vendor-header-qualification.json": {
+      "sha256": "883f708dffbb051a232a7b1c57075fba81b663167da7621076ee07a74105ba13",
+      "bytes": 709
+    }
+  }
+}

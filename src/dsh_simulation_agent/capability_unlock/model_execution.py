@@ -286,12 +286,16 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
             spec=ExperimentSpec.from_dict(raw)
         return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
             execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full','temperature_sampling':{'before_window_interval':5,'gate_window_interval':1,'interpolation':False}} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
-                **({'diagnostic_request':diagnostic} if diagnostic else {}),
+                **({'diagnostic_request':diagnostic,'diagnostic_task_id':task} if diagnostic else {}),
                 **({'diagnostic_capture':diagnostic['capture']} if diagnostic and diagnostic['capture'] else {}),
                 'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
     if diagnostic:
-        from dsh_fluent.diagnostic_capture import validate_contract
+        from dsh_fluent.diagnostic_capture import validate_contract,resolve_profile
+        capture, capture_path=resolve_profile(c.root,diagnostic['capture'],experiment.native_spec)
+        if capture:
+            def with_capture(spec):return replace(spec,execution_contract={**spec.execution_contract,'diagnostic_capture':capture})
+            experiment=replace(experiment,native_spec=with_capture(experiment.native_spec),semantic_spec=with_capture(experiment.semantic_spec))
         validate_contract(experiment.native_spec)
     def evidence(*unused):
         if recorded:
@@ -300,7 +304,8 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
             broker.versions.validate_recorded(task,item,path_now)
         else:item,_=current_snapshot(c,task,session,snapshot_id)
         if preset and sha(preset['path'])!=preset['sha256']:raise ValueError('SCIENTIFIC_PRESET_CHANGED')
-        return {'mapping':str(path),'objective':str(path),'numerics':item['raw_path'],**({'scientific_preset':preset['path']} if preset else {})}
+        if diagnostic and capture_path and sha(capture_path)!=capture['native_profile_sha256']:raise ValueError('NATIVE_CAPTURE_PROFILE_CHANGED')
+        return {'mapping':str(path),'objective':str(path),'numerics':item['raw_path'],**({'scientific_preset':preset['path']} if preset else {}),**({'native_capture_profile':str(capture_path)} if diagnostic and capture_path else {})}
     # Preset files are trusted configuration outside the experiment output tree.
     checked=None
     if plan.mode=='fixed_points':

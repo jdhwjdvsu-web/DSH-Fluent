@@ -1,0 +1,1013 @@
+diff --git a/config/fluent/diagnostic-capture-profiles/100w-native-261.json b/config/fluent/diagnostic-capture-profiles/100w-native-261.json
+new file mode 100644
+index 00000000..f26fc5f0
+--- /dev/null
++++ b/config/fluent/diagnostic-capture-profiles/100w-native-261.json
+@@ -0,0 +1,76 @@
++{
++  "version": "native_fields_261.v1",
++  "outlets": [
++    "pressure_outlet_01",
++    "pressure_outlet_02",
++    "pressure_outlet_03",
++    "pressure_outlet_04",
++    "pressure_outlet_05",
++    "pressure_outlet_06",
++    "pressure_outlet_07"
++  ],
++  "heater_zone": "solid_heater",
++  "temperature_max_report": "heater_max_temperature",
++  "heater_walls": [
++    {
++      "name": "interface-3_s_56",
++      "zone_id": 20,
++      "shadow": "interface-3_s_56-shadow",
++      "neighbor_kind": "fluid"
++    },
++    {
++      "name": "interface-3_s_58",
++      "zone_id": 37,
++      "shadow": "interface-3_s_58-shadow",
++      "neighbor_kind": "fluid"
++    },
++    {
++      "name": "interface-3_s_57",
++      "zone_id": 44,
++      "shadow": "interface-3_s_57-shadow",
++      "neighbor_kind": "fluid"
++    },
++    {
++      "name": "interface-3_s_55",
++      "zone_id": 50,
++      "shadow": "interface-3_s_55-shadow",
++      "neighbor_kind": "fluid"
++    },
++    {
++      "name": "interface-3_s_59",
++      "zone_id": 58,
++      "shadow": "interface-3_s_59-shadow",
++      "neighbor_kind": "fluid"
++    },
++    {
++      "name": "interface-3_s_54-shadow",
++      "zone_id": 113,
++      "shadow": "interface-3_s_54",
++      "neighbor_kind": "solid"
++    }
++  ],
++  "enthalpy_definition": "SV_H_NATIVE_F_H_STATIC",
++  "case_sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8",
++  "data_sha256": "9406eb6db44f427357952656ffb64a2d72203a86ad8cb6ed2ddafa0aae26794b",
++  "native_version": "Ansys Fluent 2026 R1",
++  "field_cadence": "SEGMENT_END",
++  "temperature_cadence": "EVERY_ACTUAL_ITERATION",
++  "provides_metrics": [
++    "outlet_directional_mass_flow",
++    "outlet_stored_static_enthalpy_flux",
++    "heater_single_side_heat_flux",
++    "heater_cell_hotspot"
++  ],
++  "not_qualified_metrics": [
++    "outlet_solver_advective_energy_flux"
++  ],
++  "qualification_scope": "ZERO_ITERATION_API_ONLY_REAL_JOB_PENDING",
++  "evidence_sha256": {
++    "response-02.json": "0a0263fe1f1d9a1859aa1429ede5097f6128ade7147c294943746c63f0b490ba",
++    "response-03.json": "ea0a8a5905d630474d7f21255d3ccfaa79748ffd75fe6803160067361a20532e",
++    "response-04.json": "0f2b41c76f86c6e14de68d7b01c99b490bdb898b58a09d231c62b14adeed7b9d",
++    "response-18.json": "8c0add8939c9418c5b8db64833b02b34d4f41b235dca13a572a9b7dd5978bc81",
++    "response-19.json": "47509cd946ecd81df04f49d33b66d63c7801aa78224ca05e3df7c489c1d21659",
++    "native-header-qualification.json": "883f708dffbb051a232a7b1c57075fba81b663167da7621076ee07a74105ba13"
++  }
++}
+\ No newline at end of file
+diff --git a/scripts/verify_native_zero_api_evidence.py b/scripts/verify_native_zero_api_evidence.py
+new file mode 100644
+index 00000000..55a22a5f
+--- /dev/null
++++ b/scripts/verify_native_zero_api_evidence.py
+@@ -0,0 +1,81 @@
++"""Read-only replay of zero-iteration receipts/HDF; never imports a solver client.
++
++Run with the existing Fluent Python (h5py), not by starting Fluent.
++"""
++import argparse
++import ast
++import hashlib
++import json
++from pathlib import Path
++
++import h5py
++import numpy as np
++
++
++def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def verify(folder,identity,profile):
++    answer={'scope':'ZERO_ITERATION_API_ONLY_NOT_JOB_FINAL','job_id':None,
++            'actual_added_iterations':0,'scientific_gate':'NOT_RUN',
++            'diagnostic_status':'EVIDENCE_INCOMPLETE','requests':[],'files':{}}
++    for path in sorted(folder.glob('request-*.json')):
++        code=json.loads(path.read_text(encoding='utf8'))['code']
++        forbidden={'iterate','calculate','hybrid_initialize','standard_initialize','dual_time_iterate','execute_commands'}
++        calls={n.func.attr for n in ast.walk(ast.parse(code)) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute)}
++        assert not calls&forbidden, 'NONZERO_SOLVER_CALL_IN_TECHNICAL_VALIDATION'
++        answer['requests'].append({'path':str(path.resolve()),'sha256':sha(path),'iteration_calls':0})
++    receipt=json.loads((folder/'response-01.json').read_text(encoding='utf8'))
++    assert receipt['ok'] and sha(receipt['evidence'])==receipt['sha256']
++    value=receipt['value'];answer['courant']=value['courant']
++    assert value['courant']['initial_courant']==1. and value['courant']['pseudo_courant']==.5
++    answer['native_receipt']={'path':receipt['evidence'],'sha256':receipt['sha256']}
++    answer['response']={'path':str((folder/'response-01.json').resolve()),'sha256':sha(folder/'response-01.json')}
++    copy=folder/'copy'
++    for kind,name in [('case','input.cas.h5'),('data','input.dat.h5')]:
++        assert sha(copy/name)==identity[kind]['sha256']==sha(identity[kind]['path'])
++    answer['input_identity']=identity
++    answer['physical_field_comparison']={}
++    with h5py.File(copy/'input.dat.h5') as source,h5py.File(copy/'capture-zero/final.dat.h5') as saved:
++        for name in ['SV_T','SV_H']:
++            key=f'results/1/phase-1/cells/{name}/1';a=source[key];b=saved[key]
++            assert all(np.array_equal(a.attrs[k],b.attrs[k]) for k in ['minId','maxId'])
++            equal=bool(np.array_equal(a[:],b[:]))
++            answer['physical_field_comparison'][name]={'count':len(a),'same_global_id_range':True,
++                'exactly_equal':equal,'max_abs_change':float(np.max(abs(a[:]-b[:])))}
++            assert equal,'PHYSICAL_FIELD_CHANGED'
++    for name in ['input.cas.h5','input.dat.h5','capture-zero/final.cas.h5','capture-zero/final.dat.h5']:
++        path=copy/name;answer['files'][name]={'path':str(path.resolve()),'sha256':sha(path),'bytes':path.stat().st_size}
++    snapshot=value['native_field_snapshot'];answer['units']=snapshot['units']
++    with h5py.File(copy/'input.cas.h5') as case:
++        topology=case['meshes/1/faces/zoneTopology'];names=topology['name'][0].decode().split(';')
++        face_zones={name:{key:int(topology[key][i]) for key in ['id','c0','c1','shadowZoneId','minId','maxId']} for i,name in enumerate(names)}
++        answer['outlets']=[]
++        for row in snapshot['outlets']:
++            zone=face_zones[row['name']];assert zone['c0']==1 and zone['c1']==0 and zone['id']==row['zone_id']
++            assert abs(sum(row['raw_face_mass'])+row['native_mass_report'])<1e-12
++            area=np.array(row['raw_face_area_vectors']).reshape(-1,3)
++            answer['outlets'].append({**{key:row[key] for key in ['name','zone_id','face_count','mass_out','mass_in','native_mass_report','static_enthalpy_out','static_enthalpy_in','postprocessing_max_abs_difference_J_kg']},
++                'topology':zone,'native_area_vector_sum_m2':area.sum(axis=0).tolist(),
++                'mass_qualification':'API_QUALIFIED_KG_S_OUTWARD_POSITIVE',
++                'enthalpy_qualification':'STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED'})
++        answer['heater_walls']=[]
++        for row in snapshot['heater_walls']:
++            zone=face_zones[row['name']];shadow=face_zones[row['shadow_excluded']]
++            assert zone['c0']==2 and zone['shadowZoneId']==shadow['id'] and zone['id']==row['zone_id']
++            answer['heater_walls'].append({**{key:row[key] for key in ['name','shadow_excluded','neighbor_kind','outward_heat_rate','area_m2','area_average_heat_flux','shadow_pair_imbalance_W']},'topology':zone})
++    answer['hotspots']=snapshot['hotspots']
++    answer['field_cadence']=profile['field_cadence']
++    answer['temperature_file_iteration_rows']='NOT_TESTED_AT_ZERO_ITERATIONS'
++    answer['real_extension_append']='NOT_TESTED_AT_ZERO_ITERATIONS'
++    closed=json.loads((folder/'CLOSED.json').read_text(encoding='utf8'))
++    assert closed['resource_released'] and not closed.get('cleanup_unconfirmed')
++    answer['resource_released']=True
++    return answer
++
++
++if __name__=='__main__':
++    p=argparse.ArgumentParser();p.add_argument('folder',type=Path);p.add_argument('--identity',required=True,type=Path);p.add_argument('--profile',required=True,type=Path)
++    args=p.parse_args();result=verify(args.folder,json.loads(args.identity.read_text(encoding='utf8')),json.loads(args.profile.read_text(encoding='utf8')))
++    target=args.folder/'VERIFICATION.json';target.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding='utf8')
++    print(json.dumps({'verification':str(target.resolve()),'courant':result['courant'],'physical_field_comparison':result['physical_field_comparison'],'diagnostic_status':result['diagnostic_status']},indent=2))
+diff --git a/src/dsh_fluent/codegen.py b/src/dsh_fluent/codegen.py
+index 180ca293..a9d9eb4f 100644
+--- a/src/dsh_fluent/codegen.py
++++ b/src/dsh_fluent/codegen.py
+@@ -59,7 +59,7 @@ def build_report_setup_code(spec: ExperimentSpec) -> str:
+     return "\n".join(lines) + "\n"
+ 
+ 
+-def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str:
++def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, diagnostic_setup_prepared=False) -> str:
+     """Create one deterministic parameter-update and solve transaction."""
+ 
+     parameter_by_name = {parameter.name: parameter for parameter in spec.parameters}
+@@ -122,7 +122,7 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
+     diagnostic=(spec.execution_contract or {}).get('diagnostic_request')
+     if diagnostic:
+         from .diagnostic_capture import numerical_readback_lines
+-        lines.extend(numerical_readback_lines(spec))
++        lines.extend(numerical_readback_lines(spec,initial=diagnostic_setup_prepared))
+     monitored_reports = []
+     if spec.optimization is not None:
+         monitored_reports = sorted(
+@@ -216,6 +216,9 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
+     if fresh_controlled(spec):
+         lines.append("__vp_payload['execution_context_load_ack'] = __vp_execution_context_load_ack")
+     if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
++    if diagnostic_setup_prepared:
++        from .diagnostic_capture import snapshot_lines
++        lines.extend(snapshot_lines(spec))
+     lines.append(f"print({RESULT_MARKER!r} + repr(__vp_payload))")
+     return "\n".join(lines) + "\n"
+ 
+@@ -228,7 +231,7 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, c
+         raise ValueError(
+             "connection.connect_kwargs.case_file_name is required for isolated trials"
+         )
+-    transaction = build_design_point_code(spec, point).splitlines()
++    transaction = build_design_point_code(spec, point,diagnostic_setup_prepared=True).splitlines()
+     lines = [
+         f"__vp_baseline_case = {case_file!r}",
+         "solver.settings.file.read_case(file_name=__vp_baseline_case)",
+@@ -237,7 +240,11 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, c
+         lines.extend(_report_setup_lines(spec))
+     if spec.solver.thermal_guard:
+         from .thermal_guard import setup_lines
+-        lines.extend(setup_lines(spec.solver.thermal_guard))
++        from .diagnostic_capture import initial_readback_lines
++        setup=setup_lines(spec.solver.thermal_guard)
++        # Read the loaded solver before ANY numerical setter. Do not reset to a
++        # presumed value merely to manufacture the approved initial readback.
++        lines.extend(setup[:1]+initial_readback_lines(spec)+setup[1:])
+     from .execution_context import fresh_controlled
+     if fresh_controlled(spec):
+         # Reached only after synchronous read_case/read_data return successfully.
+@@ -271,8 +278,11 @@ def build_extension_code(spec: ExperimentSpec, point: DesignPointSpec, *, captur
+         'iterations_requested': iterations, 'monitor_history_raw': []}))
+     lines.extend(["__vp_payload['computed_reports'] = __vp_computed",
+                   "__vp_payload['monitor_history_raw'] = __vp_thermal_history_raw" if monitors else "__vp_payload['monitor_history_raw'] = []",
+-                  "__vp_payload['thermal_history_raw'] = __vp_thermal_history_raw",
+-                  f"print({RESULT_MARKER!r} + repr(__vp_payload))"])
++                  "__vp_payload['thermal_history_raw'] = __vp_thermal_history_raw"])
++    if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
++    from .diagnostic_capture import snapshot_lines
++    lines.extend(snapshot_lines(spec))
++    lines.append(f"print({RESULT_MARKER!r} + repr(__vp_payload))")
+     return '\n'.join(lines) + '\n'
+ 
+ 
+diff --git a/src/dsh_fluent/diagnostic_capture.py b/src/dsh_fluent/diagnostic_capture.py
+index 5ea4eb79..2b426893 100644
+--- a/src/dsh_fluent/diagnostic_capture.py
++++ b/src/dsh_fluent/diagnostic_capture.py
+@@ -3,12 +3,15 @@
+ SDK shape and fake-object tests are not native Fluent scientific qualification.
+ """
+ import hashlib
++import ast
+ import json
+ import math
+ import re
+ from pathlib import Path
+ 
+ MARKER='VEGAPUNK_DIAGNOSTIC_CAPTURE='
++NATIVE_METRICS={'outlet_directional_mass_flow','outlet_stored_static_enthalpy_flux',
++                'heater_single_side_heat_flux','heater_cell_hotspot'}
+ 
+ 
+ def validate_contract(spec):
+@@ -20,37 +23,85 @@ def validate_contract(spec):
+         g=spec.solver.thermal_guard
+         allowed.update([g['heat_net_report'],g['mass_in_report'],g['mass_out_report'],*g['temperature_reports']])
+     if not names or len(set(names))!=len(names) or not set(names)<=allowed:raise ValueError('QUALIFIED_NATIVE_REPORTS_REQUIRED')
+-    if not set(config['required_metrics'])<=set(names):raise ValueError('CAPTURE_REQUIREMENTS_NOT_QUALIFIED')
++    fields=config.get('native_fields')
++    if fields:
++        if (fields['case_sha256']!=spec.connection.baseline_sha256 or not spec.solver.thermal_guard
++                or fields['data_sha256']!=spec.solver.thermal_guard['data_sha256']):
++            raise ValueError('NATIVE_CAPTURE_INPUT_IDENTITY_MISMATCH')
++        # A stored static-enthalpy product is deliberately NOT a qualified
++        # solver advective-energy flux. Missing requested evidence stays blocked.
++        qualified=set(fields['provides_metrics'])
++        if not qualified<=NATIVE_METRICS:raise ValueError('UNQUALIFIED_NATIVE_FIELD_METRICS')
++    else:qualified=set()
++    if not set(config['required_metrics'])<=set(names)|qualified:raise ValueError('CAPTURE_REQUIREMENTS_NOT_QUALIFIED')
+     return config
+ 
+ 
++def resolve_profile(root,config,spec):
++    """Resolve trusted, hash-bound qualification data, never Agent code/expressions."""
++    if not config or not config.get('native_profile'):return config,None
++    name=config['native_profile']
++    if not re.fullmatch('[a-z0-9-]+',name):raise ValueError('INVALID_NATIVE_PROFILE_ID')
++    path=Path(root)/'config/fluent/diagnostic-capture-profiles'/f'{name}.json'
++    profile=json.loads(path.read_text(encoding='utf8'))
++    if (profile['case_sha256']!=spec.connection.baseline_sha256 or not spec.solver.thermal_guard
++            or profile['data_sha256']!=spec.solver.thermal_guard['data_sha256']):
++        raise ValueError('NATIVE_CAPTURE_INPUT_IDENTITY_MISMATCH')
++    resolved={**config,'native_fields':profile,'native_profile_sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
++    return resolved,path
++
++
+ def setup_lines(spec,directory,*,continuation=False):
+     config=validate_contract(spec)
+     if not config:return []
+     if directory is None:raise ValueError('JOB_OWNED_CAPTURE_DIRECTORY_REQUIRED')
+     names=config['reports']
+-    file=str(Path(directory)/'iterations.out')
++    file=(Path(directory)/'iterations.out').as_posix()
+     state={'report_defs':names,'file_name':file,'frequency_of':'iteration','frequency':1,
+            'active':True,'print':False,'write_instantaneous_values':True}
+-    lines=['__vp_diag_files = solver.settings.solution.monitor.report_files']
++    lines=["__vp_path = lambda p: '/'.join(x for x in str(p).replace('\\\\', '/').split('/') if x).lower()", '__vp_diag_files = solver.settings.solution.monitor.report_files']
+     if continuation:
+         lines += ["__vp_diag_state = __vp_diag_files['vp-diagnostic'].get_state()",
+-                  f"if any(__vp_diag_state.get(k)!=v for k,v in {state!r}.items()):",
++                  f"if any((__vp_path(__vp_diag_state.get(k,''))!=__vp_path(v)) if k=='file_name' else __vp_diag_state.get(k)!=v for k,v in {state!r}.items()):",
+                   "    raise ValueError('DIAGNOSTIC_CAPTURE_DEFINITION_CHANGED')"]
+     else:
+         lines += ["if 'vp-diagnostic' in __vp_diag_files.get_object_names():",
+                   "    raise ValueError('DIAGNOSTIC_OUTPUT_ALREADY_EXISTS')",
+                   f"__vp_diag_files['vp-diagnostic'] = {state!r}"]
++    if config.get('native_fields'):
++        # Imports of project modules are intentionally unavailable in the native
++        # sandbox. Embed only this versioned fixed adapter, not submitted code.
++        lines += Path(__file__).with_name('native_diagnostic_fields.py').read_text(encoding='utf8').splitlines()
++        lines += [f"__vp_native_profile = {config['native_fields']!r}",
++                  f"prepare(solver, __vp_native_profile, continuation={continuation!r})"]
+     return lines
+ 
+ 
++def snapshot_lines(spec):
++    config=validate_contract(spec)
++    if not config or not config.get('native_fields'):return []
++    return ["try:","    __vp_payload['native_field_snapshot'] = snapshot(solver, __vp_native_profile)",
++            "except Exception as __vp_capture_error:",
++            "    __vp_payload['native_field_snapshot'] = {'status':'EVIDENCE_INCOMPLETE','reason':str(__vp_capture_error)}"]
++
++
+ def save_code(directory):
+-    base=str(Path(directory)/'final.cas.h5')
++    base=(Path(directory)/'final.cas.h5').as_posix()
+     return ("solver.settings.solution.monitor.report_files['vp-diagnostic'].active = False\n"
+             f"solver.settings.file.write_case_data(file_name={base!r})\n"
+             f"print({MARKER!r}+repr({{'save_acknowledged':True}}))\n")
+ 
+ 
++def has_save_ack(stdout):
++    for line in str(stdout).splitlines():
++        if line.startswith(MARKER):
++            try:
++                value=ast.literal_eval(line[len(MARKER):])
++                if isinstance(value,dict) and value.get('save_acknowledged') is True:return True
++            except (ValueError,SyntaxError):pass
++    return False
++
++
+ def read_report(path,*,native_start,actual_added,names):
+     """Parse documented Report File numeric rows. Headers and gaps stay explicit."""
+     rows={};header=None
+@@ -71,18 +122,24 @@ def read_report(path,*,native_start,actual_added,names):
+             'missing_count':actual_added-len(rows),'source_sha256':hashlib.sha256(Path(path).read_bytes()).hexdigest()}
+ 
+ 
+-def archive(directory,*,native_start,actual_added,names,required_metrics):
++def archive(directory,*,native_start,actual_added,names,required_metrics,provenance=None,snapshots=None,qualified_metrics=()):
+     folder=Path(directory);report_files=sorted(folder.glob('iterations*.out'))
+     # Fluent may add an iteration/run suffix; ambiguous files fail closed.
+     result={'status':'INCOMPLETE','required_metrics':required_metrics,'available_metrics':[],
+             'files':{},'missing_metrics':list(required_metrics)}
++    result['provenance']={**(provenance or {}),'native_start':native_start,'actual_added':actual_added}
++    result['field_snapshots']=snapshots or []
++    field_complete=bool(snapshots) and all(s.get('native_fields',{}).get('status')=='API_QUALIFIED_SNAPSHOT' for s in snapshots)
++    available=set(names)| (set(qualified_metrics) if field_complete else set())
+     for p in folder.glob('final.*.h5'):
+-        result['files'][p.name]={'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size}
+-    if len(report_files)==1:
++        result['files'][p.name]={'path':str(p.resolve()),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size}
++    if type(native_start) is not int or type(actual_added) is not int:
++        result['reason']='UNVERIFIED_EXECUTED_COUNTERS'
++    elif len(report_files)==1:
+         try:
+             result['history']=read_report(report_files[0],native_start=native_start,actual_added=actual_added,names=names)
+-            result['available_metrics']=list(names)
+-            result['missing_metrics']=[m for m in required_metrics if m not in names]
++            result['available_metrics']=sorted(available)
++            result['missing_metrics']=[m for m in required_metrics if m not in available]
+             if result['history']['complete'] and not result['missing_metrics'] and {'final.cas.h5','final.dat.h5'}<=set(result['files']):result['status']='COMPLETE'
+         except (ValueError,OSError) as error:
+             result['reason']=str(error)
+@@ -90,13 +147,23 @@ def archive(directory,*,native_start,actual_added,names,required_metrics):
+     return result
+ 
+ 
+-def numerical_readback_lines(spec):
++def numerical_readback_lines(spec,*,initial=False):
+     request=(spec.execution_contract or {}).get('diagnostic_request')
+     if not request:return []
+     lines=["__vp_diagnostic_numerics = {'initialization_operation': "+repr(spec.solver.initialization)+"}"]
+     if spec.solver.thermal_guard:
+         target=spec.solver.thermal_guard['pseudo_courant']
+         lines += ["__vp_diag_courant = float(solver.settings.solution.controls.pseudo_time_method_local_time_step.pseudo_time_courant_number.get_state())",
+-                  f"if abs(__vp_diag_courant-{target!r})>1e-12: raise ValueError('DIAGNOSTIC_NUMERICAL_READBACK_MISMATCH')",
+-                  "__vp_diagnostic_numerics['pseudo_courant'] = __vp_diag_courant"]
++                  f"if not abs(__vp_diag_courant-{target!r})<=1e-12: raise ValueError('DIAGNOSTIC_NUMERICAL_READBACK_MISMATCH')",
++                  "__vp_diagnostic_numerics.update(pseudo_courant=__vp_diag_courant, unit='1', path='solution.controls.pseudo_time_method_local_time_step.pseudo_time_courant_number')"]
++        if initial:lines += ["__vp_diagnostic_numerics['initial_courant'] = __vp_diag_initial_courant"]
+     return lines
++
++
++def initial_readback_lines(spec):
++    request=(spec.execution_contract or {}).get('diagnostic_request')
++    if not request or not spec.solver.thermal_guard:return []
++    change=request.get('solver_changes',{}).get('thermal_guard.pseudo_courant')
++    expected=change['initial'] if change else spec.solver.thermal_guard['pseudo_courant']
++    return ["__vp_diag_initial_courant = float(solver.settings.solution.controls.pseudo_time_method_local_time_step.pseudo_time_courant_number.get_state())",
++            f"if not abs(__vp_diag_initial_courant-{expected!r})<=1e-12: raise ValueError('DIAGNOSTIC_NATIVE_INITIAL_COURANT_MISMATCH')"]
+diff --git a/src/dsh_fluent/native_diagnostic_fields.py b/src/dsh_fluent/native_diagnostic_fields.py
+new file mode 100644
+index 00000000..41bd1266
+--- /dev/null
++++ b/src/dsh_fluent/native_diagnostic_fields.py
+@@ -0,0 +1,111 @@
++"""Qualified 26.1 SVAR/field-data reads; no expressions, UDFs or iterations."""
++import math
++
++
++def _same(a,b,rtol=1e-7,atol=1e-9):
++    return abs(a-b)<=atol+rtol*max(abs(a),abs(b))
++
++
++def _number(raw,name):
++    merged={}
++    for row in raw:merged.update(row)
++    return float(merged[name][0]),merged[name][1]
++
++
++def prepare(solver,profile,continuation=False):
++    definitions=solver.settings.solution.report_definitions
++    for i,name in enumerate(profile['outlets']):
++        key=f'vp-native-mass-{i}'
++        desired={'report_type':'flux-massflow','boundaries':[name]}
++        if key not in definitions.flux.get_object_names():
++            if continuation:raise ValueError('NATIVE_REPORT_MISSING_ON_CONTINUATION')
++            definitions.flux[key]=desired
++        state=definitions.flux[key].get_state()
++        if any(state[k]!=v for k,v in desired.items()):raise ValueError('MASS_REPORT_CHANGED')
++    for i,wall in enumerate(profile['heater_walls']):
++        key=f'vp-native-wall-{i}'
++        desired={'report_type':'surface-areaavg','field':'heat-flux','surface_names':[wall['name']]}
++        if key not in definitions.surface.get_object_names():
++            if continuation:raise ValueError('NATIVE_REPORT_MISSING_ON_CONTINUATION')
++            definitions.surface[key]=desired
++        state=definitions.surface[key].get_state()
++        if any(state[k]!=v for k,v in desired.items()):raise ValueError('WALL_REPORT_CHANGED')
++
++
++def snapshot(solver,profile):
++    from ansys.fluent.core.fields.field_data_interfaces import ScalarFieldDataRequest
++    units={}
++    for key,unit in [('mass-flow','kg/s'),('specific-energy','J/kg'),('heat-flux','W/m^2'),('length','m'),('temperature','K')]:
++        value=solver.settings.setup.general.units_settings.units[key].get_state()
++        if value['unit_name']!=unit or value['scale_factor']!=1.0 or value['offset']!=0.0:raise ValueError('UNQUALIFIED_NATIVE_UNITS:'+key)
++        units[key]=value
++    def field(name,zone):
++        values=solver.fields.solution_variable_data.get_data(variable_name=name,zone_names=[zone])[zone].tolist()
++        if not all(math.isfinite(v) for v in values):raise ValueError('NONFINITE_NATIVE_FIELD')
++        return values
++    def scalar(name,zone):
++        return solver.fields.field_data.get_field_data(ScalarFieldDataRequest(field_name=name,surfaces=[zone],node_value=False,boundary_value=True))[zone].tolist()
++    def compute(name):return _number(solver.settings.solution.report_definitions.compute(report_defs=[name]),name)
++    result={'status':'API_QUALIFIED_SNAPSHOT','scope':'NATIVE_STATE_SNAPSHOT_NOT_PHYSICAL_TIME','units':units,'outlets':[],'heater_walls':[]}
++    result['enthalpy_reference_temperature_K']=float(solver.rp_vars('material/enthalpy-reference-temperature'))
++    zones=solver.fields.solution_variable_info.get_zones_info()
++    for i,name in enumerate(profile['outlets']):
++        if zones.get(name).zone_type!='pressure-outlet':raise ValueError('OUTLET_TYPE_CHANGED')
++        mass=field('SV_FLUX',name);enthalpy=field('SV_H',name);areas=field('SV_AREA',name)
++        if not mass or len(mass)!=len(enthalpy) or len(areas)!=3*len(mass):raise ValueError('NATIVE_FACE_ARRAY_MISMATCH')
++        reference=scalar('enthalpy',name)
++        if len(reference)!=len(enthalpy) or not all(math.isfinite(v) for v in reference):raise ValueError('NATIVE_ENTHALPY_FIELD_MISMATCH')
++        enthalpy_qualified=profile.get('enthalpy_definition')=='SV_H_NATIVE_F_H_STATIC'
++        if not enthalpy_qualified:raise ValueError('UNQUALIFIED_FACE_ENTHALPY_DEFINITION')
++        net,unit=compute(f'vp-native-mass-{i}')
++        if unit!='kg/s' or not _same(sum(mass),-net,rtol=1e-10,atol=1e-12):raise ValueError('NATIVE_FLUX_SIGN_OR_UNITS_MISMATCH')
++        result['outlets'].append({'name':name,'zone_id':zones.get(name).zone_id,'face_count':len(mass),
++            'mass_sign':'outward_positive; native net report inward_positive','mass_unit':'kg/s','enthalpy_unit':'J/kg','advective_enthalpy_unit':'W',
++            'enthalpy_status':'QUALIFIED_STORED_STATIC_ONLY',
++            'enthalpy_definition':'native stored F_H / SV_H; not the postprocessed enthalpy field',
++            'solver_advective_energy_flux_status':'EVIDENCE_INCOMPLETE; stored static enthalpy is not independently verified as the solver energy face flux',
++            'postprocessed_face_enthalpy':reference,
++            'postprocessing_max_abs_difference_J_kg':max(abs(a-b) for a,b in zip(reference,enthalpy)),
++            'native_mass_report':net,'mass_out':sum(max(v,0) for v in mass),'mass_in':-sum(min(v,0) for v in mass),
++            'static_enthalpy_out':sum(max(m,0)*h for m,h in zip(mass,enthalpy)) if enthalpy_qualified else None,
++            'static_enthalpy_in':-sum(min(m,0)*h for m,h in zip(mass,enthalpy)) if enthalpy_qualified else None,
++            'raw_face_mass':mass,'raw_face_enthalpy':enthalpy,'raw_face_area_vectors':areas})
++    used=set()
++    for i,wall in enumerate(profile['heater_walls']):
++        name=wall['name'];shadow=wall['shadow']
++        if name in used or shadow in used:raise ValueError('WALL_SHADOW_DOUBLE_COUNT')
++        used.update([name,shadow])
++        if zones.get(name).zone_id!=wall['zone_id']:raise ValueError('WALL_IDENTITY_CHANGED')
++        areas=field('SV_AREA',name);heat=field('SV_HEAT_FLUX',name)
++        area=[math.sqrt(sum(x*x for x in areas[i:i+3])) for i in range(0,len(areas),3)]
++        if len(area)!=len(heat) or any(a<=0 for a in area):raise ValueError('INVALID_FACE_AREA')
++        q=[h/a for h,a in zip(heat,area)]
++        native_q=scalar('heat-flux',name)
++        if len(native_q)!=len(q) or not all(_same(a,b,rtol=1e-5,atol=1e-4) for a,b in zip(q,native_q)):raise ValueError('WALL_FLUX_DEFINITION_MISMATCH')
++        avg,unit=compute(f'vp-native-wall-{i}')
++        if unit!='W/m^2' or not _same(sum(heat)/sum(area),avg):raise ValueError('WALL_FLUX_UNITS_MISMATCH')
++        shadow_heat=field('SV_HEAT_FLUX',shadow)
++        shadow_imbalance=sum(heat)+sum(shadow_heat)
++        result['heater_walls'].append({'name':name,'shadow_excluded':shadow,'zone_id':wall['zone_id'],'neighbor_kind':wall['neighbor_kind'],
++            'shadow_pair_imbalance_W':shadow_imbalance,'shadow_native_heat_rate_W':sum(shadow_heat),
++            'native_sign':'positive_into_selected_cell_zone','face_heat_rate_unit':'W','heat_flux_unit':'W/m^2',
++            'heat_rate_native':sum(heat),'outward_heat_rate':-sum(heat),'area_m2':sum(area),'area_average_heat_flux':avg,'face_heat_flux':q})
++    heater=profile['heater_zone'];temperature=field('SV_T',heater);centroid=field('SV_CENTROID',heater)
++    mesh=solver.fields.field_data.get_mesh(heater)
++    if len(centroid)!=3*len(temperature) or len(mesh.elements)!=len(temperature):raise ValueError('CELL_ARRAY_MISMATCH')
++    centers=[]
++    for element in mesh.elements:
++        if int(getattr(element.element_type,'value',element.element_type))!=2 or len(element.node_indices)!=4:raise ValueError('CELL_ID_MAPPING_REQUIRES_QUALIFIED_TETRA_MESH')
++        nodes=[mesh.nodes[n] for n in element.node_indices]
++        centers.append(([sum(getattr(n,axis) for n in nodes)/4 for axis in ['x','y','z']],int(element._id)))
++    peak=max(temperature);report,unit=compute(profile['temperature_max_report'])
++    if unit!='K' or not _same(peak,report,rtol=0,atol=1e-9):raise ValueError('VOLUME_MAX_AND_CELL_FIELD_MISMATCH')
++    matches=[]
++    for i,t in enumerate(temperature):
++        if abs(t-peak)>1e-10:continue
++        point=centroid[3*i:3*i+3]
++        ids=[gid for xyz,gid in centers if max(abs(a-b) for a,b in zip(xyz,point))<1e-10]
++        if len(ids)!=1:raise ValueError('AMBIGUOUS_CELL_ID_CENTROID_MATCH')
++        matches.append({'cell_id':ids[0],'center_m':point,'temperature_K':t,'zone_id':zones.get(heater).zone_id})
++    result['hotspots']={'temperature_K':peak,'native_volume_max_K':report,'cells':matches,'id_method':'native Mesh element IDs matched by tetra centroid; SV_C_INDEX is not used'}
++    return result
+diff --git a/src/dsh_fluent/runner.py b/src/dsh_fluent/runner.py
+index 0e3f98b3..fba533bc 100644
+--- a/src/dsh_fluent/runner.py
++++ b/src/dsh_fluent/runner.py
+@@ -144,6 +144,7 @@ class FluentExperimentRunner:
+         self._state_uncertain = False
+         self._session_observation: SessionObservation | None = None
+         self._context_generations: dict = {}
++        self.artifact_identity: dict = {}
+ 
+     async def _check_session(self, stage: str, trial_id: str | None = None) -> None:
+         try:
+@@ -371,6 +372,9 @@ class FluentExperimentRunner:
+         capture_config=(self.spec.execution_contract or {}).get('diagnostic_capture')
+         capture_directory=None
+         if capture_config:
++            fields=capture_config.get('native_fields')
++            if fields and (not self._session_observation or self._session_observation.fluent_version!=fields['native_version']):
++                raise FluentExperimentError('NATIVE_CAPTURE_RUNTIME_VERSION_NOT_QUALIFIED')
+             capture_directory=self.output_dir/'diagnostic-capture'/stem
+             if not capture_directory.resolve().is_relative_to(self.output_dir.resolve()):raise ValueError('CAPTURE_PATH_ESCAPES_JOB')
+             capture_directory.mkdir(parents=True,exist_ok=False)
+@@ -405,6 +409,8 @@ class FluentExperimentRunner:
+         (log_dir / f"{stem}.log").write_text(stdout, encoding="utf-8")
+         await self._check_session("after_trial", stem)
+         payload = extract_result_payload(stdout)
++        numerical_base=payload.get('diagnostic_numerical_readback')
++        field_snapshots=[]
+         if fresh_controlled(self.spec):
+             ack = payload.get('execution_context_load_ack') or {}
+             guard = self.spec.solver.thermal_guard
+@@ -430,6 +436,10 @@ class FluentExperimentRunner:
+                 segment_count = parse_iteration_statistics(segment_stdout,
+                     initial_segment_iterations=segment_budget-policy.thermal_window_size)['iterations_actual']
+                 actual = actual + segment_count if segment_count is not None else None
++                if capture_config and capture_config.get('native_fields'):
++                    field_snapshots.append({'actual_added':actual,'segment_actual':segment_count,
++                        'native_iteration':parse_iteration_statistics(segment_stdout)['last_iteration_number'],
++                        'native_fields':payload.get('native_field_snapshot',{'status':'EVIDENCE_INCOMPLETE','reason':'MISSING_SEGMENT_SNAPSHOT'})})
+                 guard_evaluation = evaluate_thermal_guard(self.spec.solver.thermal_guard,
+                     payload.get('thermal_history_raw', []), segment_stdout, policy.residual_thresholds)
+                 try:
+@@ -462,7 +472,13 @@ class FluentExperimentRunner:
+                 segment_budget = policy.extension_iterations
+             if base_ack is not None:
+                 payload['execution_context_load_ack'] = base_ack
++            if numerical_base is not None:
++                payload['diagnostic_numerical_readback']={**numerical_base,**payload.get('diagnostic_numerical_readback',{})}
+             elapsed = time.perf_counter()-started
++        elif capture_config and capture_config.get('native_fields'):
++            field_snapshots.append({'actual_added':parse_iteration_statistics(stdout)['iterations_actual'],
++                'native_iteration':parse_iteration_statistics(stdout)['last_iteration_number'],
++                'native_fields':payload.get('native_field_snapshot',{'status':'EVIDENCE_INCOMPLETE','reason':'MISSING_SEGMENT_SNAPSHOT'})})
+         reports = normalize_spec_reports(payload.get("computed_reports"), self.spec)
+         monitor_history: dict[str, list[float]] = {}
+         if self.spec.optimization is not None:
+@@ -594,15 +610,30 @@ class FluentExperimentRunner:
+         if payload.get('diagnostic_numerical_readback') is not None:
+             result['diagnostic_numerical_readback']=payload['diagnostic_numerical_readback']
+         if capture_config:
+-            if type(result.get('iterations_actual')) is not int or type(result.get('last_iteration_number')) is not int:
+-                result['diagnostic_capture']={'status':'INCOMPLETE','reason':'UNVERIFIED_EXECUTED_COUNTERS'}
+-                return result
+-            from .diagnostic_capture import save_code,archive
+-            await self._validated_run_code(self._client,save_code(capture_directory))
++            native_start=(result['last_iteration_number']-result['iterations_actual']
++                if type(result.get('iterations_actual')) is int and type(result.get('last_iteration_number')) is int else None)
++            from .diagnostic_capture import save_code,archive,has_save_ack
++            # Only save after the synchronous solve response and continuity
++            # check. An unknown/disconnected solver is never taken over here.
++            await self._check_session('before_trial',stem)
++            saved=await self._validated_run_code(self._client,save_code(capture_directory))
++            if not has_save_ack(saved.get('stdout')):
++                self._state_uncertain=True
++                raise FluentStateUncertainError('Final save acknowledgement missing; do not replay save or solve')
++            await self._check_session('after_trial',stem)
+             result['diagnostic_capture']=archive(capture_directory,
+-                native_start=result['last_iteration_number']-result['iterations_actual'],
++                native_start=native_start,
+                 actual_added=result['iterations_actual'],names=capture_config['reports'],
+-                required_metrics=capture_config['required_metrics'])
++                required_metrics=capture_config['required_metrics'],snapshots=field_snapshots,
++                qualified_metrics=(capture_config.get('native_fields') or {}).get('provides_metrics',[]),
++                provenance={**self.artifact_identity,'task_id':(self.spec.execution_contract or {}).get('diagnostic_task_id'),
++                    'input_case_path':self.spec.connection.connect_kwargs.get('case_file_name'),
++                    'input_case_sha256':self.spec.connection.baseline_sha256,
++                    'input_data_sha256':(self.spec.solver.thermal_guard or {}).get('data_sha256'),
++                    'input_data_path':(self.spec.solver.thermal_guard or {}).get('data_file'),
++                    'stop_reason':result.get('stop_reason'),'save_phase':'AFTER_CONFIRMED_SOLVE',
++                    'numerical_readback':result.get('diagnostic_numerical_readback'),
++                    'native_profile_sha256':capture_config.get('native_profile_sha256')})
+             result['elapsed_seconds']=time.perf_counter()-started
+         return result
+ 
+diff --git a/src/dsh_fluent_worker/fluent_worker.py b/src/dsh_fluent_worker/fluent_worker.py
+index 4a4e4deb..4e0581db 100644
+--- a/src/dsh_fluent_worker/fluent_worker.py
++++ b/src/dsh_fluent_worker/fluent_worker.py
+@@ -33,6 +33,8 @@ class FluentJobExecutor:
+             raise ValueError("baseline_fingerprint does not match experiment_spec")
+         output_dir = transcript.parent
+         runner = FluentExperimentRunner(spec, output_dir)
++        runner.artifact_identity = {'job_id':job.job_id,'campaign_id':job.campaign_id,
++            'trial_id':job.trial_id,'attempt_id':job.attempt_id,'job_payload_sha256':job.payload_sha256}
+         warning = None
+         self._active.add(job.job_id)
+         try:
+diff --git a/src/dsh_simulation_agent/capability_unlock/diagnostic_workflow.py b/src/dsh_simulation_agent/capability_unlock/diagnostic_workflow.py
+index 7692fa88..0174ca15 100644
+--- a/src/dsh_simulation_agent/capability_unlock/diagnostic_workflow.py
++++ b/src/dsh_simulation_agent/capability_unlock/diagnostic_workflow.py
+@@ -22,8 +22,11 @@ def request(bindings):
+         elif any(type(v) not in (float,int) or not math.isfinite(v) or v<=0 for v in change.values()):raise ValueError('INVALID_COURANT')
+     capture=raw['capture']
+     if capture:
+-        if set(capture)!={'reports','required_metrics'} or any(not isinstance(capture[k],list) or not capture[k] or any(not isinstance(n,str) or not n for n in capture[k]) for k in capture):
++        if not {'reports','required_metrics'}<=set(capture) or set(capture)-{'reports','required_metrics','native_profile'} or any(not isinstance(capture[k],list) or not capture[k] or any(not isinstance(n,str) or not n for n in capture[k]) for k in ['reports','required_metrics']):
+             raise ValueError('EXACT_CAPTURE_CONTRACT_REQUIRED')
++        if 'native_profile' in capture:
++            import re
++            if not isinstance(capture['native_profile'],str) or not re.fullmatch('[a-z0-9-]+',capture['native_profile']):raise ValueError('INVALID_NATIVE_PROFILE_ID')
+     return copy.deepcopy(raw)
+ 
+ 
+diff --git a/src/dsh_simulation_agent/capability_unlock/execution.py b/src/dsh_simulation_agent/capability_unlock/execution.py
+index 38dcbf0c..2c2fc507 100644
+--- a/src/dsh_simulation_agent/capability_unlock/execution.py
++++ b/src/dsh_simulation_agent/capability_unlock/execution.py
+@@ -270,6 +270,8 @@ class ExecutionBroker:
+         if path.is_relative_to(c.evidence):return safe_path(c.evidence,path,exists=True)
+         if path.is_relative_to(c.root/'config/fluent/scientific-presets'):
+             return safe_path(c.root/'config/fluent/scientific-presets',path,exists=True)
++        if path.is_relative_to(c.root/'config/fluent/diagnostic-capture-profiles'):
++            return safe_path(c.root/'config/fluent/diagnostic-capture-profiles',path,exists=True)
+         return safe_path(c.workspace,path,exists=True)
+ 
+     def compile(self,task,session,snapshot_id,plan_object):
+diff --git a/src/dsh_simulation_agent/capability_unlock/model_execution.py b/src/dsh_simulation_agent/capability_unlock/model_execution.py
+index eaf3457a..5a359a63 100644
+--- a/src/dsh_simulation_agent/capability_unlock/model_execution.py
++++ b/src/dsh_simulation_agent/capability_unlock/model_execution.py
+@@ -286,12 +286,16 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
+             spec=ExperimentSpec.from_dict(raw)
+         return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
+             execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full','temperature_sampling':{'before_window_interval':5,'gate_window_interval':1,'interpolation':False}} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
+-                **({'diagnostic_request':diagnostic} if diagnostic else {}),
++                **({'diagnostic_request':diagnostic,'diagnostic_task_id':task} if diagnostic else {}),
+                 **({'diagnostic_capture':diagnostic['capture']} if diagnostic and diagnostic['capture'] else {}),
+                 'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
+     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
+     if diagnostic:
+-        from dsh_fluent.diagnostic_capture import validate_contract
++        from dsh_fluent.diagnostic_capture import validate_contract,resolve_profile
++        capture, capture_path=resolve_profile(c.root,diagnostic['capture'],experiment.native_spec)
++        if capture:
++            def with_capture(spec):return replace(spec,execution_contract={**spec.execution_contract,'diagnostic_capture':capture})
++            experiment=replace(experiment,native_spec=with_capture(experiment.native_spec),semantic_spec=with_capture(experiment.semantic_spec))
+         validate_contract(experiment.native_spec)
+     def evidence(*unused):
+         if recorded:
+@@ -300,7 +304,8 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
+             broker.versions.validate_recorded(task,item,path_now)
+         else:item,_=current_snapshot(c,task,session,snapshot_id)
+         if preset and sha(preset['path'])!=preset['sha256']:raise ValueError('SCIENTIFIC_PRESET_CHANGED')
+-        return {'mapping':str(path),'objective':str(path),'numerics':item['raw_path'],**({'scientific_preset':preset['path']} if preset else {})}
++        if diagnostic and capture_path and sha(capture_path)!=capture['native_profile_sha256']:raise ValueError('NATIVE_CAPTURE_PROFILE_CHANGED')
++        return {'mapping':str(path),'objective':str(path),'numerics':item['raw_path'],**({'scientific_preset':preset['path']} if preset else {}),**({'native_capture_profile':str(capture_path)} if diagnostic and capture_path else {})}
+     # Preset files are trusted configuration outside the experiment output tree.
+     checked=None
+     if plan.mode=='fixed_points':
+diff --git a/tests/fluent/test_runner_report_scope.py b/tests/fluent/test_runner_report_scope.py
+index 8228d8d5..365fd970 100644
+--- a/tests/fluent/test_runner_report_scope.py
++++ b/tests/fluent/test_runner_report_scope.py
+@@ -5,22 +5,22 @@ import hashlib
+ import pytest
+ 
+ from dsh_fluent.iteration_extension import IterationExtensionPolicy
+-from dsh_fluent.runner import FluentExperimentRunner
++from dsh_fluent.runner import FluentExperimentRunner,FluentStateUncertainError
+ from dsh_fluent.spec import ExperimentSpec
+ from .test_validity import optimization_spec
+ 
+ 
+-@pytest.mark.parametrize('capture',[False,True])
++@pytest.mark.parametrize('capture',[False,True,'missing_ack','disconnected'])
+ @pytest.mark.parametrize('extend', [False, True])
+ def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch, extend,capture):
+     case = tmp_path / 'case.cas.h5'; case.write_bytes(b'offline case')
+     data = tmp_path / 'data.dat.h5'; data.write_bytes(b'offline data')
+     guard = dict(data_file=str(data), data_sha256=hashlib.sha256(data.read_bytes()).hexdigest(),
+                  heat_source_W=100, heat_net_report='heat', mass_in_report='in', mass_out_report='out',
+-                 temperature_reports=['max', 'avg'], window=3, temperature_span_K=.1,
++                 temperature_reports=['max', 'avg'], window=201, temperature_span_K=.1,
+                  heat_relative_tolerance=.01, mass_relative_tolerance=.001, pseudo_courant=1)
+     policy = dict(base_iterations=1000, extension_iterations=250, maximum_iterations=2500,
+-                  thermal_window_size=3, temperature_stability_thresholds={'max':.1, 'avg':.1},
++                  thermal_window_size=201, temperature_stability_thresholds={'max':.1, 'avg':.1},
+                   residual_thresholds={'continuity':.001,'energy':1e-6},
+                   mass_balance_threshold=.001, energy_balance_threshold=.01, policy_version=1,
+                   preset_basis=[{'source_id':'offline regression'}], confidence=.25, assumptions=['test'])
+@@ -35,22 +35,28 @@ def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch,
+     runner = FluentExperimentRunner(ExperimentSpec.from_dict(raw), tmp_path / 'run')
+     runner._client = object()
+     calls = []
++    save_calls=[]
+     async def status(*args, **kwargs):
++        if capture=='disconnected' and len(calls)==(2 if extend else 1):
++            return dict(connected=False,mcp_server_epoch_id='offline',connection_generation=1)
+         return dict(connected=True, mcp_server_epoch_id='offline', connection_generation=1,
+-                    context_generation=len(calls)+1)
++                    context_generation=len(calls)+len(save_calls)+1)
+     async def execute(client, code):
+         if 'VEGAPUNK_DIAGNOSTIC_CAPTURE=' in code:
++            save_calls.append(code)
+             folder=tmp_path/'run/diagnostic-capture/offline'
+             (folder/'final.cas.h5').write_bytes(b'SYNTHETIC_FINAL_CASE')
+             (folder/'final.dat.h5').write_bytes(b'SYNTHETIC_FINAL_DATA')
+-            count=1250 if extend else 1000
+-            (folder/'iterations.out').write_text('"Iteration" "max" "avg"\n'+''.join(f'{i} 328 327\n' for i in range(count+1)))
+-            return dict(status='ok',stdout='VEGAPUNK_DIAGNOSTIC_CAPTURE='+repr({'save_acknowledged':True}))
+-        start = 0 if not calls else 1000
++            return dict(status='ok',stdout='' if capture=='missing_ack' else 'VEGAPUNK_DIAGNOSTIC_CAPTURE='+repr({'save_acknowledged':True}))
++        start = 2500 if not calls else 3500
+         budget = 1000 if not calls else 250
+         calls.append(code)
++        if capture:
++            path=tmp_path/'run/diagnostic-capture/offline/iterations.out'
++            if not path.exists():path.write_text('"Iteration" "max" "avg"\n2500 328 327\n')
++            with path.open('a') as stream:stream.write(''.join(f'{i} 328 327\n' for i in range(start+1,start+budget+1)))
+         history = [dict(heat=[.05,'W'], **{'in':[.05,'kg/s'], 'out':[-.05,'kg/s']},
+-                        max=[328.,'K'], avg=[327.,'K']) for _ in range(3)]
++                        max=[328.,'K'], avg=[327.,'K']) for _ in range(201)]
+         if extend and len(calls)==1:
+             history[0]['max'][0] += .25
+         payload = dict(parameters={'velocity':.55}, computed_reports={'outlet-temperature':[300.,'K'],
+@@ -59,15 +65,32 @@ def test_report_normalization_before_and_after_extension(tmp_path, monkeypatch,
+             case_sha256=raw['connection']['baseline_sha256'], data_load_acknowledged=True,
+             data_sha256=guard['data_sha256'])
+         stdout = 'iter continuity x-velocity y-velocity z-velocity energy k omega time/iter\n'
+-        stdout += '\n'.join(f'{i+start} .0001 .0001 .0001 .0001 1e-7 .0001 .0001 0:00:00 {max(budget-3-i,0)}' for i in range(budget+1))
++        stdout += '\n'.join(f'{i+start} .0001 .0001 .0001 .0001 1e-7 .0001 .0001 0:00:00 {max(budget-201-i,0)}' for i in range(budget+1))
+         return dict(status='ok', stdout=stdout+'\nVEGAPUNK_FLUENT_RESULT='+repr(payload))
+     monkeypatch.setattr(runner, '_call', status)
+     monkeypatch.setattr(runner, '_validated_run_code', execute)
++    if isinstance(capture,str):
++        with pytest.raises(FluentStateUncertainError):asyncio.run(runner.evaluate_point({'velocity':.55},name='offline'))
++        assert runner._state_uncertain
++        assert len(save_calls)==(1 if capture=='missing_ack' else 0)
++        assert len(calls)==(2 if extend else 1)
++        # Uncertain state blocks cleanup takeover and duplicate execution.
++        assert 'uncertain' in asyncio.run(runner.close_session())
++        return
+     result = asyncio.run(runner.evaluate_point({'velocity':.55}, name='offline'))
+     assert len(calls) == (2 if extend else 1)
+     assert result['iterations_actual'] == (1250 if extend else 1000)
+     assert result['stop_reason'] == 'CONVERGED'
+     assert result['thermal_guard']['passed'] is True
++    if capture:
++        manifest=result['diagnostic_capture']
++        assert len(save_calls)==1 and manifest['status']=='COMPLETE'
++        assert manifest['provenance']['actual_added']==(1250 if extend else 1000)
++        assert manifest['provenance']['input_data_sha256']==guard['data_sha256']
++        assert manifest['provenance']['save_phase']=='AFTER_CONFIRMED_SOLVE'
++        assert manifest['provenance']['native_start']==2500
++        assert manifest['history']['records'][0]['added_iteration']==1
++        assert manifest['history']['records'][-1]['added_iteration']==(1250 if extend else 1000)
+     assert result['temperature_history'][-1]['temperatures']['max']['value'] == 328.
+     assert (tmp_path/'run/iteration_checks/offline.json').exists()
+ 
+diff --git a/tests/test_native_diagnostic_capture.py b/tests/test_native_diagnostic_capture.py
+index c596e9ac..11cb0ec5 100644
+--- a/tests/test_native_diagnostic_capture.py
++++ b/tests/test_native_diagnostic_capture.py
+@@ -28,6 +28,10 @@ def test_base_extension_share_exact_configuration_without_reset_or_iterations(tm
+     exec('\n'.join(base),{'solver':solver})
+     first=files['vp-diagnostic'];exec('\n'.join(extension),{'solver':solver})
+     assert files['vp-diagnostic'] is first and first.state['frequency']==1
++    # Real 26.1 get_state doubles Windows separators. This must still refer to
++    # the same owned file, not reset the definition on a 250-step extension.
++    first.state['file_name']=first.state['file_name'].replace('/', '\\\\')
++    exec('\n'.join(extension),{'solver':solver})
+     with pytest.raises(ValueError):exec('\n'.join(base),{'solver':solver})
+     first.state['frequency']=5
+     with pytest.raises(ValueError,match='DEFINITION_CHANGED'):exec('\n'.join(extension),{'solver':solver})
+@@ -82,3 +86,79 @@ def test_final_save_lost_response_preserves_uncertain_no_replay_state(tmp_path,m
+     monkeypatch.setattr(runner,'_call',boundary)
+     with pytest.raises(FluentStateUncertainError):asyncio.run(runner._validated_run_code(object(),save_code(tmp_path)))
+     assert runner._state_uncertain is True
++
++
++def test_initial_courant_is_read_before_set_and_unknown_never_becomes_target():
++    from dsh_fluent.diagnostic_capture import initial_readback_lines
++    s=spec();s.solver.thermal_guard['pseudo_courant']=0.5
++    s.execution_contract['diagnostic_request']={'solver_changes':{'thermal_guard.pseudo_courant':{'initial':1,'target':0.5}}}
++    code='\n'.join(initial_readback_lines(s))
++    def solver(value):return NS(settings=NS(solution=NS(controls=NS(pseudo_time_method_local_time_step=NS(pseudo_time_courant_number=NS(get_state=lambda:value))))))
++    scope={'solver':solver(1)};exec(code,scope);assert scope['__vp_diag_initial_courant']==1
++    for value in [0.5,None,'UNKNOWN',float('nan')]:
++        with pytest.raises((ValueError,TypeError)):exec(code,{'solver':solver(value)})
++
++
++def test_empty_file_and_conflicting_native_rows_remain_incomplete(tmp_path):
++    path=tmp_path/'iterations.out';path.write_text('')
++    assert not read_report(path,native_start=2500,actual_added=1000,names=['max'])['complete']
++    path.write_text('"Iteration" "max"\n2501 330\n2501 331\n')
++    with pytest.raises(ValueError,match='CONFLICTING'):read_report(path,native_start=2500,actual_added=1,names=['max'])
++
++
++def test_profile_is_input_bound_and_does_not_claim_physical_enthalpy(tmp_path):
++    import json
++    from dsh_fluent.diagnostic_capture import resolve_profile,validate_contract
++    s=spec();s.connection=NS(baseline_sha256='c'*64);s.solver.thermal_guard['data_sha256']='d'*64
++    config=s.execution_contract['diagnostic_capture'];config['native_profile']='fixture'
++    folder=tmp_path/'config/fluent/diagnostic-capture-profiles';folder.mkdir(parents=True)
++    profile={'case_sha256':'c'*64,'data_sha256':'d'*64,'provides_metrics':['outlet_stored_static_enthalpy_flux']}
++    (folder/'fixture.json').write_text(json.dumps(profile))
++    resolved,path=resolve_profile(tmp_path,config,s)
++    assert len(resolved['native_profile_sha256'])==64
++    s.execution_contract['diagnostic_capture']=resolved
++    resolved['required_metrics'].append('outlet_solver_advective_energy_flux')
++    with pytest.raises(ValueError,match='REQUIREMENTS_NOT_QUALIFIED'):validate_contract(s)
++    profile['case_sha256']='e'*64;(folder/'fixture.json').write_text(json.dumps(profile))
++    with pytest.raises(ValueError,match='INPUT_IDENTITY_MISMATCH'):resolve_profile(tmp_path,config,s)
++
++
++def test_save_ack_is_required_and_not_inferred_from_files():
++    from dsh_fluent.diagnostic_capture import has_save_ack,MARKER
++    assert has_save_ack(MARKER+"{'save_acknowledged': True}")
++    for stdout in ['',MARKER+'{}',MARKER+"{'save_acknowledged': 'True'}",MARKER+'broken']:
++        assert not has_save_ack(stdout)
++
++
++def test_missing_field_snapshot_does_not_make_evidence_complete(tmp_path):
++    (tmp_path/'iterations.out').write_text('"Iteration" "max"\n2501 330\n')
++    for name in ['final.cas.h5','final.dat.h5']:(tmp_path/name).write_bytes(b'SYNTHETIC')
++    result=archive(tmp_path,native_start=2500,actual_added=1,names=['max'],required_metrics=['max','hotspot'],
++        qualified_metrics=['hotspot'],snapshots=[{'native_fields':{'status':'EVIDENCE_INCOMPLETE'}}])
++    assert result['status']=='INCOMPLETE' and result['missing_metrics']==['hotspot']
++
++
++def test_confirmed_saved_files_keep_hashes_when_actual_counter_is_unknown(tmp_path):
++    for name in ['final.cas.h5','final.dat.h5']:(tmp_path/name).write_bytes(b'SYNTHETIC')
++    result=archive(tmp_path,native_start=None,actual_added=None,names=['max'],required_metrics=['max'])
++    assert result['reason']=='UNVERIFIED_EXECUTED_COUNTERS' and result['status']=='INCOMPLETE'
++    assert result['provenance']['actual_added'] is None and 'history' not in result
++    assert len(result['files'])==2 and result['files']['final.cas.h5']['path']==str((tmp_path/'final.cas.h5').resolve())
++
++
++@pytest.mark.parametrize('version',[None,'Ansys Fluent 2027 R1'])
++def test_unqualified_runtime_version_blocks_before_native_submission(tmp_path,monkeypatch,version):
++    import asyncio
++    from dataclasses import replace
++    from tests.fluent.test_validity import optimization_spec
++    from dsh_fluent.runner import FluentExperimentRunner,FluentExperimentError
++    s=replace(optimization_spec(),execution_contract={'diagnostic_capture':{
++        'reports':['outlet-temperature'],'required_metrics':['outlet-temperature'],
++        'native_fields':{'native_version':'Ansys Fluent 2026 R1'}}})
++    runner=FluentExperimentRunner(s,tmp_path);runner._client=object()
++    async def check(*args):runner._session_observation=NS(fluent_version=version)
++    async def forbidden(*args):pytest.fail('unqualified version must not submit solver code')
++    monkeypatch.setattr(runner,'_check_session',check)
++    monkeypatch.setattr(runner,'_validated_run_code',forbidden)
++    with pytest.raises(FluentExperimentError,match='VERSION_NOT_QUALIFIED'):
++        asyncio.run(runner.evaluate_point({'velocity':.55},name='offline-version'))
+diff --git a/tests/test_native_diagnostic_fields.py b/tests/test_native_diagnostic_fields.py
+new file mode 100644
+index 00000000..cb6d1daa
+--- /dev/null
++++ b/tests/test_native_diagnostic_fields.py
+@@ -0,0 +1,79 @@
++"""Fake API boundary tests. No Fluent process, iteration or scientific result."""
++from types import SimpleNamespace as NS
++import sys
++import types
++import numpy as np
++import pytest
++from dsh_fluent.native_diagnostic_fields import snapshot,prepare
++
++
++@pytest.fixture
++def native(monkeypatch):
++    # Keep independent of the host SDK version; the real 26.1 requests have
++    # separate zero-iteration receipts, not this fake namespace.
++    module=types.ModuleType('ansys.fluent.core.fields.field_data_interfaces')
++    module.ScalarFieldDataRequest=lambda **kw:NS(**kw)
++    monkeypatch.setitem(sys.modules,module.__name__,module)
++    names=[f'outlet{i}' for i in range(7)]
++    profile={'outlets':names,'heater_walls':[{'name':'wall','zone_id':20,'shadow':'shadow','neighbor_kind':'fluid'}],
++             'heater_zone':'heater','temperature_max_report':'max','enthalpy_definition':'SV_H_NATIVE_F_H_STATIC'}
++    values={}
++    for name in names:
++        values.update({('SV_FLUX',name):[2.,-1.],('SV_H',name):[-10.,20.],('SV_AREA',name):[1,0,0,1,0,0]})
++    values.update({('SV_AREA','wall'):[2,0,0],('SV_HEAT_FLUX','wall'):[-8.],('SV_HEAT_FLUX','shadow'):[7.9],
++                   ('SV_T','heater'):[330.],('SV_CENTROID','heater'):[.25,.25,.25]})
++    units={key:NS(get_state=lambda u=unit:{'unit_name':u,'scale_factor':1.,'offset':0.}) for key,unit in
++           [('mass-flow','kg/s'),('specific-energy','J/kg'),('heat-flux','W/m^2'),('length','m'),('temperature','K')]}
++    class Item:
++        def __init__(self,state):self.state=state
++        def get_state(self):return self.state
++    class Definitions(dict):
++        def get_object_names(self):return list(self)
++        def __setitem__(self,key,state):super().__setitem__(key,Item(state))
++    definitions=NS(flux=Definitions(),surface=Definitions(),
++        compute=lambda report_defs:[{k:([330.,'K'] if k=='max' else [-1.,'kg/s'] if 'mass' in k else [-4.,'W/m^2']) for k in report_defs}])
++    mesh=NS(nodes=[NS(x=x,y=y,z=z) for x,y,z in [(0,0,0),(1,0,0),(0,1,0),(0,0,1)]],
++            elements=[NS(_id=42541,element_type=NS(value=2),node_indices=[0,1,2,3])])
++    zones={name:NS(zone_type='pressure-outlet',zone_id=i+1) for i,name in enumerate(names)}
++    zones.update(wall=NS(zone_id=20),heater=NS(zone_id=2))
++    solver=NS(settings=NS(setup=NS(general=NS(units_settings=NS(units=units))),solution=NS(report_definitions=definitions)),
++        fields=NS(solution_variable_info=NS(get_zones_info=lambda:zones),
++            solution_variable_data=NS(get_data=lambda variable_name,zone_names:{zone_names[0]:np.array(values[variable_name,zone_names[0]])}),
++            field_data=NS(get_mesh=lambda _:mesh,get_field_data=lambda req:{req.surfaces[0]:np.array([-4.] if req.field_name=='heat-flux' else [-9.,21.])})),
++        rp_vars=lambda _:298.15)
++    prepare(solver,profile)
++    return solver,profile,values,mesh
++
++
++def test_seven_faces_split_by_mass_not_enthalpy_and_heat_is_single_side(native):
++    solver,p,_,_=native;r=snapshot(solver,p)
++    assert len(r['outlets'])==7
++    for outlet in r['outlets']:
++        assert (outlet['mass_out'],outlet['mass_in'])==(2,1)
++        assert (outlet['static_enthalpy_out'],outlet['static_enthalpy_in'])==(-20,20)
++        assert outlet['solver_advective_energy_flux_status'].startswith('EVIDENCE_INCOMPLETE')
++    assert len(r['heater_walls'])==1
++    wall=r['heater_walls'][0]
++    assert wall['outward_heat_rate']==8 and wall['face_heat_flux']==[-4.]
++    assert wall['shadow_excluded']=='shadow' and wall['shadow_pair_imbalance_W']!=0
++    assert r['hotspots']['cells'][0]['cell_id']==42541
++
++
++def test_definition_continuity_never_recreates_missing_extension_report(native):
++    solver,p,_,_=native
++    prepare(solver,p,continuation=True)
++    del solver.settings.solution.report_definitions.flux['vp-native-mass-0']
++    with pytest.raises(ValueError,match='MISSING_ON_CONTINUATION'):prepare(solver,p,continuation=True)
++
++
++@pytest.mark.parametrize('problem',['net-sign','units','nan','cell-id','shadow','hotspot-temperature','non-tetra'])
++def test_invalid_native_evidence_fails_closed(native,problem):
++    solver,p,values,mesh=native
++    if problem=='net-sign':values['SV_FLUX','outlet0']=[-2.,1.]
++    if problem=='units':solver.settings.setup.general.units_settings.units['mass-flow'].get_state=lambda:{'unit_name':'g/s','scale_factor':1000.,'offset':0.}
++    if problem=='nan':values['SV_H','outlet0']=[float('nan'),1.]
++    if problem=='cell-id':mesh.elements.append(mesh.elements[0])
++    if problem=='shadow':p['heater_walls'].append(p['heater_walls'][0])
++    if problem=='hotspot-temperature':values['SV_T','heater']=[331.]
++    if problem=='non-tetra':mesh.elements[0].element_type.value=3
++    with pytest.raises(ValueError):snapshot(solver,p)
+diff --git a/tests/test_single_point_workflow.py b/tests/test_single_point_workflow.py
+index a679a177..bacd14f1 100644
+--- a/tests/test_single_point_workflow.py
++++ b/tests/test_single_point_workflow.py
+@@ -65,3 +65,35 @@ def test_execution_uses_existing_point_runner_and_never_independent_verifier(mon
+           'diagnostic_target':{'native_initial':{'x':0},'target':{'x':1}}}}
+     result=asyncio.run(ExecutionBroker._run_points(None,None,None,plan,None))
+     assert result['experiment_mode']=='SINGLE_POINT_DIAGNOSTIC' and 'best_status' not in result
++
++
++def test_native_profile_is_bound_to_compilation_and_recovery(thermal):
++    import json
++    from pathlib import Path
++    b,s,p,*_=thermal;p=copy.deepcopy(p)
++    p.update(verify_best=False,seconds=2700,points=[{'theta_plus':-45.,'theta_minus':-45.}])
++    for variable in p['proposal']['variables']:variable.update(minimum=-45.,maximum=45.)
++    p['proposal']['termination'].update(max_trials=1,max_wall_time_seconds=2700)
++    guard=p['proposal']['solver_requirements']['thermal_guard']
++    guard['pseudo_courant']=.5
++    p['bindings']['__diagnostic__']={'kind':'single_point_diagnostic.v1','hypothesis':'OFFLINE native profile binding',
++        'solver_changes':{'thermal_guard.pseudo_courant':{'initial':1.,'target':.5}},
++        'capture':{'reports':guard['temperature_reports'],'required_metrics':guard['temperature_reports'],'native_profile':'fixture'}}
++    # The real field definition remains a trusted input-matched configuration;
++    # arbitrary native_fields/code cannot be supplied in the public request.
++    resources=b.controller.resources('task')
++    from dsh_simulation_agent.capability_unlock.model_execution import preset_for
++    preset=preset_for(b.controller.root,resources)
++    profile={'case_sha256':preset['spec']['connection']['baseline_sha256'],
++             'data_sha256':preset['spec']['solver']['thermal_guard']['data_sha256'],'provides_metrics':[]}
++    directory=Path(b.controller.root)/'config/fluent/diagnostic-capture-profiles';directory.mkdir(parents=True)
++    path=directory/'fixture.json';path.write_text(json.dumps(profile))
++    fixture_reviews(b.controller,'task','session',p)
++    public=b.compile('task','session',s['snapshot_id'],p)
++    b.plans.clear();restored=b.restore_plan(public['id'])[0]
++    assert restored['payload']['diagnostic_target']['native_initial']=={'theta_plus':0.,'theta_minus':0.}
++    assert restored['payload']['diagnostic_target']['target']==p['points'][0]
++    # Changing the qualification file invalidates the stored execution binding.
++    profile['provides_metrics']=['new-metric'];path.write_text(json.dumps(profile));b.plans.clear()
++    b.restore_plan(public['id'])  # History is readable even if execution is blocked.
++    with pytest.raises(ValueError,match='EVIDENCE_OR_MODEL_CHANGED'):b._current('task',public['id'])

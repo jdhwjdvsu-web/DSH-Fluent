@@ -22,8 +22,11 @@ def request(bindings):
         elif any(type(v) not in (float,int) or not math.isfinite(v) or v<=0 for v in change.values()):raise ValueError('INVALID_COURANT')
     capture=raw['capture']
     if capture:
-        if set(capture)!={'reports','required_metrics'} or any(not isinstance(capture[k],list) or not capture[k] or any(not isinstance(n,str) or not n for n in capture[k]) for k in capture):
+        if not {'reports','required_metrics'}<=set(capture) or set(capture)-{'reports','required_metrics','native_profile'} or any(not isinstance(capture[k],list) or not capture[k] or any(not isinstance(n,str) or not n for n in capture[k]) for k in ['reports','required_metrics']):
             raise ValueError('EXACT_CAPTURE_CONTRACT_REQUIRED')
+        if 'native_profile' in capture:
+            import re
+            if not isinstance(capture['native_profile'],str) or not re.fullmatch('[a-z0-9-]+',capture['native_profile']):raise ValueError('INVALID_NATIVE_PROFILE_ID')
     return copy.deepcopy(raw)
 
 

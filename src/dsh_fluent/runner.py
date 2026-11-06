@@ -144,6 +144,7 @@ class FluentExperimentRunner:
         self._state_uncertain = False
         self._session_observation: SessionObservation | None = None
         self._context_generations: dict = {}
+        self.artifact_identity: dict = {}
 
     async def _check_session(self, stage: str, trial_id: str | None = None) -> None:
         try:
@@ -371,6 +372,9 @@ class FluentExperimentRunner:
         capture_config=(self.spec.execution_contract or {}).get('diagnostic_capture')
         capture_directory=None
         if capture_config:
+            fields=capture_config.get('native_fields')
+            if fields and (not self._session_observation or self._session_observation.fluent_version!=fields['native_version']):
+                raise FluentExperimentError('NATIVE_CAPTURE_RUNTIME_VERSION_NOT_QUALIFIED')
             capture_directory=self.output_dir/'diagnostic-capture'/stem
             if not capture_directory.resolve().is_relative_to(self.output_dir.resolve()):raise ValueError('CAPTURE_PATH_ESCAPES_JOB')
             capture_directory.mkdir(parents=True,exist_ok=False)
@@ -405,6 +409,8 @@ class FluentExperimentRunner:
         (log_dir / f"{stem}.log").write_text(stdout, encoding="utf-8")
         await self._check_session("after_trial", stem)
         payload = extract_result_payload(stdout)
+        numerical_base=payload.get('diagnostic_numerical_readback')
+        field_snapshots=[]
         if fresh_controlled(self.spec):
             ack = payload.get('execution_context_load_ack') or {}
             guard = self.spec.solver.thermal_guard
@@ -430,6 +436,10 @@ class FluentExperimentRunner:
                 segment_count = parse_iteration_statistics(segment_stdout,
                     initial_segment_iterations=segment_budget-policy.thermal_window_size)['iterations_actual']
                 actual = actual + segment_count if segment_count is not None else None
+                if capture_config and capture_config.get('native_fields'):
+                    field_snapshots.append({'actual_added':actual,'segment_actual':segment_count,
+                        'native_iteration':parse_iteration_statistics(segment_stdout)['last_iteration_number'],
+                        'native_fields':payload.get('native_field_snapshot',{'status':'EVIDENCE_INCOMPLETE','reason':'MISSING_SEGMENT_SNAPSHOT'})})
                 guard_evaluation = evaluate_thermal_guard(self.spec.solver.thermal_guard,
                     payload.get('thermal_history_raw', []), segment_stdout, policy.residual_thresholds)
                 try:
@@ -462,7 +472,13 @@ class FluentExperimentRunner:
                 segment_budget = policy.extension_iterations
             if base_ack is not None:
                 payload['execution_context_load_ack'] = base_ack
+            if numerical_base is not None:
+                payload['diagnostic_numerical_readback']={**numerical_base,**payload.get('diagnostic_numerical_readback',{})}
             elapsed = time.perf_counter()-started
+        elif capture_config and capture_config.get('native_fields'):
+            field_snapshots.append({'actual_added':parse_iteration_statistics(stdout)['iterations_actual'],
+                'native_iteration':parse_iteration_statistics(stdout)['last_iteration_number'],
+                'native_fields':payload.get('native_field_snapshot',{'status':'EVIDENCE_INCOMPLETE','reason':'MISSING_SEGMENT_SNAPSHOT'})})
         reports = normalize_spec_reports(payload.get("computed_reports"), self.spec)
         monitor_history: dict[str, list[float]] = {}
         if self.spec.optimization is not None:
@@ -594,15 +610,30 @@ class FluentExperimentRunner:
         if payload.get('diagnostic_numerical_readback') is not None:
             result['diagnostic_numerical_readback']=payload['diagnostic_numerical_readback']
         if capture_config:
-            if type(result.get('iterations_actual')) is not int or type(result.get('last_iteration_number')) is not int:
-                result['diagnostic_capture']={'status':'INCOMPLETE','reason':'UNVERIFIED_EXECUTED_COUNTERS'}
-                return result
-            from .diagnostic_capture import save_code,archive
-            await self._validated_run_code(self._client,save_code(capture_directory))
+            native_start=(result['last_iteration_number']-result['iterations_actual']
+                if type(result.get('iterations_actual')) is int and type(result.get('last_iteration_number')) is int else None)
+            from .diagnostic_capture import save_code,archive,has_save_ack
+            # Only save after the synchronous solve response and continuity
+            # check. An unknown/disconnected solver is never taken over here.
+            await self._check_session('before_trial',stem)
+            saved=await self._validated_run_code(self._client,save_code(capture_directory))
+            if not has_save_ack(saved.get('stdout')):
+                self._state_uncertain=True
+                raise FluentStateUncertainError('Final save acknowledgement missing; do not replay save or solve')
+            await self._check_session('after_trial',stem)
             result['diagnostic_capture']=archive(capture_directory,
-                native_start=result['last_iteration_number']-result['iterations_actual'],
+                native_start=native_start,
                 actual_added=result['iterations_actual'],names=capture_config['reports'],
-                required_metrics=capture_config['required_metrics'])
+                required_metrics=capture_config['required_metrics'],snapshots=field_snapshots,
+                qualified_metrics=(capture_config.get('native_fields') or {}).get('provides_metrics',[]),
+                provenance={**self.artifact_identity,'task_id':(self.spec.execution_contract or {}).get('diagnostic_task_id'),
+                    'input_case_path':self.spec.connection.connect_kwargs.get('case_file_name'),
+                    'input_case_sha256':self.spec.connection.baseline_sha256,
+                    'input_data_sha256':(self.spec.solver.thermal_guard or {}).get('data_sha256'),
+                    'input_data_path':(self.spec.solver.thermal_guard or {}).get('data_file'),
+                    'stop_reason':result.get('stop_reason'),'save_phase':'AFTER_CONFIRMED_SOLVE',
+                    'numerical_readback':result.get('diagnostic_numerical_readback'),
+                    'native_profile_sha256':capture_config.get('native_profile_sha256')})
             result['elapsed_seconds']=time.perf_counter()-started
         return result
 

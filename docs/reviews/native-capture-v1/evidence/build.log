@@ -1,0 +1,14 @@
+
+> dsh-fluent-web@0.5.0-preview.release01b.1 build
+> tsc --noEmit && vite build
+
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 195 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.42 kB │ gzip:   0.30 kB
+dist/assets/index-ai78qkx4.css   35.04 kB │ gzip:   8.47 kB
+dist/assets/index-f-L5_wem.js   418.21 kB │ gzip: 133.62 kB
+
+✓ built in 113ms

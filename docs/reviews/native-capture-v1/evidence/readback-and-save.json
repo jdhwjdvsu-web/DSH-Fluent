@@ -1,0 +1,411 @@
+{
+  "scope": "ZERO_ITERATION_API_ONLY_NOT_JOB_FINAL",
+  "job_id": null,
+  "actual_added_iterations": 0,
+  "scientific_gate": "NOT_RUN",
+  "diagnostic_status": "EVIDENCE_INCOMPLETE",
+  "requests": [
+    {
+      "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\request-01.json",
+      "sha256": "f967f38514dd973c82ea9a56b367a68d2bde14d646b70ae073fbc8ffe8d8bc72",
+      "iteration_calls": 0
+    }
+  ],
+  "files": {
+    "input.cas.h5": {
+      "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\copy\\input.cas.h5",
+      "sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8",
+      "bytes": 3316454
+    },
+    "input.dat.h5": {
+      "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\copy\\input.dat.h5",
+      "sha256": "9406eb6db44f427357952656ffb64a2d72203a86ad8cb6ed2ddafa0aae26794b",
+      "bytes": 7728980
+    },
+    "capture-zero/final.cas.h5": {
+      "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\copy\\capture-zero\\final.cas.h5",
+      "sha256": "8a334c27dc9e11f3ea43b0e7195ae645161e77d6408d53ec3de2060e15c813fe",
+      "bytes": 3321936
+    },
+    "capture-zero/final.dat.h5": {
+      "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\copy\\capture-zero\\final.dat.h5",
+      "sha256": "275b7caa715cfd300cd9d64a56cf8adf3431791c1bf1ab6971a546a6ee35363c",
+      "bytes": 7728845
+    }
+  },
+  "courant": {
+    "initialization_operation": "none",
+    "pseudo_courant": 0.5,
+    "unit": "1",
+    "path": "solution.controls.pseudo_time_method_local_time_step.pseudo_time_courant_number",
+    "initial_courant": 1.0
+  },
+  "native_receipt": {
+    "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\native-65f6cf0200284b2392ce7ed765387dcb\\host-f12fc000ad954da880424db6fd27b20f.json",
+    "sha256": "bdd8b568a692c981aef1788e3bdbe9c4971d5c3746ae6c938f6cc0ec5308376d"
+  },
+  "response": {
+    "path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-zero-final\\response-01.json",
+    "sha256": "e30d8ce4b12d14b096a3b6e00c4f142bd6f503e5619fab3af8a2cc6d1848945a"
+  },
+  "input_identity": {
+    "case": {
+      "path": "D:\\dsh-fluent\\workspace\\evidence-release\\20261027\\source\\workspace\\ui-v05\\primary-isolated-20261027\\task-resources\\p1-task-cce2bbf7bbb949c0b41046f57425daed\\simulation-04ef99092098483bb0707908e82fb31d\\model.cas.h5",
+      "sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8"
+    },
+    "data": {
+      "path": "D:\\dsh-fluent\\workspace\\evidence-release\\20261027\\source\\workspace\\ui-v05\\primary-isolated-20261027\\task-resources\\p1-task-cce2bbf7bbb949c0b41046f57425daed\\simulation-04ef99092098483bb0707908e82fb31d\\model.dat.h5",
+      "sha256": "9406eb6db44f427357952656ffb64a2d72203a86ad8cb6ed2ddafa0aae26794b"
+    }
+  },
+  "physical_field_comparison": {
+    "SV_T": {
+      "count": 67427,
+      "same_global_id_range": true,
+      "exactly_equal": true,
+      "max_abs_change": 0.0
+    },
+    "SV_H": {
+      "count": 67427,
+      "same_global_id_range": true,
+      "exactly_equal": true,
+      "max_abs_change": 0.0
+    }
+  },
+  "units": {
+    "mass-flow": {
+      "unit_name": "kg/s",
+      "scale_factor": 1.0,
+      "offset": 0.0
+    },
+    "specific-energy": {
+      "unit_name": "J/kg",
+      "scale_factor": 1.0,
+      "offset": 0.0
+    },
+    "heat-flux": {
+      "unit_name": "W/m^2",
+      "scale_factor": 1.0,
+      "offset": 0.0
+    },
+    "length": {
+      "unit_name": "m",
+      "scale_factor": 1.0,
+      "offset": 0.0
+    },
+    "temperature": {
+      "unit_name": "K",
+      "scale_factor": 1.0,
+      "offset": 0.0
+    }
+  },
+  "outlets": [
+    {
+      "name": "pressure_outlet_01",
+      "zone_id": 22,
+      "face_count": 34,
+      "mass_out": 0.007034284601268989,
+      "mass_in": 4.033711978267471e-05,
+      "native_mass_report": -0.006993947481486315,
+      "static_enthalpy_out": 12.849381094559577,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 451.95147705078125,
+      "topology": {
+        "id": 22,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 87579,
+        "maxId": 87612
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.004500000000000006
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    },
+    {
+      "name": "pressure_outlet_02",
+      "zone_id": 24,
+      "face_count": 34,
+      "mass_out": 0.006588144794006626,
+      "mass_in": 0,
+      "native_mass_report": -0.006588144794006626,
+      "static_enthalpy_out": 14.472688151496008,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 2.2937524420747195,
+      "topology": {
+        "id": 24,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 87645,
+        "maxId": 87678
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.004500000000000002
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    },
+    {
+      "name": "pressure_outlet_03",
+      "zone_id": 47,
+      "face_count": 34,
+      "mass_out": 0.00724204269342907,
+      "mass_in": 0,
+      "native_mass_report": -0.007242042693429071,
+      "static_enthalpy_out": 14.303963299855878,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 2.4748663393577317,
+      "topology": {
+        "id": 47,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 88811,
+        "maxId": 88844
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.0045000000000000005
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    },
+    {
+      "name": "pressure_outlet_04",
+      "zone_id": 32,
+      "face_count": 34,
+      "mass_out": 0.0064890887059384445,
+      "mass_in": 9.532059341758688e-05,
+      "native_mass_report": -0.006393768112520857,
+      "static_enthalpy_out": 13.239913067537378,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 762.9530029296875,
+      "topology": {
+        "id": 32,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 88461,
+        "maxId": 88494
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.004499999999999999
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    },
+    {
+      "name": "pressure_outlet_05",
+      "zone_id": 28,
+      "face_count": 34,
+      "mass_out": 0.006175126823352227,
+      "mass_in": 0,
+      "native_mass_report": -0.006175126823352228,
+      "static_enthalpy_out": 16.363053623186023,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 2.340185214582334,
+      "topology": {
+        "id": 28,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 87775,
+        "maxId": 87808
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.0045
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    },
+    {
+      "name": "pressure_outlet_06",
+      "zone_id": 19,
+      "face_count": 34,
+      "mass_out": 0.006968651205717168,
+      "mass_in": 0,
+      "native_mass_report": -0.006968651205717168,
+      "static_enthalpy_out": 15.14496055419808,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 2.077202832364719,
+      "topology": {
+        "id": 19,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 87487,
+        "maxId": 87520
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.004499999999999995
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    },
+    {
+      "name": "pressure_outlet_07",
+      "zone_id": 16,
+      "face_count": 34,
+      "mass_out": 0.008274678153934298,
+      "mass_in": 0,
+      "native_mass_report": -0.008274678153934298,
+      "static_enthalpy_out": 13.648714264586232,
+      "static_enthalpy_in": -0.0,
+      "postprocessing_max_abs_difference_J_kg": 2.4512019883188714,
+      "topology": {
+        "id": 16,
+        "c0": 1,
+        "c1": 0,
+        "shadowZoneId": 0,
+        "minId": 86743,
+        "maxId": 86776
+      },
+      "native_area_vector_sum_m2": [
+        0.0,
+        0.0,
+        -0.004500000000000001
+      ],
+      "mass_qualification": "API_QUALIFIED_KG_S_OUTWARD_POSITIVE",
+      "enthalpy_qualification": "STORED_STATIC_PRODUCT_ONLY; SOLVER_ENERGY_FLUX_UNQUALIFIED"
+    }
+  ],
+  "heater_walls": [
+    {
+      "name": "interface-3_s_56",
+      "shadow_excluded": "interface-3_s_56-shadow",
+      "neighbor_kind": "fluid",
+      "outward_heat_rate": 0.9644994223738321,
+      "area_m2": 0.003,
+      "area_average_heat_flux": -321.4998074579441,
+      "shadow_pair_imbalance_W": -6.453465498856836e-05,
+      "topology": {
+        "id": 20,
+        "c0": 2,
+        "c1": 1,
+        "shadowZoneId": 114,
+        "minId": 87521,
+        "maxId": 87546
+      }
+    },
+    {
+      "name": "interface-3_s_58",
+      "shadow_excluded": "interface-3_s_58-shadow",
+      "neighbor_kind": "fluid",
+      "outward_heat_rate": 1.066107615956941,
+      "area_m2": 0.002999999999999997,
+      "area_average_heat_flux": -355.3692053189806,
+      "shadow_pair_imbalance_W": -1.5045511060796102e-05,
+      "topology": {
+        "id": 37,
+        "c0": 2,
+        "c1": 1,
+        "shadowZoneId": 115,
+        "minId": 88575,
+        "maxId": 88600
+      }
+    },
+    {
+      "name": "interface-3_s_57",
+      "shadow_excluded": "interface-3_s_57-shadow",
+      "neighbor_kind": "fluid",
+      "outward_heat_rate": 0.839460003103521,
+      "area_m2": 0.002999999999999997,
+      "area_average_heat_flux": -279.8200010345072,
+      "shadow_pair_imbalance_W": -1.1259932309881648e-05,
+      "topology": {
+        "id": 44,
+        "c0": 2,
+        "c1": 1,
+        "shadowZoneId": 116,
+        "minId": 88721,
+        "maxId": 88746
+      }
+    },
+    {
+      "name": "interface-3_s_55",
+      "shadow_excluded": "interface-3_s_55-shadow",
+      "neighbor_kind": "fluid",
+      "outward_heat_rate": 0.7108321636172018,
+      "area_m2": 0.003,
+      "area_average_heat_flux": -236.9440545390673,
+      "shadow_pair_imbalance_W": 6.4644680353165285e-06,
+      "topology": {
+        "id": 50,
+        "c0": 2,
+        "c1": 1,
+        "shadowZoneId": 117,
+        "minId": 88885,
+        "maxId": 88910
+      }
+    },
+    {
+      "name": "interface-3_s_59",
+      "shadow_excluded": "interface-3_s_59-shadow",
+      "neighbor_kind": "fluid",
+      "outward_heat_rate": 1.4520399836237097,
+      "area_m2": 0.0035999999999999964,
+      "area_average_heat_flux": -403.3444398954753,
+      "shadow_pair_imbalance_W": 9.98144132462464e-05,
+      "topology": {
+        "id": 58,
+        "c0": 2,
+        "c1": 1,
+        "shadowZoneId": 118,
+        "minId": 88967,
+        "maxId": 88992
+      }
+    },
+    {
+      "name": "interface-3_s_54-shadow",
+      "shadow_excluded": "interface-3_s_54",
+      "neighbor_kind": "solid",
+      "outward_heat_rate": 94.96653040065056,
+      "area_m2": 0.0035999999999999964,
+      "area_average_heat_flux": -26379.59177795852,
+      "shadow_pair_imbalance_W": -0.00012142929237768385,
+      "topology": {
+        "id": 113,
+        "c0": 2,
+        "c1": 3,
+        "shadowZoneId": 60,
+        "minId": 147146,
+        "maxId": 147171
+      }
+    }
+  ],
+  "hotspots": {
+    "temperature_K": 327.98937147971975,
+    "native_volume_max_K": 327.9893714797198,
+    "cells": [
+      {
+        "cell_id": 42541,
+        "center_m": [
+          0.5444278755944478,
+          -8.894922691431025e-18,
+          0.043836539647744505
+        ],
+        "temperature_K": 327.98937147971975,
+        "zone_id": 2
+      }
+    ],
+    "id_method": "native Mesh element IDs matched by tetra centroid; SV_C_INDEX is not used"
+  },
+  "field_cadence": "SEGMENT_END",
+  "temperature_file_iteration_rows": "NOT_TESTED_AT_ZERO_ITERATIONS",
+  "real_extension_append": "NOT_TESTED_AT_ZERO_ITERATIONS",
+  "resource_released": true
+}

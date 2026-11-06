@@ -59,7 +59,7 @@ def build_report_setup_code(spec: ExperimentSpec) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str:
+def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, diagnostic_setup_prepared=False) -> str:
     """Create one deterministic parameter-update and solve transaction."""
 
     parameter_by_name = {parameter.name: parameter for parameter in spec.parameters}
@@ -122,7 +122,7 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
     diagnostic=(spec.execution_contract or {}).get('diagnostic_request')
     if diagnostic:
         from .diagnostic_capture import numerical_readback_lines
-        lines.extend(numerical_readback_lines(spec))
+        lines.extend(numerical_readback_lines(spec,initial=diagnostic_setup_prepared))
     monitored_reports = []
     if spec.optimization is not None:
         monitored_reports = sorted(
@@ -216,6 +216,9 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec) -> str
     if fresh_controlled(spec):
         lines.append("__vp_payload['execution_context_load_ack'] = __vp_execution_context_load_ack")
     if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
+    if diagnostic_setup_prepared:
+        from .diagnostic_capture import snapshot_lines
+        lines.extend(snapshot_lines(spec))
     lines.append(f"print({RESULT_MARKER!r} + repr(__vp_payload))")
     return "\n".join(lines) + "\n"
 
@@ -228,7 +231,7 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, c
         raise ValueError(
             "connection.connect_kwargs.case_file_name is required for isolated trials"
         )
-    transaction = build_design_point_code(spec, point).splitlines()
+    transaction = build_design_point_code(spec, point,diagnostic_setup_prepared=True).splitlines()
     lines = [
         f"__vp_baseline_case = {case_file!r}",
         "solver.settings.file.read_case(file_name=__vp_baseline_case)",
@@ -237,7 +240,11 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, c
         lines.extend(_report_setup_lines(spec))
     if spec.solver.thermal_guard:
         from .thermal_guard import setup_lines
-        lines.extend(setup_lines(spec.solver.thermal_guard))
+        from .diagnostic_capture import initial_readback_lines
+        setup=setup_lines(spec.solver.thermal_guard)
+        # Read the loaded solver before ANY numerical setter. Do not reset to a
+        # presumed value merely to manufacture the approved initial readback.
+        lines.extend(setup[:1]+initial_readback_lines(spec)+setup[1:])
     from .execution_context import fresh_controlled
     if fresh_controlled(spec):
         # Reached only after synchronous read_case/read_data return successfully.
@@ -271,8 +278,11 @@ def build_extension_code(spec: ExperimentSpec, point: DesignPointSpec, *, captur
         'iterations_requested': iterations, 'monitor_history_raw': []}))
     lines.extend(["__vp_payload['computed_reports'] = __vp_computed",
                   "__vp_payload['monitor_history_raw'] = __vp_thermal_history_raw" if monitors else "__vp_payload['monitor_history_raw'] = []",
-                  "__vp_payload['thermal_history_raw'] = __vp_thermal_history_raw",
-                  f"print({RESULT_MARKER!r} + repr(__vp_payload))"])
+                  "__vp_payload['thermal_history_raw'] = __vp_thermal_history_raw"])
+    if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
+    from .diagnostic_capture import snapshot_lines
+    lines.extend(snapshot_lines(spec))
+    lines.append(f"print({RESULT_MARKER!r} + repr(__vp_payload))")
     return '\n'.join(lines) + '\n'
 
 

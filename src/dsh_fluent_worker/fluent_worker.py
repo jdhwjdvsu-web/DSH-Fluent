@@ -33,6 +33,8 @@ class FluentJobExecutor:
             raise ValueError("baseline_fingerprint does not match experiment_spec")
         output_dir = transcript.parent
         runner = FluentExperimentRunner(spec, output_dir)
+        runner.artifact_identity = {'job_id':job.job_id,'campaign_id':job.campaign_id,
+            'trial_id':job.trial_id,'attempt_id':job.attempt_id,'job_payload_sha256':job.payload_sha256}
         warning = None
         self._active.add(job.job_id)
         try:

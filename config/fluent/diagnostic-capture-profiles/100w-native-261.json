@@ -1,0 +1,76 @@
+{
+  "version": "native_fields_261.v1",
+  "outlets": [
+    "pressure_outlet_01",
+    "pressure_outlet_02",
+    "pressure_outlet_03",
+    "pressure_outlet_04",
+    "pressure_outlet_05",
+    "pressure_outlet_06",
+    "pressure_outlet_07"
+  ],
+  "heater_zone": "solid_heater",
+  "temperature_max_report": "heater_max_temperature",
+  "heater_walls": [
+    {
+      "name": "interface-3_s_56",
+      "zone_id": 20,
+      "shadow": "interface-3_s_56-shadow",
+      "neighbor_kind": "fluid"
+    },
+    {
+      "name": "interface-3_s_58",
+      "zone_id": 37,
+      "shadow": "interface-3_s_58-shadow",
+      "neighbor_kind": "fluid"
+    },
+    {
+      "name": "interface-3_s_57",
+      "zone_id": 44,
+      "shadow": "interface-3_s_57-shadow",
+      "neighbor_kind": "fluid"
+    },
+    {
+      "name": "interface-3_s_55",
+      "zone_id": 50,
+      "shadow": "interface-3_s_55-shadow",
+      "neighbor_kind": "fluid"
+    },
+    {
+      "name": "interface-3_s_59",
+      "zone_id": 58,
+      "shadow": "interface-3_s_59-shadow",
+      "neighbor_kind": "fluid"
+    },
+    {
+      "name": "interface-3_s_54-shadow",
+      "zone_id": 113,
+      "shadow": "interface-3_s_54",
+      "neighbor_kind": "solid"
+    }
+  ],
+  "enthalpy_definition": "SV_H_NATIVE_F_H_STATIC",
+  "case_sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8",
+  "data_sha256": "9406eb6db44f427357952656ffb64a2d72203a86ad8cb6ed2ddafa0aae26794b",
+  "native_version": "Ansys Fluent 2026 R1",
+  "field_cadence": "SEGMENT_END",
+  "temperature_cadence": "EVERY_ACTUAL_ITERATION",
+  "provides_metrics": [
+    "outlet_directional_mass_flow",
+    "outlet_stored_static_enthalpy_flux",
+    "heater_single_side_heat_flux",
+    "heater_cell_hotspot"
+  ],
+  "not_qualified_metrics": [
+    "outlet_solver_advective_energy_flux"
+  ],
+  "qualification_scope": "ZERO_ITERATION_API_ONLY_REAL_JOB_PENDING",
+  "evidence_sha256": {
+    "response-02.json": "0a0263fe1f1d9a1859aa1429ede5097f6128ade7147c294943746c63f0b490ba",
+    "response-03.json": "ea0a8a5905d630474d7f21255d3ccfaa79748ffd75fe6803160067361a20532e",
+    "response-04.json": "0f2b41c76f86c6e14de68d7b01c99b490bdb898b58a09d231c62b14adeed7b9d",
+    "response-18.json": "8c0add8939c9418c5b8db64833b02b34d4f41b235dca13a572a9b7dd5978bc81",
+    "response-19.json": "47509cd946ecd81df04f49d33b66d63c7801aa78224ca05e3df7c489c1d21659",
+    "native-header-qualification.json": "883f708dffbb051a232a7b1c57075fba81b663167da7621076ee07a74105ba13"
+  }
+}

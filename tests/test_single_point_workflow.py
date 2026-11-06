@@ -65,3 +65,35 @@ def test_execution_uses_existing_point_runner_and_never_independent_verifier(mon
           'diagnostic_target':{'native_initial':{'x':0},'target':{'x':1}}}}
     result=asyncio.run(ExecutionBroker._run_points(None,None,None,plan,None))
     assert result['experiment_mode']=='SINGLE_POINT_DIAGNOSTIC' and 'best_status' not in result
+
+
+def test_native_profile_is_bound_to_compilation_and_recovery(thermal):
+    import json
+    from pathlib import Path
+    b,s,p,*_=thermal;p=copy.deepcopy(p)
+    p.update(verify_best=False,seconds=2700,points=[{'theta_plus':-45.,'theta_minus':-45.}])
+    for variable in p['proposal']['variables']:variable.update(minimum=-45.,maximum=45.)
+    p['proposal']['termination'].update(max_trials=1,max_wall_time_seconds=2700)
+    guard=p['proposal']['solver_requirements']['thermal_guard']
+    guard['pseudo_courant']=.5
+    p['bindings']['__diagnostic__']={'kind':'single_point_diagnostic.v1','hypothesis':'OFFLINE native profile binding',
+        'solver_changes':{'thermal_guard.pseudo_courant':{'initial':1.,'target':.5}},
+        'capture':{'reports':guard['temperature_reports'],'required_metrics':guard['temperature_reports'],'native_profile':'fixture'}}
+    # The real field definition remains a trusted input-matched configuration;
+    # arbitrary native_fields/code cannot be supplied in the public request.
+    resources=b.controller.resources('task')
+    from dsh_simulation_agent.capability_unlock.model_execution import preset_for
+    preset=preset_for(b.controller.root,resources)
+    profile={'case_sha256':preset['spec']['connection']['baseline_sha256'],
+             'data_sha256':preset['spec']['solver']['thermal_guard']['data_sha256'],'provides_metrics':[]}
+    directory=Path(b.controller.root)/'config/fluent/diagnostic-capture-profiles';directory.mkdir(parents=True)
+    path=directory/'fixture.json';path.write_text(json.dumps(profile))
+    fixture_reviews(b.controller,'task','session',p)
+    public=b.compile('task','session',s['snapshot_id'],p)
+    b.plans.clear();restored=b.restore_plan(public['id'])[0]
+    assert restored['payload']['diagnostic_target']['native_initial']=={'theta_plus':0.,'theta_minus':0.}
+    assert restored['payload']['diagnostic_target']['target']==p['points'][0]
+    # Changing the qualification file invalidates the stored execution binding.
+    profile['provides_metrics']=['new-metric'];path.write_text(json.dumps(profile));b.plans.clear()
+    b.restore_plan(public['id'])  # History is readable even if execution is blocked.
+    with pytest.raises(ValueError,match='EVIDENCE_OR_MODEL_CHANGED'):b._current('task',public['id'])

@@ -1,0 +1,2 @@
+# A patch contains intentional blank context lines beginning with one space.
+CODE_DIFF.patch -whitespace

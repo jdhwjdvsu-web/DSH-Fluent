@@ -1,0 +1,76 @@
+{
+  "connection": "DISCONNECTED",
+  "native_scan": "CONNECTED_NOT_SCANNED",
+  "case_copy": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-enthalpy-probe\\copy\\input.cas.h5",
+  "case_sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8",
+  "task": "zero-api-native-validation",
+  "session": "isolated-zero-api",
+  "identity": {
+    "leaf": "solve",
+    "connected": true,
+    "backend": "Solve (PyFluent)",
+    "backend_kind": "pyfluent",
+    "endpoint": null,
+    "capabilities": [],
+    "notes": [],
+    "fluent_session_id": null,
+    "session_id": null,
+    "session_identity_status": "UNAVAILABLE",
+    "session_identity_source": null,
+    "fluent_version": "Ansys Fluent 2026 R1",
+    "active_case": {
+      "path": null,
+      "identity": null,
+      "case_file_sha256": null,
+      "fingerprint": null,
+      "status": "UNKNOWN"
+    },
+    "loaded_data_identity": null,
+    "mesh": {
+      "identity": null,
+      "status": "UNKNOWN"
+    },
+    "solver": {
+      "dimension": "3D",
+      "mode": "pressure-based"
+    },
+    "physical_model_signature": null,
+    "observed_at": "2026-11-06T10:00:35.444385+00:00",
+    "mcp_server_epoch_id": "c3a3572adc6b4341b14cba74d9e23adb",
+    "connection_generation": 1,
+    "case_load_generation": 1,
+    "context_generation": 2,
+    "no_case_mutation_since_load": true,
+    "controlled_load_attestation": {
+      "target_case_path": "D:\\dsh-fluent\\diagnostic-admission-20261106\\evidence\\native-enthalpy-probe\\copy\\input.cas.h5",
+      "target_case_sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8",
+      "mcp_endpoint": "http://127.0.0.1:3069/mcp",
+      "mcp_server_epoch_id": "c3a3572adc6b4341b14cba74d9e23adb",
+      "connection_generation": 1,
+      "load_requested_at": "2026-11-06T10:00:12.489961+00:00",
+      "load_acknowledged_at": "2026-11-06T10:00:35.394883+00:00",
+      "load_acknowledged": true,
+      "connected_after_load": true,
+      "case_load_generation": 1,
+      "no_case_mutation_since_load": true,
+      "attestation_version": "1",
+      "attestation_digest": "9daec64966f70f9282d8cc6489e538823ef4fe5e0982056c106903c6308c8cf0"
+    },
+    "case_identity_assurance": "CONTROLLED_ATTESTED",
+    "case_identity_gate_passed": true,
+    "direct_active_case_identity_available": false
+  },
+  "identity_assurance": "CONTROLLED_ATTESTED",
+  "direct_session_identity": "UNKNOWN",
+  "solver_iterations_requested": 0,
+  "resource_seconds": 600,
+  "unsaved_changes": true,
+  "combustion_table": null,
+  "physical_model_ready": "NOT_VERIFIED",
+  "resource_released": true,
+  "cleanup_terminated_owned_children": [
+    41244,
+    11320
+  ],
+  "cleanup_unconfirmed": []
+}

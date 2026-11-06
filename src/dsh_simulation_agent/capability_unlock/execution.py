@@ -270,6 +270,8 @@ class ExecutionBroker:
         if path.is_relative_to(c.evidence):return safe_path(c.evidence,path,exists=True)
         if path.is_relative_to(c.root/'config/fluent/scientific-presets'):
             return safe_path(c.root/'config/fluent/scientific-presets',path,exists=True)
+        if path.is_relative_to(c.root/'config/fluent/diagnostic-capture-profiles'):
+            return safe_path(c.root/'config/fluent/diagnostic-capture-profiles',path,exists=True)
         return safe_path(c.workspace,path,exists=True)
 
     def compile(self,task,session,snapshot_id,plan_object):

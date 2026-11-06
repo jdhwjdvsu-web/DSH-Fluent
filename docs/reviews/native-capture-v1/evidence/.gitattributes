@@ -1,0 +1,2 @@
+# Preserve original receipt bytes so the recorded SHA256 survives checkout.
+* -text -whitespace

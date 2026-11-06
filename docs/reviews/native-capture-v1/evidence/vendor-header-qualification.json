@@ -1,0 +1,13 @@
+{
+  "scope": "READ_ONLY_VENDOR_HEADERS_NOT_A_UDF",
+  "files": {
+    "D:\\fluent\\ANSYS Inc\\ANSYS Student\\v261\\fluent\\fluent26.1.0\\src\\storage\\mem.h": "fef5d53f4ea2ae006d2d2609bf80aa5afecc361c0998cdba82a8680a0af5b983",
+    "D:\\fluent\\ANSYS Inc\\ANSYS Student\\v261\\fluent\\fluent26.1.0\\src\\storage\\sg_mem.h": "6b2c6c626f25089a50c8ecb65f2a61ccc6badb2e9d4fce90af440841de6b90cd"
+  },
+  "definitions": [
+    "F_H(e,t) C_H(e,t)",
+    "C_H(c,t) FAST_C_STORAGE_R(c,t,SV_H)",
+    "F_FLUX(f,t) FAST_F_STORAGE_R(f,t,SV_FLUX)"
+  ],
+  "energy_flux_definition": "sum native signed face mass rates times native stored face static specific enthalpy; direction by mass only; not total heat transfer"
+}

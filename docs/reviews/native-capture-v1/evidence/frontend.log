@@ -1,0 +1,63 @@
+
+> dsh-fluent-web@0.5.0-preview.release01b.1 test
+> node --experimental-transform-types --test tests/*.test.ts
+
+(node:45640) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ thinking animates only while server evidence is fresh and browser is connected (0.5644ms)
+✔ missing activity and completion never masquerade as continued thinking (0.0863ms)
+✔ waiting for an active server job identifies Fluent without masking disconnects or stale evidence (0.1211ms)
+(node:51380) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ browser projection excludes hidden reasoning and provider replay (0.5865ms)
+✔ real tool failure remains failure, not idle success (0.1567ms)
+✔ offline client replay deduplicates IDs and never replays a mutation (14.9891ms)
+✔ explicit stable message ID is preserved on a caller retry (0.4924ms)
+✔ SSE failure closes stream and explicitly backfills after last delivered cursor using GET only (18.7147ms)
+✔ expired authorization blocks mutations, retains unknown receipt semantics and permits GET-only recovery (1.0455ms)
+(node:46932) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ current pre-Job failure never inherits historical Task latest_job success (1.5503ms)
+✔ run failure takes precedence over a stale active version status (0.1637ms)
+✔ version-scoped active and historical jobs retain their real worker state (0.1474ms)
+✔ missing version metadata fails closed instead of consuming old runs (0.1051ms)
+(node:52232) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ selected version cannot consume old campaign curves or reports (1.0574ms)
+✔ only explicit expired-auth intent plus successful launcher authorization overrides fresh blank (0.1547ms)
+(node:41536) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ UI displays actual semantic inlet angles with iterations temperature and Gate (5.2046ms)
+✔ only server BEST_VERIFIED is presented as trusted verification; zero delta is retained (0.7914ms)
+✔ monitor renders version4 submit failure above empty curves without legacy success (4.3476ms)
+✔ single-point diagnostic never renders an optimum or verified-best claim (0.4782ms)
+(node:53872) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ actual UI separates added, native and segment iteration labels (4.1985ms)
+✔ empty, partial and disconnected UI never label a request as performed work (0.5629ms)
+(node:51904) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ history replay deduplicates immutable sample IDs and preserves source identity (2.0365ms)
+✔ missing samples and invalid log residuals remain gaps, real zero temperature is retained (0.1732ms)
+✔ large curve keeps endpoints, extrema and gaps without inventing averages (4.1526ms)
+✔ downsampling never connects selected points across unobserved segments (3.5615ms)
+✔ run iteration KPI never substitutes native or requested counters for actual work (0.1685ms)
+✔ late events and replay preserve verified counts but leave event IDs and charts untouched (0.2196ms)
+✔ empty or truncated recovery is unknown and never filled with cached work (0.0733ms)
+✔ Job, task, execution version and load anchor switches never inherit another counter (0.0833ms)
+✔ segment counters are measured progress and a separate requested denominator (0.1219ms)
+✔ separate metric records at the same native iteration are not false gaps or hover targets (0.276ms)
+✔ scientific series default to added work and exclude loaded or unknown samples on either axis (0.1723ms)
+(node:29408) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ resubmitted mapping card renders enabled human approval actions (5.0455ms)
+✔ approved card does not request another approval and busy card cannot submit (0.5502ms)
+✔ sidebar review panel receives action handler and busy state (0.3743ms)
+ℹ tests 35
+ℹ suites 0
+ℹ pass 35
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 501.5504

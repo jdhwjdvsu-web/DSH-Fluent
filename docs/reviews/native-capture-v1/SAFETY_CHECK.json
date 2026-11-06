@@ -1,0 +1,62 @@
+{
+  "checked_at_utc": "2026-11-06T10:07:22.367746+00:00",
+  "preserved_file_count": 84,
+  "changed": [],
+  "jobs": [
+    {
+      "job_id": "job-37de9f20ab46dbb3bf69",
+      "state": "ORPHANED",
+      "sha256": "0239a7c01ac9b809fdadfa83b5564223c0bb08ed018e06f3877dfb6fd5fe584e"
+    },
+    {
+      "job_id": "job-974562e044342bb5cfef",
+      "state": "SUCCEEDED",
+      "sha256": "845c954dc7c205af03a61d981acb9bd48dda978d0880383cf6eabe5a0d4f3a29"
+    },
+    {
+      "job_id": "job-acfdc2b08df310031417",
+      "state": "SUCCEEDED",
+      "sha256": "040723d3eb8421000b3a7af04c4f3223a68fa12f9bd7b9cc55fc67a08de86674"
+    },
+    {
+      "job_id": "job-b758353dba65d5257c2a",
+      "state": "SUCCEEDED",
+      "sha256": "cf06ab13aa9723a778319bab05a03939665073c189ff12c9fe00d240f6f2d47b"
+    },
+    {
+      "job_id": "job-ba9138d5641f81e43434",
+      "state": "ORPHANED",
+      "sha256": "6a54c49826d280e008d150705fa0a9a80bb9df07b5d2a94c8d447afe76bf0eb8"
+    },
+    {
+      "job_id": "job-bacae2ac64ae906f4194",
+      "state": "ORPHANED",
+      "sha256": "c8559198a26da73e11cd3c7c3424efd02694dc9759a4c7bec7f4f5dc3b6e5d59"
+    },
+    {
+      "job_id": "job-c56e3aaeb0e45eb2b894",
+      "state": "SUCCEEDED",
+      "sha256": "4675ad11b6b9154e0aba9c5735767e6f250fa6c4278cdbb1f377b781ded6e428"
+    },
+    {
+      "job_id": "job-d130f63a5f20754732d9",
+      "state": "SUCCEEDED",
+      "sha256": "6f103ab7a2d08e4aa0c171856a3de52143ccb0c697c991d17cd17d3f5b4dc4fe"
+    },
+    {
+      "job_id": "job-f30a5bfec8cc566a67cd",
+      "state": "SUCCEEDED",
+      "sha256": "bb2ba4a3c21b4563038e2903cd55ebea339fb7bc95c9d179863fdb001a3ed834"
+    },
+    {
+      "job_id": "job-f9e8c59259146cc51bf7",
+      "state": "SUCCEEDED",
+      "sha256": "eaf19f06d0cf575cbdbc6bf595dd70468bc65a79e0198afef0fb538e6e334acb"
+    }
+  ],
+  "native_processes": [],
+  "production_commit": "d92591aa9516936224aac9c43f2914e9aeabc47e",
+  "production_mutated": false,
+  "real_job_submissions": 0,
+  "formal_plan_or_approval_created": false
+}

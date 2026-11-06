@@ -1,0 +1,81 @@
+{
+  "kind": "SCIENTIFIC_PRECONDITIONS_NOT_EXECUTION_PLAN",
+  "formal_plan_created": false,
+  "task_id": null,
+  "job_id": null,
+  "review_ids": [],
+  "status": "HOLD_FULL_EVIDENCE_QUALIFICATION",
+  "mode": "SINGLE_POINT_DIAGNOSTIC",
+  "native_initial_angles_deg": [
+    0.0,
+    0.0
+  ],
+  "approved_target_angles_deg": null,
+  "proposed_target_angles_deg": [
+    -45.0,
+    -45.0
+  ],
+  "native_initial_angle_source": "Existing native scan; angles were not changed or newly reread in this zero-iteration validation",
+  "case": {
+    "path": "D:\\dsh-fluent\\workspace\\evidence-release\\20261027\\source\\workspace\\ui-v05\\primary-isolated-20261027\\task-resources\\p1-task-cce2bbf7bbb949c0b41046f57425daed\\simulation-04ef99092098483bb0707908e82fb31d\\model.cas.h5",
+    "sha256": "dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8"
+  },
+  "data": {
+    "path": "D:\\dsh-fluent\\workspace\\evidence-release\\20261027\\source\\workspace\\ui-v05\\primary-isolated-20261027\\task-resources\\p1-task-cce2bbf7bbb949c0b41046f57425daed\\simulation-04ef99092098483bb0707908e82fb31d\\model.dat.h5",
+    "sha256": "9406eb6db44f427357952656ffb64a2d72203a86ad8cb6ed2ddafa0aae26794b"
+  },
+  "initialization": "NONE",
+  "heat_source_W": 100.0,
+  "only_proposed_numerical_change": {
+    "path": "solution.controls.pseudo_time_method_local_time_step.pseudo_time_courant_number",
+    "initial_to_verify_again": 1.0,
+    "target": 0.5,
+    "unit": "1"
+  },
+  "measured_on_isolated_copy": {
+    "initial_courant": 1.0,
+    "final_courant": 0.5,
+    "solver_added_iterations": 0,
+    "source": "evidence/native-zero-final/response-01.json"
+  },
+  "iteration_policy": {
+    "base_added": 1000,
+    "extension_added": 250,
+    "maximum_added": 2500,
+    "maximum_extensions_derived": 6,
+    "stop_on_base_gate_pass": true
+  },
+  "budget_seconds": 2700,
+  "gate": "UNCHANGED_ORIGINAL_SCIENTIFIC_GATE",
+  "temperature_window_actual_new_samples": 201,
+  "three_reviews": [
+    "prior",
+    "mapping",
+    "execution"
+  ],
+  "execute_now": false,
+  "submit_real_job": false,
+  "mutate_production": false,
+  "create_best_verified": false,
+  "independent_optimum_verification": "NOT_APPLICABLE_SINGLE_DIAGNOSTIC",
+  "capture": {
+    "native_profile": "100w-native-261",
+    "temperature_and_existing_conservation_reports": "every actual iteration; file frequency=1; real row emission pending",
+    "residuals": "existing native iteration logs and original Gate; current Job actual samples only",
+    "outlet_mass_stored_static_enthalpy_walls_hotspot": "SEGMENT_END; not a per-step field history",
+    "missing_or_unqualified": "EVIDENCE_INCOMPLETE; no interpolation or replacement with net values"
+  },
+  "before_formal_plan": [
+    "Complete or explicitly resolve the scientific qualification of native stored static enthalpy versus the requested directional enthalpy evidence; no unverified expressions/UDFs",
+    "Record exact capture definitions and SEGMENT_END cadence in original three-stage material; never represent them as per-step fields",
+    "Recheck no live/uncertain operation takeover, input hashes, source-bound Worker and full reviewed code fingerprint",
+    "Bind newly measured initial values separately from proposed targets and require post-set native readback"
+  ],
+  "pending_first_real_job_acceptance": [
+    "Each actual new iteration has max/average temperature and original conservation report rows",
+    "1000 and every 250 use identical append-only definitions without reset",
+    "Report files flush/append and native index mapping match verified Worker actual counts",
+    "End-state files belong to the same Job/Task/input and actual new count, with independent SHA256",
+    "2700-second total budget includes capture overhead; no added iterations after early PASS"
+  ]
+}
