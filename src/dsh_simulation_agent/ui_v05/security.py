@@ -50,6 +50,7 @@ class LocalAccess:
         self.admin = secrets.token_urlsafe(32)
         self.tickets = {}
         self.ticket_owners = {}
+        self.ticket_preserve = {}
         self.cookie = 'dsh_preview_' + str(port)
         self.device_cookie = self.cookie + '_identity'
         self.active_owners = {}
@@ -63,11 +64,13 @@ class LocalAccess:
             ''')
         (self.workspace / '.local-launch.json').write_text(json.dumps({'port': port, 'admin': self.admin}), encoding='utf-8')
 
-    def issue(self, *, owner=None):
+    def issue(self, *, owner=None, preserve_current=False):
         self.tickets = {k: v for k, v in self.tickets.items() if v > time.time()}
         ticket = secrets.token_urlsafe(32)
         self.tickets[hashlib.sha256(ticket.encode()).hexdigest()] = time.time() + 120
         self.ticket_owners = {k:v for k,v in self.ticket_owners.items() if k in self.tickets}
+        self.ticket_preserve = {k:v for k,v in self.ticket_preserve.items() if k in self.tickets}
+        if preserve_current:self.ticket_preserve[hashlib.sha256(ticket.encode()).hexdigest()]=True
         if owner is not None:
             self.ticket_owners[hashlib.sha256(ticket.encode()).hexdigest()]=owner
         return ticket
@@ -93,6 +96,7 @@ class LocalAccess:
             raise HTTPException(403, 'LOCAL_AUTH_REQUIRED') from None
 
     def authorize(self, request, ticket):
+        preserve_current=self.ticket_preserve.pop(hashlib.sha256(ticket.encode()).hexdigest(),False)
         bound_owner = self.ticket_owners.pop(hashlib.sha256(ticket.encode()).hexdigest(),None)
         expires = self.tickets.pop(hashlib.sha256(ticket.encode()).hexdigest(), 0)
         if expires < time.time():
@@ -103,7 +107,16 @@ class LocalAccess:
             owner = uuid4().hex
         if bound_owner is not None:
             owner=bound_owner
-        token = self.sign(owner)
+        # A second window must not revoke the first window's still-valid cookie
+        # and CSRF. Consume the one-time ticket as before; reuse only an already
+        # authenticated token for the same owner in this process epoch.
+        token = request.cookies.get(self.cookie, '') if preserve_current else ''
+        try:
+            if self.decode(token)['owner']!=owner or not hmac.compare_digest(
+                    self.active_owners.get(owner,''),hashlib.sha256(token.encode()).hexdigest()):
+                token=''
+        except HTTPException:token=''
+        if not token:token = self.sign(owner)
         self.active_owners[owner] = hashlib.sha256(token.encode()).hexdigest()
         response = JSONResponse({'authorized': True, 'expires_in_seconds': self.ttl})
         response.set_cookie(self.cookie, token, httponly=True, samesite='strict',
@@ -161,7 +174,7 @@ class LocalAccess:
                         accepted = any(hmac.compare_digest(bearer, 'Bearer ' + b.token)
                                        for b in list(app.state.bridges.values()))
                     else:
-                        accepted = path in {'/internal/ui-ticket', '/internal/ui-shutdown'} and hmac.compare_digest(bearer, 'Bearer ' + self.admin)
+                        accepted = path in {'/internal/ui-ticket', '/internal/ui-shutdown', '/internal/diagnostic-delegations'} and hmac.compare_digest(bearer, 'Bearer ' + self.admin)
                     if not accepted:
                         raise HTTPException(403, 'INTERNAL_AUTH_REQUIRED')
                     if request.method not in {'GET', 'HEAD'}:

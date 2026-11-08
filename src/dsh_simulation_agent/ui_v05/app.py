@@ -150,6 +150,13 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         if not hmac.compare_digest(request.headers.get('x-ui-human-control', ''), security.csrf(request)):
             raise HTTPException(403, 'HUMAN_CONTROL_REQUIRED')
 
+    from .workspaces import install as install_window_workspaces
+    install_window_workspaces(app,security,control)
+    from .history_archive import install as install_history_archive
+    install_history_archive(app,workspace,security)
+    from .delegations import install as install_delegations
+    install_delegations(app,security,reviews)
+
     def owned(task_id):
         try:
             task = app.state.store.task(task_id)
@@ -203,7 +210,9 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         owner=body.get('owner')
         if owner is not None and not __import__('re').fullmatch('[a-f0-9]{32}',owner):
             raise ValueError('INVALID_OWNER')
-        return {'ticket': security.issue(owner=owner)}
+        new_window=body.get('new_window',False)
+        if type(new_window) is not bool:raise ValueError('INVALID_WINDOW_LAUNCH')
+        return {'ticket': security.issue(owner=owner,preserve_current=new_window)}
 
     @app.post('/internal/ui-shutdown')
     async def shutdown(request: Request):
@@ -309,12 +318,17 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         control(request);task=owned(task_id)
         security.owns(security.owner(request),task_id)
         async with create_lock:
+            authority=app.state.diagnostic_delegations.resolve(request,task_id,stage,body.draft_sha)
             # A replay of a historical accepted request is read-only, even when a
             # new execution card is now current. Never route it to the new plan.
             with reviews.store.db() as db:
                 previous=db.execute('SELECT * FROM ui_reviews WHERE id=?',(body.request_id,)).fetchone()
             if previous:
                 previous=dict(previous)
+                with reviews.store.db() as db:
+                    saved=db.execute('SELECT payload FROM ui_review_authorities WHERE review_id=?',(previous['id'],)).fetchone()
+                if (json.loads(saved[0]) if saved else None)!=authority:raise ValueError('REVIEW_AUTHORITY_CONFLICT')
+                if authority:previous['authority']=authority
                 if (previous['task_id'],previous['stage'],previous['draft_sha'],previous['decision'],previous['feedback'])!=(task_id,stage,body.draft_sha,body.decision,body.feedback):
                     raise ValueError('IDEMPOTENCY_CONFLICT')
                 run=next((r for r in controller.execution.runs.values() if r.get('review_id')==previous['id'] and r['task']==task_id),None) if controller else None
@@ -327,7 +341,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                     controller.execution.versions.ensure_available(task_id)
                 elif body.decision!='accept' or not item.get('review') or item['review']['draft_sha']!=body.draft_sha:
                     raise ValueError('CAMPAIGN_RESERVED_REVIEW_IMMUTABLE')
-            review=reviews.review(task_id,stage,body.draft_sha,body.decision,body.feedback,body.request_id)
+            review=reviews.review(task_id,stage,body.draft_sha,body.decision,body.feedback,body.request_id,authority=authority)
             if stage=='execution' and controller and reviews.current(task_id)['stages']['execution']['draft']['payload']['content'].get('execution_version_id') and body.decision=='revise':
                 # Revision requests do not launch the native solver to compile a review.
                 return {'review':review,'continuation_scheduled':False,'execution_version_revision_required':True}
@@ -339,7 +353,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                 except (ValueError,OSError) as exc:
                     app.state.store.event(task_id,'ui.execution.diagnostic',{'plan':plan,'error':str(exc),'human_review_preserved':True})
                     continue_research(task_id,review['id']+'-diagnostic',
-                        '第三次科研审批已由真实用户在UI通过，但自动提交前技术校验失败：'+str(exc)+
+                        '第三次科研审批已通过（审批主体：'+('Codex，用户明确委托' if authority else '真实用户UI')+'），但自动提交前技术校验失败：'+str(exc)+
                         '。读取当前状态并诊断、正常恢复连接/扫描；不得放宽科学方案、Gate或预算。相同科研内容重新prepare复用审批并自动提交，不得要求第四次批准。')
                     return {'review':review,'automatic_submission':False,'diagnostic':str(exc)}
             action=('审批已通过，继续下一阶段。' if body.decision=='accept' else '用户要求修改当前阶段，修订后重新展示当前阶段，停止等待UI审批。反馈：'+body.feedback)

@@ -1,0 +1,4 @@
+src/dsh_simulation_agent/p3/sandbox.py text eol=lf
+scripts/native_appcontainer_run.py text eol=lf
+plugins/simulation-agent-standard/sandbox.mjs text eol=lf
+plugins/simulation-agent-standard/workspace-policy.mjs text eol=lf

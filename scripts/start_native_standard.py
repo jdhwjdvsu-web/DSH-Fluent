@@ -16,7 +16,9 @@ def main():
     parser.add_argument('--resume-current',action='store_true',help='Reuse this candidate own workspace; never an external or 18811 workspace.')
     parser.add_argument('--open',action='store_true',help='Open the owned authenticated local page after startup.')
     parser.add_argument('--online',action='store_true',help='Explicit real-provider mode; requires a legal API key already configured in this owned process.')
+    parser.add_argument('--isolated',action='store_true',help='Keep runtime pointers inside this workspace; never change primary instance pointers.')
     args=parser.parse_args()
+    if args.isolated and args.port in {18838,18839}:raise SystemExit('PRIMARY_PORTS_PROTECTED')
     if args.port in {18811,18812,18813}:raise SystemExit('EXISTING_18811_18812_18813_ARE_PROTECTED')
     import socket
     with socket.socket() as probe:
@@ -27,8 +29,8 @@ def main():
         if candidate['status']!='BUILDING' or not candidate.get('owner') or candidate['tests']['status']!='PASS':
             raise SystemExit('QUALIFIED_FROZEN_CANDIDATE_REQUIRED')
     if args.online:
-        import hashlib
         assets=json.loads((ROOT.parent/'runtime-assets.json').read_text(encoding='utf-8'))
+        import hashlib
         qualification=json.loads(Path(assets['qualification']).read_text(encoding='utf-8'))
         def qualified_file(path):
             p=Path(path)
@@ -54,11 +56,13 @@ def main():
     ticket=app.state.security.issue()
     receipt={'url':f'http://127.0.0.1:{args.port}/#access={ticket}','workspace':str(workspace),'port':args.port,'pid':os.getpid(),'fixture':not args.online,'profile':'simulation-agent-native-standard-v1'}
     (workspace/'launcher.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
-    pointer=ROOT.parent/'instance.json'
     identity={'workspace':str(workspace),'source':str(ROOT),'code':app.state.route['ui_code_sha256'],'port':args.port,'pid':os.getpid(),'fixture':not args.online}
-    pointer.write_text(json.dumps(identity,indent=2),encoding='utf-8')
-    (ROOT.parent/'instances').mkdir(exist_ok=True)
-    (ROOT.parent/'instances'/(str(args.port)+'.json')).write_text(json.dumps(identity,indent=2),encoding='utf-8')
+    if args.isolated:
+        (workspace/'instance.json').write_text(json.dumps(identity,indent=2),encoding='utf8')
+    else:
+        (ROOT.parent/'instance.json').write_text(json.dumps(identity,indent=2),encoding='utf-8')
+        (ROOT.parent/'instances').mkdir(exist_ok=True)
+        (ROOT.parent/'instances'/(str(args.port)+'.json')).write_text(json.dumps(identity,indent=2),encoding='utf-8')
     server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=args.port,access_log=False,timeout_graceful_shutdown=10))
     app.state.request_shutdown=lambda:setattr(server,'should_exit',True)
     print(json.dumps({'status':'NATIVE_STANDARD_READY','port':args.port,'workspace':str(workspace),'fixture':not args.online}),flush=True)

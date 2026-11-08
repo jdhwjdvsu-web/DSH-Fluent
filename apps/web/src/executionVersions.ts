@@ -5,6 +5,6 @@ export function assertVersion(data:{execution_version?:string|ExecutionVersion|n
 export function versionRuns(runs:any[],version?:ExecutionVersion){return version?runs.filter(run=>run.plan===version.plan_id):runs}
 
 export function resumeTask(params:URLSearchParams,reauthorized:boolean,intent:string|null){
- if(reauthorized&&intent&&(params.has('fresh')||params.has('reauthorize')))return intent;
+ if(reauthorized&&intent&&params.has('reauthorize')&&!params.has('fresh'))return intent;
  return params.has('fresh')?null:params.get('task');
 }

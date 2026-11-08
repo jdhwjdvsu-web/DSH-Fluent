@@ -123,6 +123,7 @@ class Reviews:
             CREATE TABLE IF NOT EXISTS ui_reviews(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,
                 stage TEXT NOT NULL,draft_sha TEXT NOT NULL,dependency_sha TEXT NOT NULL,
                 decision TEXT NOT NULL,feedback TEXT NOT NULL,created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ui_review_authorities(review_id TEXT PRIMARY KEY,payload TEXT NOT NULL);
             ''')
 
     def create(self, route, request_id, model_id, goal):
@@ -177,6 +178,9 @@ class Reviews:
         with self.store.db() as db:
             rows = db.execute('SELECT * FROM ui_drafts WHERE task_id=? ORDER BY version', (task_id,)).fetchall()
             reviews = [dict(r) for r in db.execute('SELECT * FROM ui_reviews WHERE task_id=? ORDER BY rowid', (task_id,))]
+            for review in reviews:
+                authority = db.execute('SELECT payload FROM ui_review_authorities WHERE review_id=?', (review['id'],)).fetchone()
+                if authority: review['authority'] = json.loads(authority[0])
             messages = [dict(r) for r in db.execute('SELECT id,text,status,result FROM messages WHERE task_id=? ORDER BY rowid', (task_id,))]
         stages, dependency = {}, binding['binding_sha256']
         for stage in ('prior', 'mapping', 'execution'):
@@ -218,25 +222,31 @@ class Reviews:
             if name==stage: return state['stages'][name]
         raise ValueError('INVALID_STAGE')
 
-    def review(self, task_id, stage, draft_sha, decision, feedback, request_id):
+    def review(self, task_id, stage, draft_sha, decision, feedback, request_id, authority=None):
         if stage not in ('prior','mapping','execution') or decision not in ('accept','revise'):
             raise ValueError('INVALID_REVIEW')
         state=self.current(task_id); item=state['stages'][stage]
         dependency=self.dependency(state,stage)
         if not item['draft'] or item['draft']['sha']!=draft_sha or item['status']=='STALE':
             raise ValueError('REVIEW_DRAFT_CHANGED_REFRESH_REQUIRED')
-        # Only the browser route calls this method. Agents have no decision tool.
+        # Original review route, with explicit scoped authority when delegated.
         with self.store.db() as db:
             old=db.execute('SELECT * FROM ui_reviews WHERE id=?',(request_id,)).fetchone()
             if old:
                 if (old['task_id'],old['stage'],old['draft_sha'],old['decision'],old['feedback'])!=(task_id,stage,draft_sha,decision,feedback):
                     raise ValueError('IDEMPOTENCY_CONFLICT')
-                return dict(old)
+                saved=db.execute('SELECT payload FROM ui_review_authorities WHERE review_id=?',(request_id,)).fetchone()
+                if (json.loads(saved[0]) if saved else None)!=authority:raise ValueError('REVIEW_AUTHORITY_CONFLICT')
+                return {**dict(old),**({'authority':authority} if authority else {})}
             if item.get('review') and item['review']['decision']==decision:
+                if item['review'].get('authority') != authority: raise ValueError('REVIEW_AUTHORITY_CONFLICT')
                 return item['review']
             row=dict(id=request_id,task_id=task_id,stage=stage,draft_sha=draft_sha,
                      dependency_sha=dependency,decision=decision,feedback=feedback,created_at=now())
             db.execute('INSERT INTO ui_reviews VALUES(?,?,?,?,?,?,?,?)',tuple(row.values()))
+            if authority:
+                db.execute('INSERT INTO ui_review_authorities VALUES(?,?)', (request_id, json.dumps(authority, ensure_ascii=False)))
+                row['authority'] = authority
         self.store.event(task_id,'ui.scientific_review',row)
         return row
 

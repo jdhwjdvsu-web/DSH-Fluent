@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 import time
-import webbrowser
+from uuid import uuid4
 
 import httpx
 import psutil
@@ -139,7 +139,7 @@ def main():
             if not health.get('healthy'):raise RuntimeError('WORKER_NOT_HEALTHY')
             retained=read(WORK/'migration.json') if (WORK/'migration.json').exists() else {}
             ticket=client.post(f'http://127.0.0.1:{PORT}/internal/ui-ticket',
-                headers={'authorization':'Bearer '+private['admin']},json={'owner':retained.get('owner')})
+                headers={'authorization':'Bearer '+private['admin']},json={'new_window':True})
             ticket.raise_for_status()
             client.post(f'http://127.0.0.1:{PORT}/api/ui/authorize',json={'ticket':ticket.json()['ticket']}).raise_for_status()
             bootstrap=client.get(f'http://127.0.0.1:{PORT}/api/ui/bootstrap')
@@ -149,8 +149,9 @@ def main():
             if args.resume_task:
                 import re
                 if not re.fullmatch(r'p1-task-[a-f0-9]{32}',args.resume_task):raise RuntimeError('INVALID_RESUME_TASK')
-                resumed=client.get(f'http://127.0.0.1:{PORT}/api/ui/tasks/'+args.resume_task)
-                resumed.raise_for_status()
+                import sqlite3
+                with sqlite3.connect((WORK/'agent/simulation_agent.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
+                    if not db.execute('SELECT 1 FROM ui_task_owners WHERE task_id=? AND owner_id=?',(args.resume_task,retained.get('owner'))).fetchone():raise RuntimeError('RESUME_TASK_NOT_OWNED')
             live_code=read(WORK/'runtime-identity.json')['code_sha256']
             if bootstrap.json()['route'].get('ui_code_sha256')!=live_code:
                 raise RuntimeError('PRIMARY_LIVE_BUILD_MISMATCH_RELEASE_REQUIRED')
@@ -159,10 +160,17 @@ def main():
                 retained = read(WORK / 'migration.json') if (WORK / 'migration.json').exists() else {}
                 ticket = client.post(f'http://127.0.0.1:{PORT}/internal/ui-ticket',
                                     headers={'authorization': 'Bearer ' + private['admin']},
-                                    json={'owner': retained.get('owner')})
+                                    json={'owner': retained.get('owner'),'new_window':True})
                 ticket.raise_for_status()
                 query=('task='+args.resume_task if args.resume_task else 'reauthorize=1' if args.reauthorize else 'fresh=1')
-                webbrowser.open(f'http://127.0.0.1:{PORT}/?'+query+'#access=' + ticket.json()['ticket'])
+                profile=RUN/'browser-profile-primary'
+                chrome=Path(os.environ.get('PROGRAMFILES','C:/Program Files'))/'Google/Chrome/Application/chrome.exe'
+                if not chrome.is_file():chrome=Path(os.environ['LOCALAPPDATA'])/'Google/Chrome/Application/chrome.exe'
+                if not chrome.is_file():raise RuntimeError('CHROME_REQUIRED_FOR_INDEPENDENT_WINDOWS')
+                subprocess.Popen([str(chrome),'--user-data-dir='+str(profile),'--remote-debugging-port=18840',
+                    '--remote-debugging-address=127.0.0.1','--no-first-run','--no-default-browser-check','--new-window',
+                    f'http://127.0.0.1:{PORT}/?'+query+'&launch='+uuid4().hex+'#access='+ticket.json()['ticket']],
+                    creationflags=subprocess.CREATE_NO_WINDOW)
         print(json.dumps({'url': f'http://127.0.0.1:{PORT}/', 'web_pid': record['web']['pid'],
                           'worker_pid': worker['pid'], 'source': str(ROOT),
                           'solver_started': False, 'model_called': False}))
