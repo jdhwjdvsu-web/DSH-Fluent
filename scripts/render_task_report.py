@@ -29,7 +29,7 @@ def render(value,path):
             text=json.dumps(item,ensure_ascii=False,sort_keys=True) if isinstance(item,(dict,list)) else str(item)
             # Long hashes/paths wrap in the cell instead of spilling out.
             rows.append([paragraph(key,'CellText'),paragraph(text,'CellText')])
-        t=Table(rows,colWidths=[135,375],repeatRows=1,hAlign='LEFT')
+        t=Table(rows,colWidths=[125,370],repeatRows=1,hAlign='LEFT')
         t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#e7eef5')),
             ('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,0),(-1,0),.6,colors.HexColor('#8294a6')),
             ('BOTTOMPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),6)]))
@@ -98,9 +98,33 @@ def render(value,path):
     heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')
     table(flatten(value.get('temperature_results') or {'status':'NOT_AVAILABLE'}))
     table([('temperature_results',[{'job_id':j['job_id'],'reports':(j.get('result') or {}).get('reports',{})} for j in value['monitor']['jobs']] or 'NOT_AVAILABLE')])
-    table(flatten(value['gate']));table(flatten(value['verification']))
+    # Full face arrays remain in the immutable Job artifact. They must not be
+    # expanded into tens of thousands of PDF rows or one unbreakable cell.
+    table(flatten([{k:v for k,v in row.items() if k!='diagnostic_capture'} for row in value['gate']]
+                  if isinstance(value['gate'],list) else value['gate']))
+    table(flatten(value['verification']))
+    for job in value['monitor']['jobs']:
+        capture=(job.get('result') or {}).get('diagnostic_capture')
+        if not capture:continue
+        heading('原生诊断采集 / Native diagnostic capture - '+job['job_id'])
+        table(flatten({k:v for k,v in capture.items() if k not in {'history','field_snapshots'}}))
+        history=capture.get('history') or {}
+        table(flatten({'history':{k:v for k,v in history.items() if k!='records'},'record_count':len(history.get('records',[]))}))
+        body.append(paragraph('出口/壁面/热点仅为分段末端快照。质量按向外面通量为正分向；静焓乘积是辅助指标，未验证等价求解器能量输运，不代表局部对流换热。原始逐面数组保留在 Job 的 result.json 与 capture-manifest.json。'))
+        for snapshot in capture.get('field_snapshots',[]):
+            heading('段末快照 / Segment-end snapshot: added '+str(snapshot.get('actual_added')))
+            fields=snapshot.get('native_fields') or {}
+            table(flatten({k:v for k,v in snapshot.items() if k!='native_fields'}))
+            table(flatten({k:v for k,v in fields.items() if k not in {'outlets','heater_walls','hotspots','units'}}))
+            table(flatten({'units':fields.get('units')}))
+            for outlet in fields.get('outlets',[]):
+                table(flatten({k:v for k,v in outlet.items() if not k.startswith('raw_face_') and k!='postprocessed_face_enthalpy'}))
+            for wall in fields.get('heater_walls',[]):
+                table(flatten({k:v for k,v in wall.items() if k!='face_heat_flux'}))
+            table(flatten({'hotspots':fields.get('hotspots') or {'status':'NOT_AVAILABLE'}}))
     heading('6. 失败诊断与完整性 / Diagnostics and completeness')
-    table((str(i),{k:v for k,v in row.items() if k!='solver_diagnostics'}) for i,row in enumerate(value['diagnostics']))
+    for row in value['diagnostics']:
+        table(flatten({k:v for k,v in row.items() if k not in {'solver_diagnostics','diagnostic_capture'}}))
     for row in value['diagnostics']:
         diagnostics=row.get('solver_diagnostics') or {}
         table((k,v) for k,v in diagnostics.items() if k not in {'residual_rows','dpm_events'})
