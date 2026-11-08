@@ -1,5 +1,5 @@
 import {useMemo,useState} from 'react';
-import {analysisPoints,downsample,pointsForKind,seriesFor,type MonitorPoint} from '../monitor';
+import {analysisPoints,downsample,pointsForKind,seriesFor,withIterationGaps,type MonitorPoint} from '../monitor';
 const colors=['#357c99','#bd7741','#53866b','#8a72a9','#bb6578','#648c9c','#9b913a'];
 const format=(n:number)=>Math.abs(n)<.001||Math.abs(n)>=1e5?n.toExponential(2):Number(n.toPrecision(6)).toString();
 export function ConvergenceChart({points}:{points:MonitorPoint[]}){
@@ -8,7 +8,7 @@ export function ConvergenceChart({points}:{points:MonitorPoint[]}){
  const coordinate=(p:MonitorPoint)=>axis==='added'?p.added_iteration!:p.iteration;
  const metricPoints=useMemo(()=>pointsForKind(analysisPoints(points),kind),[points,kind]);
  const keys=useMemo(()=>[...new Set(metricPoints.flatMap(p=>Object.keys(p[kind]||{})))],[metricPoints,kind]);
- const all=useMemo(()=>keys.map((key,i)=>({key,color:colors[i%colors.length],samples:seriesFor(metricPoints,kind,key,axis),sampled:downsample(seriesFor(metricPoints,kind,key,axis))})),[metricPoints,keys,kind,axis]);
+ const all=useMemo(()=>keys.map((key,i)=>{const samples=withIterationGaps(seriesFor(metricPoints,kind,key,axis));return {key,color:colors[i%colors.length],samples,sampled:downsample(samples)}}),[metricPoints,keys,kind,axis]);
  const visible=all.filter(s=>!hidden.includes(s.key));
  const values=useMemo(()=>all.filter(s=>!hidden.includes(s.key)).flatMap(s=>s.samples.flatMap(p=>p.y===null?[]:[kind==='residuals'?Math.log10(p.y):p.y])),[all,hidden,kind]);
  const [xmin,xmax]=useMemo(()=>metricPoints.reduce(([lo,hi],p)=>[Math.min(lo,coordinate(p)),Math.max(hi,coordinate(p))],[Infinity,-Infinity]),[metricPoints,axis]);
@@ -26,5 +26,5 @@ export function ConvergenceChart({points}:{points:MonitorPoint[]}){
  {nearest&&<line x1={x(coordinate(nearest))} x2={x(coordinate(nearest))} y1={top} y2={height-bottom} stroke="#7a8993" strokeDasharray="4 4"/>}</svg>
  <div className="chart-inspector" aria-live="polite">{nearest?<><strong>新增 {nearest.added_iteration} · 原生 {nearest.iteration}</strong>{visible.map(s=>{const v=kind==='residuals'?nearest.residuals?.[s.key]:nearest.temperatures?.[s.key]?.value;return <span key={s.key}><i style={{background:s.color}}/>{s.key} <b>{v==null?'无采样':format(v)} {kind==='temperatures'?nearest.temperatures?.[s.key]?.unit:''}</b></span>})}<small>{nearest.observed_at?new Date(nearest.observed_at).toLocaleString():'采样时间未提供'} · {nearest.source}</small></>:<span>移动指针查看原生迭代编号对应的数值，也可使用下方滑块。</span>}</div>
  <label className="chart-slider">查看原生迭代编号<input aria-label="查看原生迭代数据" type="range" min="0" max={Math.max(0,metricPoints.length-1)} value={nearest?metricPoints.indexOf(nearest):0} onChange={e=>setHover(metricPoints[Number(e.target.value)]?coordinate(metricPoints[Number(e.target.value)]):null)}/></label></div>}
- <div className="chart-legend">{all.map(s=><button key={s.key} aria-pressed={!hidden.includes(s.key)} onClick={()=>setHidden(old=>old.includes(s.key)?old.filter(k=>k!==s.key):[...old,s.key])}><i style={{background:s.color}}/>{s.key}</button>)}</div><footer className="chart-foot">{metricPoints.length.toLocaleString()} 个真实样本 · 仅本Job新增样本，排除Data起点与未知范围 · 大数据保留极值降采样 · 悬停读取原始值 · 缺测不补值</footer></section>;
+ <div className="chart-legend">{all.map(s=><button key={s.key} aria-pressed={!hidden.includes(s.key)} onClick={()=>setHidden(old=>old.includes(s.key)?old.filter(k=>k!==s.key):[...old,s.key])}><i style={{background:s.color}}/>{s.key}</button>)}</div><footer className="chart-foot">{new Set(metricPoints.map(p=>p.iteration)).size.toLocaleString()} 个已测迭代 · {metricPoints.length.toLocaleString()} 条观测记录 · 仅本Job新增样本，排除Data起点与未知范围 · 大数据保留极值降采样 · 悬停读取原始值 · 缺测不补值</footer></section>;
 }

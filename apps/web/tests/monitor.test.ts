@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {actualIterations,segmentIterations,mergeMonitorCounters,pointsForKind,downsample,mergePoints,seriesFor,type MonitorData,type MonitorPoint} from '../src/monitor.ts';
+import {actualIterations,segmentIterations,mergeMonitorCounters,pointsForKind,downsample,mergePoints,seriesFor,withIterationGaps,type MonitorData,type MonitorPoint} from '../src/monitor.ts';
 const point=(id:number,extra:Partial<MonitorPoint>={}):MonitorPoint=>({id,job_id:'fixture-only',iteration:id,added_iteration:id+1,sample_scope:'current_job',residuals:{energy:id===0?0:1/id},temperatures:{temperature:{value:0,unit:'K'}},gate:null,observed_at:null,elapsed_seconds:null,source:'TEST_ONLY',...extra});
 test('history replay deduplicates immutable sample IDs and preserves source identity',()=>{const result=mergePoints([point(2),point(1)],[point(2),point(3)]);assert.deepEqual(result.map(p=>p.id),[1,2,3]);assert.ok(result.every(p=>p.source==='TEST_ONLY'))});
 test('missing samples and invalid log residuals remain gaps, real zero temperature is retained',()=>{assert.equal(seriesFor([point(0)],'residuals','energy')[0].y,null);assert.equal(seriesFor([point(1)],'temperatures','temperature')[0].y,0);assert.equal(seriesFor([point(1)],'temperatures','missing')[0].y,null)});
@@ -39,4 +39,29 @@ test('scientific series default to added work and exclude loaded or unknown samp
  const points=[point(1,{iteration:2500,added_iteration:0,sample_scope:'loaded_data'}),point(2,{iteration:2501,added_iteration:1}),point(3,{iteration:3500,added_iteration:1000}),point(4,{iteration:9999,added_iteration:null,sample_scope:'unknown'})];
  assert.deepEqual(seriesFor(points,'residuals','energy').map(p=>p.x),[1,1000]);
  assert.deepEqual(seriesFor(points,'residuals','energy','native').map(p=>p.x),[2501,3500]);
+});
+
+test('late full history follows iteration order and deduplicates overlapping Gate observations without changing cursors',()=>{
+ const observed=(id:number,n:number)=>point(id,{iteration:2500+n,added_iteration:n,temperatures:{T:{value:327+n*.001,unit:'K'}},residuals:{}});
+ const window=Array.from({length:201},(_,i)=>observed(i+1,800+i));
+ const complete=Array.from({length:1500},(_,i)=>observed(1000+i,i+1));
+ const ledger=mergePoints(window,complete),ids=ledger.map(p=>p.id);
+ for(const axis of ['added','native'] as const){const series=seriesFor(ledger,'temperatures','T',axis);
+  assert.equal(series.length,1500);assert.deepEqual(series.map(p=>p.x),Array.from({length:1500},(_,i)=>i+1+(axis==='native'?2500:0)));
+  assert.ok(series.every(p=>p.y===327+p.point.added_iteration!*.001));
+ }
+ assert.deepEqual(ledger.map(p=>p.id),ids);assert.equal(ledger.length,1701);
+});
+test('conflicting duplicate values remain a gap while complementary metrics retain their real measurement',()=>{
+ const a=point(1,{iteration:2501,added_iteration:1,temperatures:{T:{value:328,unit:'K'}}});
+ const absent=point(2,{iteration:2501,added_iteration:1,temperatures:{}});
+ assert.equal(seriesFor([a,absent],'temperatures','T')[0].y,328);
+ const conflict=point(3,{iteration:2501,added_iteration:1,temperatures:{T:{value:329,unit:'K'}}});
+ assert.equal(seriesFor([a,conflict,a],'temperatures','T')[0].y,null);
+});
+test('missing iteration ranges remain disconnected before extrema downsampling',()=>{
+ const a=point(1,{iteration:2501,added_iteration:1}),b=point(2,{iteration:2503,added_iteration:3});
+ const result=withIterationGaps(seriesFor([b,a],'temperatures','temperature'));
+ assert.deepEqual(result.map(p=>[p.x,p.y]),[[1,0],[3,null],[3,0]]);
+ assert.equal(a.temperatures.temperature.value,0);assert.equal(b.temperatures.temperature.value,0);
 });

@@ -24,8 +24,28 @@ export function downsample(samples:Sample[],limit=700):Sample[]{
 }
 export function analysisPoints(points:MonitorPoint[]){return points.filter(p=>p.sample_scope==='current_job'&&typeof p.added_iteration==='number'&&p.added_iteration>0)}
 export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',key:string,axis:'added'|'native'='added'):Sample[]{
- return analysisPoints(points).map(point=>{const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;
-  return {x:axis==='added'?point.added_iteration!:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};});
+ const byIteration=new Map<string,{sample:Sample;conflict:boolean}>();
+ for(const point of analysisPoints(points)){
+  const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;
+  const sample:Sample={x:axis==='added'?point.added_iteration!:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};
+  const identity=JSON.stringify([point.job_id,point.iteration,point.added_iteration]),old=byIteration.get(identity);
+  if(!old){byIteration.set(identity,{sample,conflict:false});continue}
+  if(old.conflict)continue;
+  if(old.sample.y!==null&&sample.y!==null&&Math.abs(old.sample.y-sample.y)>1e-12*Math.max(1,Math.abs(old.sample.y),Math.abs(sample.y))){
+   byIteration.set(identity,{sample:{...sample,y:null},conflict:true});
+  }else if(sample.y!==null&&(old.sample.y===null||point.id>old.sample.point.id))byIteration.set(identity,{sample,conflict:false});
+ }
+ // Cursor order remains immutable in mergePoints; scientific display order is
+ // the measured iteration. Late complete-file backfill must never draw a
+ // diagonal from a completed Gate window back to the start of the Job.
+ return [...byIteration.values()].map(v=>v.sample).sort((a,b)=>a.x-b.x||a.point.job_id.localeCompare(b.point.job_id)||a.point.id-b.point.id);
+}
+export function withIterationGaps(samples:Sample[]):Sample[]{
+ const result:Sample[]=[];
+ for(const sample of samples){const previous=result.at(-1);
+  if(previous&&previous.y!==null&&sample.y!==null&&(previous.point.job_id!==sample.point.job_id||sample.x-previous.x>1))result.push({...sample,y:null});
+  result.push(sample);
+ }return result;
 }
 
 export type IterationCounters={iterations?:number|null;iterations_added?:number|null;native_iteration_start?:number|null;native_iteration_latest?:number|null;segment_index?:number|null;segment_iterations_completed?:number|null;segment_iterations_requested?:number|null;counter_source?:string;counter_status?:string};
