@@ -3,6 +3,8 @@ import json
 import re
 import subprocess
 import sys
+import ast
+import math
 from pathlib import Path
 
 
@@ -30,3 +32,29 @@ def test_native_arrays_stay_in_artifacts_not_unbreakable_pdf_cells(tmp_path):
     pdf=output.read_bytes();assert pdf.startswith(b'%PDF-') and len(pdf)<200000
     pages=len(re.findall(rb'/Type\s*/Page\b',pdf));assert 1<=pages<=12,pages
     assert len(report['gate'][0]['diagnostic_capture']['field_snapshots'][0]['native_fields']['outlets'][0]['raw_face_mass'])==10000
+
+
+def plot_projection():
+    # Execute this pure projection without importing optional ReportLab packages.
+    path=Path(__file__).resolve().parents[1]/'scripts/render_task_report.py'
+    function=next(n for n in ast.parse(path.read_text(encoding='utf8')).body if isinstance(n,ast.FunctionDef) and n.name=='measured_series')
+    scope={'math':math};exec(compile(ast.Module(body=[function],type_ignores=[]),str(path),'exec'),scope)
+    return scope['measured_series']
+
+
+def test_pdf_plots_late_windows_and_complete_history_without_diagonals():
+    series=plot_projection()
+    def point(n):return {'job_id':'OFFLINE_JOB','added_iteration':n,'sample_scope':'current_job','temperatures':{'T':{'value':327+n*.001}}}
+    rows=[point(n) for n in range(800,1001)]+[point(n) for n in range(1,1501)]
+    result=series(rows,'temperatures')['T'];assert len(result)==1
+    assert [p[0] for p in result[0]]==list(range(1,1501))
+    assert len(rows)==1701
+    assert series([point(1),point(3)],'temperatures')['T']==[[(1,327.001)],[(3,327.003)]]
+
+
+def test_pdf_rejects_cross_job_history_and_does_not_average_conflicts():
+    import pytest
+    series=plot_projection()
+    point=lambda job,value:{'job_id':job,'added_iteration':1,'sample_scope':'current_job','temperatures':{'T':{'value':value}}}
+    with pytest.raises(ValueError,match='MIXED_JOB'):series([point('a',327),point('b',327)],'temperatures')
+    assert series([point('a',327),point('a',328),point('a',327)],'temperatures')=={}

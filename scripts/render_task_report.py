@@ -14,6 +14,38 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from reportlab.graphics.shapes import Drawing, Line, String, PolyLine
 
 
+def measured_series(samples,field,log=False):
+    """Plot measured iterations, never cursor arrival order or mixed Jobs."""
+    if len({s['job_id'] for s in samples if s.get('job_id')})>1:
+        raise ValueError('MIXED_JOB_CHART_REJECTED')
+    grouped={}
+    for sample in samples:
+        x=sample.get('added_iteration')
+        if type(x) is not int or x<=0 or sample.get('sample_scope')!='current_job':continue
+        for name,value in sample.get(field,{}).items():
+            y=value.get('value') if isinstance(value,dict) else value
+            y=y if type(y) in (float,int) and math.isfinite(y) and (not log or y>0) else None
+            rows=grouped.setdefault(name,{})
+            if x not in rows:rows[x]=(y,False)
+            elif not rows[x][1] and y is not None:
+                old=rows[x][0]
+                rows[x]=(None,True) if old is not None and not math.isclose(old,y,rel_tol=1e-12,abs_tol=1e-12) else (y,False)
+    series={}
+    for name,rows in grouped.items():
+        segments=[];segment=[];previous=None
+        for x,(y,conflict) in sorted(rows.items()):
+            if y is None or conflict:
+                if segment:segments.append(segment)
+                segment=[];previous=None;continue
+            if previous is not None and x-previous>1:
+                if segment:segments.append(segment)
+                segment=[]
+            segment.append((x,math.log10(y) if log else y));previous=x
+        if segment:segments.append(segment)
+        if segments:series[name]=segments
+    return series
+
+
 def render(value,path):
     pdfmetrics.registerFont(UnicodeCIDFont('STSong-Light'))
     styles=getSampleStyleSheet()
@@ -59,16 +91,9 @@ def render(value,path):
     points=[p for p in value['monitor']['points'] if p.get('sample_scope')=='current_job' and (p.get('added_iteration') or 0)>0]
     if not points:body.append(paragraph('NOT_AVAILABLE - 当前任务尚无真实迭代样本。'))
     def chart(samples,title,field,log=False):
-        series={}
-        for sample in samples:
-            x=sample.get('added_iteration')
-            if x is None:continue
-            for name,v in sample.get(field,{}).items():
-                y=v.get('value') if isinstance(v,dict) else v
-                if not isinstance(y,(float,int)) or not math.isfinite(y) or (log and y<=0):continue
-                series.setdefault(name,[]).append((x,math.log10(y) if log else y))
+        series=measured_series(samples,field,log)
         if not series:return
-        all_values=[p for rows in series.values() for p in rows]
+        all_values=[p for segments in series.values() for rows in segments for p in rows]
         xmin=min(p[0] for p in all_values);xmax=max(p[0] for p in all_values)
         ymin=min(p[1] for p in all_values);ymax=max(p[1] for p in all_values)
         d=Drawing(510,250);left,bottom,w,h=58,45,425,160
@@ -79,11 +104,12 @@ def render(value,path):
             d.add(String(2,bottom+h*i/4,('%.2g'%(10**y)) if log else ('%.6g'%y),fontSize=7))
         d.add(String(left,bottom-14,str(xmin),fontSize=8));d.add(String(left+w-20,bottom-14,str(xmax),fontSize=8))
         palette=[colors.HexColor(c) for c in ['#126ab3','#dc6135','#279568','#925baa','#a18425','#b54a73','#4c8c9b']]
-        for i,(name,rows) in enumerate(series.items()):
-            coords=[]
-            for x,y in rows:coords.extend([left+(x-xmin)/max(xmax-xmin,1)*w,bottom+(y-ymin)/max(ymax-ymin,1e-12)*h])
-            if len(coords)>2:d.add(PolyLine(coords,strokeColor=palette[i%len(palette)],strokeWidth=.7))
-            else:d.add(Line(coords[0]-1,coords[1],coords[0]+1,coords[1],strokeColor=palette[i%len(palette)]))
+        for i,(name,segments) in enumerate(series.items()):
+            for rows in segments:
+                coords=[]
+                for x,y in rows:coords.extend([left+(x-xmin)/max(xmax-xmin,1)*w,bottom+(y-ymin)/max(ymax-ymin,1e-12)*h])
+                if len(coords)>2:d.add(PolyLine(coords,strokeColor=palette[i%len(palette)],strokeWidth=.7))
+                else:d.add(Line(coords[0]-1,coords[1],coords[0]+1,coords[1],strokeColor=palette[i%len(palette)]))
             d.add(String(left+(i%3)*145,18-(i//3)*9,name[:30],fontName='STSong-Light',fontSize=6,fillColor=palette[i%len(palette)]))
         body.append(d)
     for job in value['monitor']['jobs']:
