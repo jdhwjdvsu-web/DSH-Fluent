@@ -15,6 +15,7 @@ POLICY = {'kind': '100w_fixed_grid.v1', 'solver_changes': CHANGE,
 REFINEMENT_ANGLES = ANGLES + ((-45,0),(0,-45),(0,45),(45,0),
                               (0,22.5),(22.5,0),(22.5,22.5),(22.5,45),(45,22.5))
 REFINEMENT_SECONDS = 21600
+CONTINUATION_SECONDS = 20000
 REFINEMENT_POLICY = {**POLICY,'kind':'100w_fixed_grid_refinement.v1',
     'wall_budget_seconds':REFINEMENT_SECONDS,
     'reserve_seconds_per_remaining_job':2000,
@@ -24,6 +25,10 @@ REFINEMENT_POLICY = {**POLICY,'kind':'100w_fixed_grid_refinement.v1',
 
 def is_refinement(grid):
     return bool(grid and grid.get('kind') == REFINEMENT_POLICY['kind'])
+
+
+def reuse_count(grid):
+    return len(ANGLES)+int(bool(grid.get('continuation'))) if is_refinement(grid) else 0
 
 
 def request(plan):
@@ -36,6 +41,16 @@ def request(plan):
     policy = bindings[KEY]
     refined = is_refinement(policy)
     base = REFINEMENT_POLICY if refined else POLICY
+    continuation = policy.get('continuation') if refined else None
+    if continuation:
+        if (not isinstance(continuation,dict)
+                or set(continuation)!={'execution_id','compiled_sha256','completed_job_id','completed_result_sha256','blocked_job_id'}
+                or not all(isinstance(v,str) for v in continuation.values())
+                or not re.fullmatch(r'execution-[a-f0-9]{32}',continuation['execution_id'])
+                or any(not re.fullmatch(r'job-[a-f0-9]{20}',continuation[k]) for k in ('completed_job_id','blocked_job_id'))
+                or any(not re.fullmatch(r'[a-f0-9]{64}',continuation[k]) for k in ('compiled_sha256','completed_result_sha256'))):
+            raise ValueError('INVALID_REFINEMENT_CONTINUATION_RECEIPT')
+        base=base|{'continuation':continuation,'wall_budget_seconds':CONTINUATION_SECONDS}
     hashes = policy.get('reuse_job_results',{})
     if refined and (not isinstance(hashes,dict) or len(hashes)!=6 or any(not re.fullmatch(r'job-[a-f0-9]{20}',k)
             or not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for k,v in hashes.items())):
@@ -46,8 +61,8 @@ def request(plan):
             or any(b.get('kind') != 'inlet_direction_angle_xy' for key, b in bindings.items() if key != KEY)
             or plan.get('mode') != 'fixed_points' or plan.get('verify_best') is not True
             or plan.get('seconds') != 14400
-            or proposal['termination']['max_trials'] != (len(angles)-len(ANGLES) if refined else len(angles))
-            or proposal['termination']['max_wall_time_seconds'] != (REFINEMENT_SECONDS if refined else plan['seconds'])):
+            or proposal['termination']['max_trials'] != len(angles)-reuse_count(policy)
+            or proposal['termination']['max_wall_time_seconds'] != (base['wall_budget_seconds'] if refined else plan['seconds'])):
         raise ValueError('EXACT_100W_FIXED_GRID_CONTRACT_REQUIRED')
     expected = [dict(zip((variables[n] for n in names), point)) for point in angles]
     if plan.get('points') != expected:

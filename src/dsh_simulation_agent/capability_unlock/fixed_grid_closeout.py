@@ -98,6 +98,10 @@ def project(run, record, campaign):
     grid = spec['execution_contract']['fixed_grid']
     refined = is_refinement(grid)
     def archived(provenance):
+        continuation=grid.get('continuation') or {}
+        if (refined and provenance and continuation and provenance.get('execution_id')==continuation['execution_id']
+                and provenance.get('job_id')==continuation['completed_job_id']):
+            return provenance.get('result_sha256')==continuation['completed_result_sha256']
         return bool(refined and provenance and provenance.get('execution_id')==grid['reuse_execution_id']
                     and provenance.get('job_id') in grid['reuse_job_results']
                     and provenance.get('result_sha256')==grid['reuse_job_results'][provenance['job_id']])

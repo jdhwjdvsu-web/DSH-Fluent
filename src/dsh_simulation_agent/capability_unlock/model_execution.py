@@ -335,7 +335,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     checked=None
     if plan.mode=='fixed_points':
         points=plan.points or [{v.id:v.initial_value for v in intent.variables}]
-        reused=len(fixed_grid.ANGLES) if fixed_grid.is_refinement(grid) else 0
+        reused=fixed_grid.reuse_count(grid)
         if len(points)-reused!=intent.termination.max_trials:raise ValueError('POINT_COUNT_MUST_MATCH_PLAN_TRIAL_BUDGET')
         checked=broker.checked_points(experiment,points,diagnostic=diagnostic)
         if reused:

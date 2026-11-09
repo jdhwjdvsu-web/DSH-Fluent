@@ -568,7 +568,7 @@ class ExecutionBroker:
         grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
         refined=fixed_grid.is_refinement(grid)
         if (type(seconds) is not int or not 1<=seconds<=(fixed_grid.REFINEMENT_SECONDS if refined else 14400)
-                or refined and seconds!=fixed_grid.REFINEMENT_SECONDS):
+                or refined and seconds!=grid['wall_budget_seconds']):
             raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
         if seconds<experiment.resolved_task.task.termination.max_wall_time_seconds:
             raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL')
