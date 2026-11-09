@@ -102,10 +102,12 @@ def has_save_ack(stdout):
     return False
 
 
-def read_report(path,*,native_start,actual_added,names):
+def read_report(path,*,native_start,actual_added,names,live=False):
     """Parse documented Report File numeric rows. Headers and gaps stay explicit."""
-    rows={};header=None
-    for line in Path(path).read_text(encoding='utf8').splitlines():
+    data=Path(path).read_bytes()
+    if live and not data.endswith(b'\n'):data=data.rpartition(b'\n')[0]
+    rows={};header=None;first=None
+    for line in data.decode('utf8').splitlines():
         labels=re.findall(r'"([^\"]+)"',line)
         if labels and labels[0].lower() in {'iteration','timestep'}:header=labels[1:]
         words=line.split()
@@ -114,12 +116,15 @@ def read_report(path,*,native_start,actual_added,names):
         if len(words)!=len(names)+1:raise ValueError('INCOMPLETE_NATIVE_ROW')
         n=int(words[0]);values=list(map(float,words[1:]))
         if not all(math.isfinite(v) for v in values):raise ValueError('NONFINITE_NATIVE_ROW')
+        if first is None:first=n
         if not native_start<n<=native_start+actual_added:continue
         row={'native_iteration':n,'added_iteration':n-native_start,'reports':dict(zip(names,values))}
         if n in rows and rows[n]!=row:raise ValueError('CONFLICTING_NATIVE_ROW')
         rows[n]=row
+    if live and (first!=native_start or sorted(rows)!=list(range(native_start+1,native_start+len(rows)+1))):
+        raise ValueError('UNVERIFIED_LIVE_REPORT_SEQUENCE')
     return {'records':[rows[n] for n in sorted(rows)],'complete':len(rows)==actual_added,
-            'missing_count':actual_added-len(rows),'source_sha256':hashlib.sha256(Path(path).read_bytes()).hexdigest()}
+            'missing_count':actual_added-len(rows),'source_sha256':hashlib.sha256(data).hexdigest()}
 
 
 def archive(directory,*,native_start,actual_added,names,required_metrics,provenance=None,snapshots=None,qualified_metrics=()):

@@ -5,6 +5,7 @@ Scientific presets are data, matched to immutable input identities.
 """
 from .sessions import native_for
 from .diagnostic_workflow import request as diagnostic_request, reference_solver, KEY as DIAGNOSTIC_KEY
+from . import fixed_grid
 import json
 import math
 import time
@@ -154,6 +155,8 @@ def current_snapshot(controller, task, session, identifier):
 
 def mapping_contract(value):
     proposal=value['proposal'];diagnostic=diagnostic_request(value['bindings'])
+    if fixed_grid.request(value):
+        return {'fixed_grid_plan': PlanObject.model_validate(value).model_dump(mode='json')}
     return {'variables':proposal['variables'],'objective':proposal['objective'],'bindings':value['bindings'],
             **({'diagnostic':diagnostic,'points':value.get('points'),'solver_requirements':proposal.get('solver_requirements')} if diagnostic else {})}
 
@@ -180,7 +183,7 @@ def verify_mapping(controller, task, session, snapshot_id, plan_object):
 def resolve_mapping(intent, bindings, profile):
     reg=registry(profile)
     diagnostic_request(bindings)
-    bindings={k:v for k,v in bindings.items() if k!=DIAGNOSTIC_KEY}
+    bindings={k:v for k,v in bindings.items() if k not in {DIAGNOSTIC_KEY,fixed_grid.KEY}}
     if set(bindings)!=set(v.id for v in intent.variables):raise ValueError('EXACT_VARIABLE_BINDINGS_REQUIRED')
     variables=[];mappings=[];selected=set()
     for v in intent.variables:
@@ -225,6 +228,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     broker.controller.app.state.reviews.require(task,'mapping')
     plan=PlanObject.model_validate(plan_object);c=broker.controller
     diagnostic=diagnostic_request(plan.bindings)
+    grid=fixed_grid.request(plan.model_dump())
     if diagnostic and (plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
         raise ValueError('DIAGNOSTIC_REQUIRES_SINGLE_FIXED_TARGET_WITHOUT_OPTIMIZATION')
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
@@ -241,11 +245,11 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
         raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
     resolved,reg=resolve_mapping(intent,plan.bindings,profile)
     resources=c.resources(task);preset=preset_for(c.root,resources)
-    if diagnostic and diagnostic['solver_changes'] and not preset:raise ValueError('QUALIFIED_NUMERICAL_REFERENCE_REQUIRED')
+    if (grid or diagnostic and diagnostic['solver_changes']) and not preset:raise ValueError('QUALIFIED_NUMERICAL_REFERENCE_REQUIRED')
     # A matched scientific reference preserves its validated solver/Gate contract.
     if preset:
         expected=preset['spec']['solver'];actual=intent.solver_requirements.model_dump(mode='json')
-        if diagnostic:expected=reference_solver(expected,actual,diagnostic)
+        if diagnostic or grid:expected=reference_solver(expected,actual,diagnostic or grid)
         validate_preset_solver(expected,actual)
         numerical=preset['spec']['optimization']
         if (actual['mass_balance_required']!=numerical['enable_legacy_mass_balance']
@@ -256,6 +260,23 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
             old={**old,'pseudo_courant':0.5}
         if old and (not guard or guard!={**old,'data_file':'paired-case-data'}):
             raise ValueError('SCIENTIFIC_PRESET_THERMAL_GATE_CHANGED')
+        if grid:
+            fixed_grid.require_identity(preset['spec']['connection']['baseline_sha256'],guard['data_sha256'])
+            objective=intent.objective
+            if (actual.get('iteration_extension_policy')!=expected.get('iteration_extension_policy')
+                    or actual['iterations']!=expected['iterations']
+                    or objective.metric_key!='volume-solid-heater-temperature-max-0cd0ed0c53'
+                    or (objective.direction,objective.aggregation,objective.location,objective.unit)!=('minimize','volume-max','solid_heater','K')
+                    or intent.constraints or plan.temperature_history_scope!='window'
+                    or any(v.initial_value!=0 or v.minimum!=-45 or v.maximum!=45 for v in intent.variables)):
+                raise ValueError('FIXED_GRID_SCIENTIFIC_CONTRACT_CHANGED')
+            fields=type(intent.solver_requirements).model_fields
+            if any(actual[key]!=field.default for key,field in fields.items() if key.startswith('verification_')):
+                raise ValueError('FIXED_GRID_VERIFICATION_TOLERANCE_CHANGED')
+    capture_request=diagnostic['capture'] if diagnostic else None
+    if grid:
+        report_names=[*guard['temperature_reports'],guard['heat_net_report'],guard['mass_in_report'],guard['mass_out_report']]
+        capture_request={'reports':report_names,'required_metrics':report_names}
     evaluations=intent.termination.max_trials+int(plan.verify_best)
     template={'connection':{'job_endpoint':broker._worker_endpoint(),
         'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
@@ -286,13 +307,14 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
             spec=ExperimentSpec.from_dict(raw)
         return replace(spec,connection=replace(spec.connection,reuse_existing_session=True),
             execution_contract={**spec.execution_contract,**({'temperature_history_scope':'full','temperature_sampling':{'before_window_interval':5,'gate_window_interval':1,'interpolation':False}} if plan.temperature_history_scope=='full' else {}),'execution_context_mode':'FRESH_CONTROLLED',
-                **({'diagnostic_request':diagnostic,'diagnostic_task_id':task} if diagnostic else {}),
-                **({'diagnostic_capture':diagnostic['capture']} if diagnostic and diagnostic['capture'] else {}),
+                **({'diagnostic_request':diagnostic or {'solver_changes':grid['solver_changes']},'diagnostic_task_id':task} if diagnostic or grid else {}),
+                **({'diagnostic_capture':capture_request} if capture_request else {}),
+                **({'fixed_grid':grid} if grid else {}),
                 'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
-    if diagnostic:
+    if diagnostic or grid:
         from dsh_fluent.diagnostic_capture import validate_contract,resolve_profile
-        capture, capture_path=resolve_profile(c.root,diagnostic['capture'],experiment.native_spec)
+        capture, capture_path=resolve_profile(c.root,capture_request,experiment.native_spec)
         if capture:
             def with_capture(spec):return replace(spec,execution_contract={**spec.execution_contract,'diagnostic_capture':capture})
             experiment=replace(experiment,native_spec=with_capture(experiment.native_spec),semantic_spec=with_capture(experiment.semantic_spec))

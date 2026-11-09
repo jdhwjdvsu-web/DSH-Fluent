@@ -121,9 +121,14 @@ def render(value,path):
     for diagnostic in value.get('diagnostic_experiments',[]):
         heading('单点诊断 / Single-point diagnostic - not an optimum')
         table((key,diagnostic.get(key)) for key in ('experiment_mode','diagnostic_status','native_initial','approved_target','native_readback','numerical_readback','gate'))
+    for grid in value.get('fixed_grid_experiments',[]):
+        heading('Courant 0.5 五点比较 / Fixed grid comparison')
+        table((p['name'],{k:p.get(k) for k in ('parameters','qualification','objective_value','elapsed_seconds')})
+              for p in grid['points'])
+        table((key,grid.get(key)) for key in ('best_status','best_params','best_value','verification'))
     heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')
     table(flatten(value.get('temperature_results') or {'status':'NOT_AVAILABLE'}))
-    table([('temperature_results',[{'job_id':j['job_id'],'reports':(j.get('result') or {}).get('reports',{})} for j in value['monitor']['jobs']] or 'NOT_AVAILABLE')])
+    table((j['job_id'],(j.get('result') or {}).get('reports',{})) for j in value['monitor']['jobs'])
     # Full face arrays remain in the immutable Job artifact. They must not be
     # expanded into tens of thousands of PDF rows or one unbreakable cell.
     table(flatten([{k:v for k,v in row.items() if k!='diagnostic_capture'} for row in value['gate']]
@@ -136,7 +141,8 @@ def render(value,path):
         table(flatten({k:v for k,v in capture.items() if k not in {'history','field_snapshots'}}))
         history=capture.get('history') or {}
         table(flatten({'history':{k:v for k,v in history.items() if k!='records'},'record_count':len(history.get('records',[]))}))
-        body.append(paragraph('出口/壁面/热点仅为分段末端快照。质量按向外面通量为正分向；静焓乘积是辅助指标，未验证等价求解器能量输运，不代表局部对流换热。原始逐面数组保留在 Job 的 result.json 与 capture-manifest.json。'))
+        if capture.get('field_snapshots'):
+            body.append(paragraph('出口、壁面与热点数据采用分段末端快照。分向以向外面通量为正。静焓乘积仅用于辅助诊断，其与求解器能量输运的等价性尚未验证。原始逐面数组见 Job 的 result.json 与 capture-manifest.json。'))
         for snapshot in capture.get('field_snapshots',[]):
             heading('段末快照 / Segment-end snapshot: added '+str(snapshot.get('actual_added')))
             fields=snapshot.get('native_fields') or {}

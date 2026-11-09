@@ -1,6 +1,7 @@
 """Read-only task projections over native events and existing Worker evidence."""
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 
 from ..store import now
@@ -85,8 +86,27 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                     doc=json.loads(path.read_text(encoding='utf-8'))
                     job.update({k:doc.get(k) for k in ('created_at','updated_at','started_at','finished_at','error')})
             capture=(result.get('diagnostic_capture') or {}).get('history',{})
-            temp_names=(doc.get('job_spec',{}).get('experiment_spec',{}).get('solver',{}).get('thermal_guard') or {}).get('temperature_reports',[])
-            recorded_temperatures=[{'iteration':r['native_iteration'],'temperatures':{k:{'value':v,'unit':'K'} for k,v in r['reports'].items() if k in temp_names},'source':'worker/result.json:diagnostic_capture'} for r in capture.get('records',[])]+recorded_temperatures
+            spec=doc.get('job_spec',{}).get('experiment_spec',{})
+            grid=(spec.get('execution_contract') or {}).get('fixed_grid')
+            temp_names=(spec.get('solver',{}).get('thermal_guard') or {}).get('temperature_reports',[])
+            if grid:
+                job['plan_id']=run['plan']
+                job['remaining_budget_seconds']=run.get('remaining_budget_seconds')
+                directions=job.get('parameters') or {}
+                try:
+                    job['inlet_angles_deg']=[round(math.degrees(math.atan2(
+                        next(v for k,v in directions.items() if k.startswith('ambient_inlet_'+side+'_flow_direction_y_')),
+                        next(v for k,v in directions.items() if k.startswith('ambient_inlet_'+side+'_flow_direction_x_')))),7)
+                        for side in ('plus','minus')]
+                except (StopIteration,TypeError,ValueError):pass
+                guard=result.get('thermal_guard') or {}
+                checks=sorted((folder/'iteration_checks').glob('*.json'))
+                if not guard and len(checks)==1:
+                    try:
+                        sealed=json.loads(checks[0].read_text(encoding='utf8'))
+                        if sealed:guard=sealed[-1]['thermal_guard']
+                    except (OSError,KeyError,ValueError):pass
+                job['thermal_guard']=guard
             def add(key,iteration,residuals=None,temperatures=None,source=None,observed_at=None):
                 samples.append((jid+':'+key,dict(job_id=jid,trial_id=job.get('trial_id'),iteration=iteration,
                     residuals=residuals or {},temperatures=temperatures or {},gate=job.get('gate'),
@@ -124,8 +144,22 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                                         'temperatures':normalize_computed_reports(sample,names),'source':'worker/solver_stdout:thermal_history_raw'})
                         except (ValueError,KeyError,TypeError):pass
                     rows=[]
-            from .iteration_counts import iteration_counts
-            job.update(iteration_counts(result,doc.get('job_spec',{}).get('experiment_spec',{}),counter_logs))
+            from .iteration_counts import iteration_counts,live_grid_progress
+            counts=iteration_counts(result,spec,counter_logs)
+            records=capture.get('records',[])
+            source='worker/result.json:diagnostic_capture'
+            if grid and job.get('worker_state')=='RUNNING' and not result:
+                records=live_grid_progress(counts,folder,spec)
+                source='worker/native_report_file:contiguous_iterations'
+            native_temperatures=[{'iteration':r['native_iteration'],
+                'temperatures':{k:{'value':v,'unit':'K'} for k,v in r['reports'].items() if k in temp_names},
+                'source':source} for r in records]
+            if grid:
+                raw_temperatures=[]
+                recorded_temperatures=native_temperatures
+            else:
+                recorded_temperatures=native_temperatures+recorded_temperatures
+            job.update(counts)
             for i,row in enumerate(rows):add('result-residual:'+str(i),row['iteration'],row['values'],source='worker/result.json')
             # Result metadata may supply the final window as well. Prefer its
             # values without duplicating the same measured native iteration.
@@ -133,8 +167,10 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                                for i,r in enumerate(raw_temperatures+recorded_temperatures)}.values())
             temperatures.sort(key=lambda r:(r.get('iteration') is None,r.get('iteration') or 0))
             temperature_source='worker/result.json:temperature_history' if recorded_temperatures else 'worker/solver_stdout:thermal_history_raw'
-            for i,row in enumerate(temperatures):add('temperature:'+str(i),row.get('iteration'),temperatures=row.get('temperatures'),source=row.get('source',temperature_source))
-            if not temperatures:
+            for i,row in enumerate(temperatures):
+                key='temperature:iteration:'+str(row['iteration']) if grid else 'temperature:'+str(i)
+                add(key,row.get('iteration'),temperatures=row.get('temperatures'),source=row.get('source',temperature_source))
+            if not temperatures and not grid:
                 values={k:v for k,v in result.get('reports',{}).items() if isinstance(v,dict) and v.get('unit') in {'K','degC','C'}}
                 if values:add('temperature-final',result.get('iterations_actual',result.get('iterations')),temperatures=values,source='worker/result.json:reports')
     with store.db() as db:

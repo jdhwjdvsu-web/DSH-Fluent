@@ -1,0 +1,108 @@
+"""Offline coverage of the approved grid, continuation, and shared budget."""
+
+import asyncio
+import time
+
+import pytest
+
+from dsh_simulation_agent.capability_unlock import fixed_grid
+from dsh_simulation_agent.ui_v05.iteration_counts import live_grid_progress, scope_samples
+from offline_scientific_reviews import fixture_reviews
+from test_universal_execution import thermal
+
+
+def grid_plan(thermal, monkeypatch):
+    broker, snapshot, plan, original, _ = thermal
+    monkeypatch.setattr(fixed_grid, 'require_identity', lambda case, data: None)
+    proposal = plan['proposal']
+    for variable in proposal['variables']:
+        variable.update(minimum=-45, maximum=45)
+    proposal['termination'].update(max_trials=5, max_wall_time_seconds=14400)
+    proposal['solver_requirements']['thermal_guard']['pseudo_courant'] = 0.5
+    plan.update(points=[dict(zip(('theta_plus', 'theta_minus'), pair)) for pair in fixed_grid.ANGLES],
+                seconds=14400)
+    plan['bindings'][fixed_grid.KEY] = fixed_grid.POLICY
+    fixture_reviews(broker.controller, 'task', 'session', plan)
+    return broker, snapshot, plan, original
+
+
+@pytest.mark.parametrize('failure,expected,solves', [
+    ('candidate_temperature', 'BEST_VERIFIED', 6),
+    ('baseline_temperature', 'NO_QUALIFIED_RESULT', 1),
+    ('candidate_conservation', 'NO_QUALIFIED_RESULT', 2),
+    ('incomplete_capture', 'NO_QUALIFIED_RESULT', 2),
+    ('budget', 'NO_QUALIFIED_RESULT', 0),
+])
+def test_grid_preserves_gate_and_rechecks_only_qualified_candidate(
+        thermal, monkeypatch, tmp_path, failure, expected, solves):
+    broker, snapshot, plan, original = grid_plan(thermal, monkeypatch)
+    public = broker.compile('task', 'session', snapshot['snapshot_id'], plan)
+    compiled, experiment, registry = broker.plans[public['id']]
+    assert public['budget'] == dict(evaluations=6, iterations=15000, trial_limit=5,
+                                    verification_limit=1, seconds=14400)
+    assert public['fixed_grid'] == fixed_grid.POLICY
+    assert compiled['payload'].get('diagnostic_target') is None
+    assert public['solver']['iteration_extension_policy'] == original['solver']['iteration_extension_policy']
+    calls = []
+
+    class NativeBoundary:
+        def __init__(self, spec, path):
+            self.spec = spec
+
+        async def open_session(self):
+            pass
+
+        async def close_session(self):
+            pass
+
+        async def evaluate_point(self, parameters, *, name, artifact_stem=None):
+            calls.append((name, parameters))
+            fail = ((name == 'baseline' and failure == 'baseline_temperature')
+                    or (name == 'candidate' and failure in ('candidate_temperature', 'candidate_conservation')))
+            incomplete = name == 'candidate' and failure == 'incomplete_capture'
+            temp = 350 - sum(abs(v) for k,v in parameters.items() if 'flow_direction_y' in k)
+            reports = {r.name: {'value': 0.0 if r.unit=='kg/s' else temp, 'unit': r.unit} for r in self.spec.reports}
+            return dict(name=name, status='completed', parameters=parameters, reports=reports,
+                objective_value=temp, objective_unit='K', baseline_reloaded=True, native_command_errors=[],
+                mass_flow_in=1, mass_flow_out=1, convergence={'required':True,'passed':True},
+                thermal_guard={'required':True,'passed':not fail,'samples':201,
+                    'residual_window_pass':True,'residual_window_finite':True,'mass_error_max':0,
+                    'heat_error_max':.02 if failure=='candidate_conservation' and fail else .001,
+                    'temperature_spans_K':{'heater_max_temperature':.11 if fail else .05,'heater_avg_temperature':.05}},
+                stop_reason='NOT_CONVERGED_AT_MAX_ITERATIONS' if fail else 'CONVERGED',
+                iterations_actual=2500 if fail else 1000,
+                execution_context={'state':'VALID','case_sha256':fixed_grid.CASE,'data_sha256':fixed_grid.DATA},
+                diagnostic_numerical_readback={'initial_courant':1,'pseudo_courant':.5,'initialization_operation':'none'},
+                diagnostic_capture={'status':'INCOMPLETE' if incomplete else 'COMPLETE',
+                                    'provenance':{'native_start':2500}})
+
+    result = asyncio.run(broker._run_points(experiment, tmp_path/'campaign', registry, compiled,
+        NativeBoundary, deadline=time.monotonic()+(60 if failure=='budget' else 14400)))
+    assert result['best_status'] == expected and len(calls) == solves
+    assert len(result['points']) == 5
+    if failure == 'candidate_temperature':
+        assert result['points'][1]['qualification'] == 'TEMPERATURE_STABILITY_FAIL'
+        assert calls[-1] == ('independent-best-verification', calls[2][1])
+        assert result['verification']['absolute_difference'] == 0
+    else:
+        assert result['verification']['status'] == 'NOT_RUN'
+        assert result['points'][-1]['qualification'] == 'NOT_RUN'
+
+
+def test_live_native_report_needs_loaded_anchor_and_contiguous_current_rows(tmp_path):
+    names=['heater_max_temperature','heater_avg_temperature']
+    spec={'execution_contract':{'fixed_grid':fixed_grid.POLICY,'diagnostic_capture':{'reports':names}},
+          'solver':{'iteration_extension_policy':{'base_iterations':1000,'extension_iterations':250,'maximum_iterations':2500}}}
+    directory=tmp_path/'diagnostic-capture'/'baseline-attempt-0'
+    directory.mkdir(parents=True)
+    file=directory/'iterations.out'
+    header='("Iteration" "heater_max_temperature" "heater_avg_temperature")\n'
+    file.write_text(header+'2501 330 328\n')
+    counts={}
+    assert live_grid_progress(counts,tmp_path,spec)==[] and not counts
+    file.write_text(header+'2500 329 327\n2501 330 328\n2502 331')
+    assert [row['native_iteration'] for row in live_grid_progress(counts,tmp_path,spec)]==[2501]
+    assert counts['iterations_added']==1 and counts['segment_iterations_completed']==1
+    job=dict(counts,job_id='baseline')
+    scoped=scope_samples([{'job_id':'baseline','iteration':2500},{'job_id':'baseline','iteration':2501}], [job])
+    assert [(s['sample_scope'],s['added_iteration']) for s in scoped]==[('loaded_data',0),('current_job',1)]

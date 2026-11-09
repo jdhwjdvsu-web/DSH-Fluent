@@ -55,6 +55,7 @@ def snapshot(app,task_id,execution_version='current'):
         scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
         calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
         diagnostic_experiments=[r.get('result',{}).get('summary') for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='SINGLE_POINT_DIAGNOSTIC'],
+        fixed_grid_experiments=[r['result']['summary'] for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='FIXED_GRID_OPTIMIZATION'],
         monitor=data,temperature_results=list(final_temperatures.values()) or {'status':'NOT_AVAILABLE'},
         gate=[{'job_id':j['job_id'],'gate':j.get('gate'),'convergence':(j.get('result') or {}).get('convergence'),
                             'thermal_guard':(j.get('result') or {}).get('thermal_guard'),'diagnostic_capture':capture_summary((j.get('result') or {}).get('diagnostic_capture'))} for j in jobs] or {'status':'NOT_RUN'},

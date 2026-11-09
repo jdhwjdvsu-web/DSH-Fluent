@@ -76,3 +76,30 @@ def scope_samples(points,jobs):
         scope='unknown' if added is None else 'loaded_data' if added<=0 else 'current_job'
         output.append(dict(point,added_iteration=added if added is not None and added>=0 else None,sample_scope=scope))
     return output
+
+
+def live_grid_progress(value, folder, spec):
+    """Read a contiguous prefix from this Job's native report file."""
+    from dsh_fluent.diagnostic_capture import read_report
+    contract=spec['execution_contract']
+    names=contract['diagnostic_capture']['reports']
+    start=contract['fixed_grid']['input_native_iteration']
+    policy=spec['solver']['iteration_extension_policy']
+    paths=list((folder/'diagnostic-capture').glob('*/iterations*.out'))
+    if len(paths)!=1:return []
+    try:
+        records=read_report(paths[0],native_start=start,actual_added=policy['maximum_iterations'],
+                            names=names,live=True)['records']
+    except (OSError,ValueError):return []
+    if not records:return []
+    added=records[-1]['added_iteration']
+    if (value.get('native_iteration_start') not in (None,start)
+            or added<(value.get('iterations_added') or 0)):return []
+    base=policy['base_iterations'];extension=policy['extension_iterations']
+    index=0 if added<=base else 1+(added-base-1)//extension
+    completed=added if not index else added-base-(index-1)*extension
+    value.update(iterations_added=added,native_iteration_start=start,native_iteration_latest=start+added,
+                 segment_index=index+1,segment_iterations_completed=completed,
+                 segment_iterations_requested=extension if index else base,
+                 counter_source='worker/native_report_file:contiguous_iterations',counter_status='verified')
+    return records

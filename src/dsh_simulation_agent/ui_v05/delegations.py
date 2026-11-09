@@ -1,4 +1,4 @@
-"""Explicit local-user delegation, scoped to one immutable diagnostic plan.
+"""Explicit local-user delegation, scoped to one immutable scientific plan.
 
 Only the maintenance authority can register an actual user instruction. DSH has
 no grant/decision tool. Decisions still enter the original three-review route.
@@ -38,9 +38,13 @@ class Delegations:
     def create(self, body):
         from ..capability_unlock.model_execution import PlanObject
         from ..capability_unlock.diagnostic_workflow import request as diagnostic_request
+        from ..capability_unlock import fixed_grid
         plan = PlanObject.model_validate(body.plan_object).model_dump()
         intent = diagnostic_request(plan['bindings'])
-        if (not intent or plan['mode'] != 'fixed_points' or plan['verify_best']
+        grid = fixed_grid.request(plan)
+        if grid:
+            fixed_grid.require_identity(body.case_sha256, body.data_sha256)
+        elif (not intent or plan['mode'] != 'fixed_points' or plan['verify_best']
                 or len(plan.get('points') or []) != 1
                 or plan['proposal']['termination']['max_trials'] != 1):
             raise ValueError('DELEGATION_SINGLE_POINT_ONLY')
@@ -65,6 +69,7 @@ class Delegations:
                       'plan_sha256': fingerprint(plan), 'binding_sha256': binding['binding_sha256'],
                       'case_sha256': body.case_sha256, 'data_sha256': body.data_sha256,
                       'created_at': now(), 'expires_at': time.time() + 8 * 3600}
+            if grid: record['scope'] = grid['kind']
             db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
                        (identifier, body.task_id, json.dumps(record, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
         self.reviews.store.event(body.task_id, 'ui.diagnostic_delegation_registered', record)

@@ -4,6 +4,7 @@ Only a trusted qualification producer may call stage_qualified with compiled obj
 Neither HTTP nor Agent tools accept a caller's unverified qualification flags.
 """
 from .sessions import native_for
+from . import fixed_grid
 import asyncio
 from contextlib import contextmanager
 from dataclasses import replace
@@ -135,6 +136,8 @@ class ExecutionBroker:
             run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING',
                  'review_id':approved['review']['id'],
                  'output':str(c.task_output(task,plan_id)/'campaign')}
+            if (plan['payload']['native_spec'].get('execution_contract') or {}).get('fixed_grid'):
+                run.update(deadline_utc=time.time()+plan['seconds'], budget_seconds=plan['seconds'])
             if plan.get('execution_version_id'):
                 run.update(execution_version_id=plan['execution_version_id'],phase='PREPARING',deadline_utc=time.time()+plan['seconds'])
             self.runs[plan_id]=run;self._save()
@@ -155,6 +158,7 @@ class ExecutionBroker:
                 run.update(status='FAILED_REQUIRES_REVIEW',error=str(exc)[:2000])
                 c.app.state.store.event(task,'ui.execution.failed',{'plan':plan_id,'error':run['error']})
             finally:
+                if run.get('budget_seconds'):run['finished_utc']=time.time()
                 with self.lock:self._save()
                 callback=getattr(c.app.state,'scientific_execution_finished',None)
                 if callback:callback(task,plan_id)
@@ -311,6 +315,9 @@ class ExecutionBroker:
             plan,_,_=self._current(task,plan_id)
             return {'plan_id':plan_id,'status':'PREPARED','budget':{k:plan[k] for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
         value=dict(run)
+        if run.get('budget_seconds'):
+            value['remaining_budget_seconds']=max(0,math.floor(
+                run['deadline_utc']-(run.get('finished_utc') or time.time())))
         output=Path(value.get('output',''))
         value['jobs']=[]
         if output.is_dir() and output.is_relative_to(self.controller.workspace):
@@ -426,24 +433,46 @@ class ExecutionBroker:
                 'verification':proof,'receipt_valid':valid,'additional_job_submitted':False}
 
     @staticmethod
-    async def _run_points(experiment,output,registry,plan,factory):
+    async def _run_points(experiment,output,registry,plan,factory,*,deadline=None):
         from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
-        from dsh_fluent.validity import evaluate_result_gate
         from dsh_fluent.verification import run_independent_verification,verification_is_trusted
-        from dsh_fluent.history import atomic_json
         def mapped(spec,path):
             return MappingRunnerAdapter(spec,path,native_spec=experiment.native_spec,
                 resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
-        rows=await ExecutionBroker._point_records(experiment,output,registry,plan['payload']['fixed_points'],factory)
+        points=plan['payload']['fixed_points']
+        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid') if experiment is not None else None
+        if grid:
+            reserve=grid['reserve_seconds_per_remaining_job']
+            def can_start(jobs):
+                return deadline is not None and deadline-time.monotonic()>=jobs*reserve
+            rows=await ExecutionBroker._point_records(experiment,output,registry,points,factory,can_start=can_start)
+        else:
+            rows=await ExecutionBroker._point_records(experiment,output,registry,points,factory)
         if plan['payload'].get('diagnostic_target'):
             from .diagnostic_workflow import summary
             return summary(plan['payload']['diagnostic_target'],rows)
         valid=[r for r in rows if r['gate']['passed']]
         summary={'points':rows,'solved_points':len(rows),'best_status':'NO_QUALIFIED_RESULT'}
+        if grid:
+            summary['experiment_mode']='FIXED_GRID_OPTIMIZATION'
+            baseline=rows[0] if rows else None
+            baseline_valid=bool(baseline and baseline['qualification']=='PASS')
+            valid=[r for r in rows[1:] if baseline_valid and r['qualification']=='PASS']
+            can_verify=len(rows)==len(points) and baseline_valid and all(
+                r['qualification'] in {'PASS','TEMPERATURE_STABILITY_FAIL'} for r in rows[1:])
+            summary['verification']={'status':'NOT_RUN','verified':False,
+                'reason':'NO_QUALIFIED_CANDIDATE' if can_verify else 'GRID_INCOMPLETE_OR_BASELINE_UNQUALIFIED'}
+            summary['points']=rows+[{**p,'qualification':'NOT_RUN','status':'not_run'}
+                                    for p in points[len(rows):]]
+        else:
+            can_verify=len(valid)==len(points)
         if valid:
             best=(min if experiment.semantic_spec.objective.direction=='minimize' else max)(valid,key=lambda r:r['objective_value'])
             summary.update(best_params=best['parameters'],best_value=best['objective_value'],best_status='BEST_OBSERVED')
-            if plan['verification_limit'] and len(valid)==len(plan['payload']['fixed_points']):
+            if grid and can_verify and not can_start(1):
+                summary['verification']['reason']='INSUFFICIENT_VERIFICATION_BUDGET'
+                can_verify=False
+            if plan['verification_limit'] and can_verify:
                 req=experiment.resolved_task.task.solver_requirements
                 proof=await run_independent_verification(experiment.semantic_spec,output,best['parameters'],best['objective_value'],
                     relative_tolerance=req.verification_relative_tolerance,absolute_tolerance=req.verification_absolute_tolerance,
@@ -465,6 +494,7 @@ class ExecutionBroker:
         return {k:v for k,v in plan.items() if k!='payload'}|{'full_plan_artifact':str(path),
             'full_plan_file_sha256':sha(path),'fixed_points':plan['payload'].get('fixed_points'),
             **({'diagnostic_target':plan['payload']['diagnostic_target']} if plan['payload'].get('diagnostic_target') else {}),
+            **({'fixed_grid':raw['execution_contract']['fixed_grid']} if raw.get('execution_contract',{}).get('fixed_grid') else {}),
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
             **({'temperature_sampling':raw.get('execution_contract',{}).get('temperature_sampling')} if raw.get('execution_contract',{}).get('temperature_sampling') else {}),
             'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
@@ -504,7 +534,7 @@ class ExecutionBroker:
 
     @staticmethod
     def scientific_contract(public):
-        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target') if k in public}
+        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target','fixed_grid') if k in public}
 
     def prepare(self, task, identifier, seconds, *, recorded_only=False):
         self.controller.app.state.reviews.require(task,'mapping')
@@ -525,7 +555,7 @@ class ExecutionBroker:
             'budget':json.dumps(public['budget'],ensure_ascii=False,sort_keys=True),
             'gate':json.dumps({'solver':public['solver'],'reports':public['reports']},ensure_ascii=False,sort_keys=True),
             'verification_strategy':str(plan['verification_limit'])+' budgeted independent verification(s)',
-            'compiled_contract':{k:v for k,v in public.items() if k in {'fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target'}}}
+            'compiled_contract':self.scientific_contract(public)}
         if plan.get('execution_version_id'):
             row=self.versions.get(task,plan['execution_version_id'])
             # Reuse the reviewed mapping, not its historical execution narrative.
@@ -581,6 +611,7 @@ class ExecutionBroker:
             native_for(c,task,session).reserve_runtime(remaining)
             # The validated campaign has a finite monotonic deadline.
             state = {'trials':0,'verification':0,'failed':False,'names':set()}
+            grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
             def guard():
                 current_review=c.app.state.reviews.require(task,'execution')
                 if (current_review['review']['id']!=approved['review']['id'] or
@@ -621,7 +652,15 @@ class ExecutionBroker:
                                 data=safe_path(c.workspace,str(case)[:-7]+'.dat.h5',exists=True)
                                 value['saved_case_data']={'case':str(case),'case_sha256':sha(case),
                                     'data':str(data),'data_sha256':sha(data)}
-                            if not gate.passed:state['failed']=True
+                            if grid:
+                                complete=fixed_grid.evidence_complete(value)
+                                if not complete or not gate.passed and (
+                                        kind=='verification' or name=='baseline'
+                                        or not fixed_grid.temperature_only_failure(value,gate,spec)):
+                                    state['failed']=True
+                                if kind=='verification' and not complete:
+                                    raise ValueError('INDEPENDENT_VERIFICATION_EVIDENCE_INCOMPLETE')
+                            elif not gate.passed:state['failed']=True
                             c.app.state.store.event(task,'ui.execution.result',{'name':name,'gate':gate.to_dict()})
                             return value
                         except BaseException:
@@ -631,7 +670,8 @@ class ExecutionBroker:
                 return BudgetedRunner()
             try:
                 if plan['execution_kind']=='FIXED_POINTS':
-                    result=asyncio.run(self._run_points(experiment,output,registry,plan,factory))
+                    options={'deadline':deadline} if grid else {}
+                    result=asyncio.run(self._run_points(experiment,output,registry,plan,factory,**options))
                 elif plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
                     result=asyncio.run(self._run_fixed_pair(experiment,output,registry,plan['payload']['fixed_points'],factory))
                 else:
@@ -643,7 +683,7 @@ class ExecutionBroker:
                 # not in the model's context window or the event projection.
                 summary={k:v for k,v in result.items() if k not in {'points','trials','best_trial'}}
                 summary['points']=[{k:v for k,v in row.items() if k in {'name','objective_value','reports','diagnostic_reports',
-                    'parameters','gate','status','saved_case_data','solver_diagnostics','elapsed_seconds'}} for row in result.get('points',[])]
+                    'parameters','gate','status','qualification','saved_case_data','solver_diagnostics','elapsed_seconds'}} for row in result.get('points',[])]
                 return {'output':str(output),'summary':summary}
             finally:
                 # A lost Controller transport must not terminate a Job that the
@@ -678,7 +718,7 @@ class ExecutionBroker:
 
 
     @staticmethod
-    async def _point_records(experiment,output,registry,points,factory):
+    async def _point_records(experiment,output,registry,points,factory,*,can_start=None):
         """Shared fixed-design evaluation using the original adapter and Gate."""
         from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
         from dsh_fluent.validity import evaluate_result_gate
@@ -689,12 +729,23 @@ class ExecutionBroker:
         try:
             await runner.open_session()
             for i,point in enumerate(points):
+                if can_start and not can_start(len(points)-i+1):
+                    break
                 result=await runner.evaluate_point(point['parameters'],name=point['name'],artifact_stem=f'point-{i:04d}')
                 gate=evaluate_result_gate(experiment.semantic_spec,result)
                 row={**result,'name':point['name'],'gate':gate.to_dict()}
+                if can_start:
+                    if not fixed_grid.evidence_complete(result):
+                        row['qualification']='EVIDENCE_INCOMPLETE'
+                    elif gate.passed:
+                        row['qualification']='PASS'
+                    elif i and fixed_grid.temperature_only_failure(result,gate,experiment.semantic_spec):
+                        row['qualification']='TEMPERATURE_STABILITY_FAIL'
+                    else:
+                        row['qualification']='FAIL'
                 records.append(row)
                 atomic_json(output/'point_results'/f'point-{i:04d}.json',row)
-                if not gate.passed:break
+                if row.get('qualification','PASS' if gate.passed else 'FAIL') not in {'PASS','TEMPERATURE_STABILITY_FAIL'}:break
         finally:
             await runner.close_session()
         return records
