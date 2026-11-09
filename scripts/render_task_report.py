@@ -74,7 +74,7 @@ def render(value,path):
             for i,v in enumerate(item):yield from flatten(v,prefix+'['+str(i)+']')
         else:yield prefix,'NOT_AVAILABLE' if item is None else item
     closeouts=value.get('fixed_grid_closeouts',[])
-    refined=any(g.get('design')=='REFINED_GRID' for g in closeouts)
+    refined=any(g.get('design') in {'REFINED_GRID','LOCAL_GRID'} for g in closeouts)
     grid_jobs={j['job_id']:j for grid in closeouts for j in grid.get('jobs',[])}
     title=('DSH-Fluent 角度加密寻优 / Refined angle grid' if refined else
            'DSH-Fluent 五点科研复盘 / Fixed grid closeout' if closeouts else 'DSH-Fluent 实验报告 / Experiment report')
@@ -88,29 +88,36 @@ def render(value,path):
                f"{p['angles_deg'][0]:+g}° / {p['angles_deg'][1]:+g}°"
                f"    Tmax {p['tmax_K']:.6f} K    ΔT {p['delta_tmax_K']:+.6f} K    {p['reduction_pct_of_baseline_K']:+.5f}%")
               for p in grid['ranking'])
-        body.append(paragraph('BEST_VERIFIED 表示同一候选从原始初场独立复算通过 Gate 和原容差。本轮的改善证据为相对单次合格基线的观测差，正式改善验证未评估。'))
-        if grid.get('design')=='REFINED_GRID' and grid['ranking']:
+        body.append(paragraph('BEST_VERIFIED 表示同一候选从原始初场独立复算通过 Gate 和原容差。正式改善验证另列。'))
+        if grid.get('improvement'):
+            heading('同求解策略的改善验证 / Improvement evidence')
+            table(grid['improvement'].items())
+        samples=grid.get('response_samples',grid['ranking'])
+        if grid.get('response_surface') and samples:
             response=grid['response_surface']
             heading('入口角度温度响应 / Measured response and fitted contours')
             body.append(paragraph('颜色从蓝到红对应合格实测 Tmax 由低到高。菱形表示复用实测，圆形表示本轮新测。右侧曲线为二次拟合等高线。'))
             graphic=Drawing(490,238)
-            lo=min(p['tmax_K'] for p in grid['ranking']);hi=max(p['tmax_K'] for p in grid['ranking'])
+            lo=min(p['tmax_K'] for p in samples);hi=max(p['tmax_K'] for p in samples)
+            (x0,x1),(y0,y1)=response.get('bounds_deg',((-45,45),(-45,45)))
             for offset, fitted in ((0,False),(245,True)):
-                x=lambda a:offset+38+(a+45)*1.9
-                y=lambda a:37+(a+45)*1.9
+                x=lambda a:offset+38+(a-x0)*171/(x1-x0)
+                y=lambda a:37+(a-y0)*171/(y1-y0)
                 graphic.add(String(offset+38,224,'Quadratic fit only' if fitted else 'Measured Tmax (K)',fontSize=9))
-                for tick in (-45,-22.5,0,22.5,45):
-                    graphic.add(Line(x(tick),y(-45),x(tick),y(45),strokeColor=colors.lightgrey))
-                    graphic.add(Line(x(-45),y(tick),x(45),y(tick),strokeColor=colors.lightgrey))
-                    graphic.add(String(x(tick)-5,24,str(tick),fontSize=7))
-                    graphic.add(String(offset+14,y(tick)-3,str(tick),fontSize=7))
+                for i in range(5):
+                    tx=x0+(x1-x0)*i/4
+                    ty=y0+(y1-y0)*i/4
+                    graphic.add(Line(x(tx),y(y0),x(tx),y(y1),strokeColor=colors.lightgrey))
+                    graphic.add(Line(x(x0),y(ty),x(x1),y(ty),strokeColor=colors.lightgrey))
+                    graphic.add(String(x(tx),24,f'{tx:.4g}',fontSize=7,textAnchor='middle'))
+                    graphic.add(String(offset+34,y(ty)-3,f'{ty:.4g}',fontSize=7,textAnchor='end'))
                 graphic.add(String(offset+93,10,'plus angle (deg)',fontSize=8))
                 graphic.add(String(offset+3,213,'minus angle',fontSize=7))
                 if fitted:
                     for item in response.get('contours',[]):
                         for a,b in item['segments']:
                             graphic.add(Line(x(a[0]),y(a[1]),x(b[0]),y(b[1]),strokeColor=colors.HexColor('#66798d')))
-                for p in grid['ranking']:
+                for p in samples:
                     a,b=p['angles_deg'];px,py=x(a),y(b)
                     ratio=(p['tmax_K']-lo)/max(hi-lo,1e-9)
                     fill=colors.Color(.14+.73*ratio,.32-.09*ratio,.75-.59*ratio)

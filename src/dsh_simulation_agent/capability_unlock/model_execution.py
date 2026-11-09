@@ -231,7 +231,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     grid=fixed_grid.request(plan.model_dump())
     # Preserve the byte-compatible native tool envelope. The reviewed binding
     # carries the refinement-only effective deadline and enters the plan hash.
-    seconds=grid['wall_budget_seconds'] if fixed_grid.is_refinement(grid) else plan.seconds
+    seconds=grid['wall_budget_seconds'] if fixed_grid.has_extended_budget(grid) else plan.seconds
     if diagnostic and (plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
         raise ValueError('DIAGNOSTIC_REQUIRES_SINGLE_FIXED_TARGET_WITHOUT_OPTIMIZATION')
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']

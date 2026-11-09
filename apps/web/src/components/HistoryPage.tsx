@@ -42,12 +42,18 @@ export function HistoryPage({state,history,results}:{state?:Projection|null;hist
    <p>科研证据 {closeout.status} · Case/Data 关联 {closeout.association_status==='CONTROLLED_PAIRED_LOAD_ATTESTED'?'已核验受控成对加载回执':'待核验'} · 模型整体物理有效性未独立验证</p>
    <p>新执行就绪性未重新核验。当前 Fluent 连接以任务状态为准。</p>
    <p>相对基线改善验证 {closeout.improvement_status||'未知'} · 降幅按基线绝对温度 K 计算 · 排名限本次{closeout.point_count??5}个固定点</p>
+   {closeout.improvement&&<div className="note">
+    <p>同求解策略数值改善 {closeout.improvement.numerical_status} · 工程改善 {closeout.improvement.engineering_status}</p>
+    <p>基线 Tmax {closeout.improvement.baseline_temperatures_K.map((v:number)=>v.toFixed(6)).join(' / ')} K · 基线均值减最佳点均值 {closeout.improvement.delta_K?.toFixed(6)??'—'} K</p>
+    <p>重复性对比界 {closeout.improvement.same_policy_comparison_bound_K??'—'} K · 温度窗口筛查量 {closeout.improvement.stationarity_screen_K?.toFixed(6)??'—'} K</p>
+    <p>上一轮拟合最低点 {closeout.improvement.previous_fit?.fitted_minimum?.angles_deg.map((a:number)=>a.toFixed(2)).join('° / ')??'—'}° · 拟合预测</p>
+   </div>}
   </>}
   {summary?.experiment_mode==='FIXED_GRID_OPTIMIZATION'&&<div className="tablewrap"><table className="tbl">
-   <thead><tr><th>Courant 0.5 固定点</th><th>入口角度</th><th>科学资格</th><th>Tmax (K)</th>{closeout?.design==='REFINED_GRID'&&<><th>Tavg (K)</th><th>新增步</th><th>耗时 (s)</th></>}<th>排名</th><th>较基线 ΔK</th><th>观测降幅</th></tr></thead>
-   <tbody>{summary.points.map((p:any)=>{const rank=closeout?.ranking.find((r:any)=>r.name===p.name);return <tr key={p.name}><td>{p.historical_provenance?<a href={'?task='+encodeURIComponent(p.historical_provenance.task_id)} title={p.historical_provenance.job_id}>复用 · {p.name}</a>:p.name}</td><td>{Object.values(p.parameters).join('° / ')}°</td><td>{p.qualification}</td><td>{p.objective_value?.toFixed(6)??'—'}</td>{closeout?.design==='REFINED_GRID'&&<><td>{p.tavg_K?.toFixed(6)??'—'}</td><td>{p.iterations_actual??'—'}</td><td>{p.elapsed_seconds?.toFixed(1)??'—'}</td></>}<td>{rank?.rank??'—'}</td><td>{rank?.delta_tmax_K.toFixed(6)??'—'}</td><td>{rank?rank.reduction_pct_of_baseline_K.toFixed(5)+'%':'—'}</td></tr>})}</tbody>
+   <thead><tr><th>Courant 0.5 固定点</th><th>入口角度</th><th>科学资格</th><th>Tmax (K)</th>{closeout?.response_surface&&<><th>Tavg (K)</th><th>新增步</th><th>耗时 (s)</th></>}<th>排名</th><th>较基线 ΔK</th><th>观测降幅</th></tr></thead>
+   <tbody>{summary.points.map((p:any)=>{const rank=closeout?.ranking.find((r:any)=>r.name===p.name);return <tr key={p.name}><td>{p.historical_provenance?<a href={'?task='+encodeURIComponent(p.historical_provenance.task_id)} title={p.historical_provenance.job_id}>复用 · {p.name}</a>:p.name}</td><td>{[p.parameters.inlet_plus_angle_deg,p.parameters.inlet_minus_angle_deg].join('° / ')}°</td><td>{p.qualification}</td><td>{p.objective_value?.toFixed(6)??'—'}</td>{closeout?.response_surface&&<><td>{p.tavg_K?.toFixed(6)??'—'}</td><td>{p.iterations_actual??'—'}</td><td>{p.elapsed_seconds?.toFixed(1)??'—'}</td></>}<td>{rank?.rank??'—'}</td><td>{rank?.delta_tmax_K.toFixed(6)??'—'}</td><td>{rank?rank.reduction_pct_of_baseline_K.toFixed(5)+'%':'—'}</td></tr>})}</tbody>
   </table></div>}
-  {closeout?.response_surface&&<GridResponse samples={closeout.ranking} surface={closeout.response_surface}/>}
+  {closeout?.response_surface&&<GridResponse samples={closeout.response_samples??closeout.ranking} surface={closeout.response_surface}/>}
   <p>独立复算：{summary?.experiment_mode==='SINGLE_POINT_DIAGNOSTIC'?'不适用：单点诊断不生成最优结果验证':summary?.best_status==='BEST_VERIFIED'?'已通过（BEST_VERIFIED）':proof?.status?`${proof.status}，以整体验证结论为准`:'未运行或尚无可信回执'}{proof?.absolute_difference!=null?` · 温差 ${proof.absolute_difference} K`:''}</p>
   {proof?.historical_provenance&&<p>复用已核验独立复算 <code>{proof.historical_provenance.job_id}</code></p>}
   <div className="tablewrap"><table className="tbl"><thead><tr><th>试验 / Job</th><th>入口角度</th><th>状态</th><th>实际迭代</th><th>目标温度 K</th><th>Gate</th></tr></thead><tbody>{run.jobs?.map((j:any)=><tr key={j.job_id||j.trial_id}>

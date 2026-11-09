@@ -5,7 +5,7 @@ import re
 
 from dsh_fluent.verification import verification_is_trusted
 
-from .fixed_grid import is_refinement
+from .fixed_grid import BASELINES, is_local, is_refinement
 from .resources import digest
 
 
@@ -61,7 +61,7 @@ def _job_evidence(job, spec, spec_sha, campaign):
     else:
         profile_status = 'NOT_APPLICABLE_REPORT_FILES_ONLY' if profile is None else 'UNEXPECTED_PROFILE'
     return {
-        'job_id':job['job_id'], 'trial_id':job['trial_id'], 'paired_load_attested':bool(paired),
+        'job_id':job['job_id'], 'trial_id':job['trial_id'], 'result_sha256':job.get('result_sha256'), 'paired_load_attested':bool(paired),
         'compiled_contract_match':bool(identity), 'numerical_readback_match':numerical_match,
         'direct_solver_identity':result.get('session_identity_status','UNAVAILABLE'),
         'actual_added':count, 'native_start':start, 'native_end':result.get('last_iteration_number'),
@@ -97,12 +97,13 @@ def project(run, record, campaign):
     gate_results = {job['trial_id']:job for job in run['jobs']}
     grid = spec['execution_contract']['fixed_grid']
     refined = is_refinement(grid)
+    local = is_local(grid)
     def archived(provenance):
         continuation=grid.get('continuation') or {}
         if (refined and provenance and continuation and provenance.get('execution_id')==continuation['execution_id']
                 and provenance.get('job_id')==continuation['completed_job_id']):
             return provenance.get('result_sha256')==continuation['completed_result_sha256']
-        return bool(refined and provenance and provenance.get('execution_id')==grid['reuse_execution_id']
+        return bool((refined or local) and provenance and provenance.get('execution_id')==grid['reuse_execution_id']
                     and provenance.get('job_id') in grid['reuse_job_results']
                     and provenance.get('result_sha256')==grid['reuse_job_results'][provenance['job_id']])
     ranked = []
@@ -121,7 +122,7 @@ def project(run, record, campaign):
             ranked.append({'name':name,'parameters':point['parameters'],
                            'angles_deg':[point['parameters'][k] for k in inlet_keys],
                            'tmax_K':value,'job_id':provenance['job_id'] if historical else job['job_id'],
-                           **({'source':'REUSED_MEASURED' if historical else 'NEW_MEASURED'} if refined else {})})
+                           **({'source':'REUSED_MEASURED' if historical else 'NEW_MEASURED'} if refined or local else {})})
     baseline = next((p['tmax_K'] for p in ranked if p['name']=='baseline'),None)
     ranking = []
     if baseline is not None:
@@ -152,4 +153,12 @@ def project(run, record, campaign):
     if refined:
         from .response_surface import fit
         result.update(design='REFINED_GRID',point_count=len(approved),reused_points=len(reused),response_surface=fit(ranking))
+    if local:
+        from .response_surface import fit
+        improvement=summary.get('improvement') or {}
+        samples=[p for p in ranking if p['name'] not in BASELINES]
+        result.update(design='LOCAL_GRID',point_count=len(approved)-2,reused_points=len(reused),
+                      response_samples=samples,response_surface=fit(samples,local=True),
+                      improvement=improvement,improvement_status=improvement.get('status','NOT_ASSESSED'),
+                      improvement_verified=improvement.get('verified',False))
     return result

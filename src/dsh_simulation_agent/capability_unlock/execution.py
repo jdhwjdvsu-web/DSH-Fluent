@@ -300,12 +300,15 @@ class ExecutionBroker:
         if not points:raise ValueError('AT_LEAST_ONE_POINT_REQUIRED')
         if diagnostic and len(points)!=1:raise ValueError('DIAGNOSTIC_REQUIRES_ONE_TARGET')
         output=[]
+        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
         for i,values in enumerate(points):
             normalized,gate=validate_parameter_values(experiment.semantic_spec,values)
             if not gate.passed:raise ValueError('FIXED_POINT_OUTSIDE_QUALIFIED_DOMAIN')
             if i==0 and not diagnostic and normalized!=experiment.semantic_spec.design_points[0].values:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
-            output.append({'name':'diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i),'parameters':normalized})
+            name='diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i)
+            if i==1 and fixed_grid.is_local(grid):name='baseline-repeat'
+            output.append({'name':name,'parameters':normalized})
         return output
 
     def status(self,task,plan_id):
@@ -456,6 +459,7 @@ class ExecutionBroker:
                 resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         points=plan['payload']['fixed_points']
         grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid') if experiment is not None else None
+        local=fixed_grid.is_local(grid)
         if grid:
             reserve=grid['reserve_seconds_per_remaining_job']
             def can_start(jobs):
@@ -475,8 +479,10 @@ class ExecutionBroker:
         if grid:
             summary['experiment_mode']='FIXED_GRID_OPTIMIZATION'
             baseline=rows[0] if rows else None
-            baseline_valid=bool(baseline and baseline['qualification']=='PASS')
-            valid=[r for r in rows[1:] if baseline_valid and r['qualification']=='PASS']
+            baseline_valid=bool(baseline and baseline['qualification']=='PASS'
+                                and (not local or len(rows)>1 and rows[1]['qualification']=='PASS'))
+            valid=[r for r in rows[1:] if baseline_valid and r['qualification']=='PASS'
+                   and r['name'] not in fixed_grid.BASELINES]
             can_verify=len(rows)==len(points) and baseline_valid and all(
                 r['qualification'] in {'PASS','TEMPERATURE_STABILITY_FAIL'} for r in rows[1:])
             summary['verification']={'status':'NOT_RUN','verified':False,
@@ -493,8 +499,8 @@ class ExecutionBroker:
                 if not verification_is_trusted(proof,best['parameters'],best['objective_value']):
                     raise ValueError('REUSED_WINNER_HAS_NO_QUALIFIED_INDEPENDENT_RECHECK')
                 summary.update(verification=proof,best_status='BEST_VERIFIED')
-                return summary
-            if grid and can_verify and not can_start(1):
+                can_verify=False
+            elif grid and can_verify and not can_start(1):
                 summary['verification']['reason']='INSUFFICIENT_VERIFICATION_BUDGET'
                 can_verify=False
             if plan['verification_limit'] and can_verify:
@@ -505,6 +511,10 @@ class ExecutionBroker:
                     policy_basis=req.verification_policy_basis,runner_factory=mapped)
                 summary['verification']=proof
                 if verification_is_trusted(proof,best['parameters'],best['objective_value']):summary['best_status']='BEST_VERIFIED'
+        if local:
+            from .local_improvement import assess
+            summary['improvement']=assess(rows,reuse[2],summary.get('verification'),summary.get('best_params'),
+                                          experiment.resolved_task.task.solver_requirements.verification_absolute_tolerance)
         return summary
 
     def list(self, task):
@@ -566,7 +576,7 @@ class ExecutionBroker:
         plan, experiment, registry = self._current(task,identifier,recorded_only=recorded_only)
         c = self.controller
         grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
-        refined=fixed_grid.is_refinement(grid)
+        refined=fixed_grid.has_extended_budget(grid)
         if (type(seconds) is not int or not 1<=seconds<=(fixed_grid.REFINEMENT_SECONDS if refined else 14400)
                 or refined and seconds!=grid['wall_budget_seconds']):
             raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
@@ -636,7 +646,7 @@ class ExecutionBroker:
             remaining=math.floor(remaining)
             if remaining < 1:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
             reuse=None
-            if fixed_grid.is_refinement(grid):
+            if fixed_grid.has_extended_budget(grid):
                 from .fixed_grid_reuse import qualify
                 reuse=qualify(self,experiment,grid,plan['payload']['fixed_points'])
             output.mkdir()
@@ -687,7 +697,7 @@ class ExecutionBroker:
                             if grid:
                                 complete=fixed_grid.evidence_complete(value)
                                 if not complete or not gate.passed and (
-                                        kind=='verification' or name=='baseline'
+                                        kind=='verification' or name in fixed_grid.BASELINES
                                         or not fixed_grid.temperature_only_failure(value,gate,spec)):
                                     state['failed']=True
                                 if kind=='verification' and not complete:
@@ -782,7 +792,7 @@ class ExecutionBroker:
                         row['qualification']='EVIDENCE_INCOMPLETE'
                     elif gate.passed:
                         row['qualification']='PASS'
-                    elif i and fixed_grid.temperature_only_failure(result,gate,experiment.semantic_spec):
+                    elif point['name'] not in fixed_grid.BASELINES and fixed_grid.temperature_only_failure(result,gate,experiment.semantic_spec):
                         row['qualification']='TEMPERATURE_STABILITY_FAIL'
                     else:
                         row['qualification']='FAIL'

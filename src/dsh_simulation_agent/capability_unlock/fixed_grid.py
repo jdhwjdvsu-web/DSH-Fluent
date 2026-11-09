@@ -21,6 +21,25 @@ REFINEMENT_POLICY = {**POLICY,'kind':'100w_fixed_grid_refinement.v1',
     'reserve_seconds_per_remaining_job':2000,
     'reuse_execution_id':'execution-0818e6cbdbdf487ea4ff88b2649adb88',
     'reuse_execution_sha256':'c517c7d39d00708aaeb90af38d5f5c4ffbdbe9455ed198aaf687ae01e984e613'}
+LOCAL_ANGLES = ((0,0),(0,0),(22.5,45),
+                (2.8125,45),(5.625,45),(11.25,45),(16.875,45),(28.125,45),(33.75,45),
+                (11.25,39.375),(22.5,39.375),(33.75,39.375),
+                (11.25,33.75),(22.5,33.75),(33.75,33.75))
+LOCAL_POLICY = {**POLICY,'kind':'100w_local_refinement.v1',
+    'wall_budget_seconds':REFINEMENT_SECONDS,'reserve_seconds_per_remaining_job':1350,
+    'reuse_execution_id':'execution-98932d969519431cb7117276aa642e45',
+    'reuse_execution_sha256':'97000ac3c446b06ac2af3932d3e149314a999740bb983c0e5ae98065af83bf00',
+    'baseline_reference_job_id':'job-9de6a009b7dd7aab71b1',
+    'baseline_reference_result_sha256':'069d5841702efe535e1e3126bfe8bcbd4d36fb0f501d8cc169411bed9c5ea53e'}
+BASELINES = {'baseline','baseline-repeat'}
+
+
+def is_local(grid):
+    return bool(grid and grid.get('kind') == LOCAL_POLICY['kind'])
+
+
+def has_extended_budget(grid):
+    return is_refinement(grid) or is_local(grid)
 
 
 def is_refinement(grid):
@@ -28,6 +47,8 @@ def is_refinement(grid):
 
 
 def reuse_count(grid):
+    if is_local(grid):
+        return 1
     return len(ANGLES)+int(bool(grid.get('continuation'))) if is_refinement(grid) else 0
 
 
@@ -40,7 +61,8 @@ def request(plan):
     proposal = plan['proposal']
     policy = bindings[KEY]
     refined = is_refinement(policy)
-    base = REFINEMENT_POLICY if refined else POLICY
+    local = is_local(policy)
+    base = LOCAL_POLICY if local else REFINEMENT_POLICY if refined else POLICY
     continuation = policy.get('continuation') if refined else None
     if continuation:
         if (not isinstance(continuation,dict)
@@ -52,17 +74,17 @@ def request(plan):
             raise ValueError('INVALID_REFINEMENT_CONTINUATION_RECEIPT')
         base=base|{'continuation':continuation,'wall_budget_seconds':CONTINUATION_SECONDS}
     hashes = policy.get('reuse_job_results',{})
-    if refined and (not isinstance(hashes,dict) or len(hashes)!=6 or any(not re.fullmatch(r'job-[a-f0-9]{20}',k)
+    if (refined or local) and (not isinstance(hashes,dict) or len(hashes)!=(2 if local else 6) or any(not re.fullmatch(r'job-[a-f0-9]{20}',k)
             or not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for k,v in hashes.items())):
         raise ValueError('EXACT_REFINEMENT_REUSE_RECEIPTS_REQUIRED')
-    angles = REFINEMENT_ANGLES if refined else ANGLES
-    if (policy != (base|{'reuse_job_results':hashes} if refined else base)
+    angles = LOCAL_ANGLES if local else REFINEMENT_ANGLES if refined else ANGLES
+    if (policy != (base|{'reuse_job_results':hashes} if refined or local else base)
             or len(bindings) != 3 or set(variables) != set(names)
             or any(b.get('kind') != 'inlet_direction_angle_xy' for key, b in bindings.items() if key != KEY)
             or plan.get('mode') != 'fixed_points' or plan.get('verify_best') is not True
             or plan.get('seconds') != 14400
             or proposal['termination']['max_trials'] != len(angles)-reuse_count(policy)
-            or proposal['termination']['max_wall_time_seconds'] != (base['wall_budget_seconds'] if refined else plan['seconds'])):
+            or proposal['termination']['max_wall_time_seconds'] != (base['wall_budget_seconds'] if refined or local else plan['seconds'])):
         raise ValueError('EXACT_100W_FIXED_GRID_CONTRACT_REQUIRED')
     expected = [dict(zip((variables[n] for n in names), point)) for point in angles]
     if plan.get('points') != expected:

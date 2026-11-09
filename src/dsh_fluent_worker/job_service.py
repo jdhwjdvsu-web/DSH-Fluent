@@ -49,7 +49,7 @@ class SingleWorkerJobService:
         budget=(spec.experiment_spec.get('execution_contract') or {}).get('compute_budget')
         if budget is not None:
             grid=(spec.experiment_spec.get('execution_contract') or {}).get('fixed_grid') or {}
-            maximum_seconds=21600 if grid.get('kind')=='100w_fixed_grid_refinement.v1' else 14400
+            maximum_seconds=21600 if grid.get('kind') in {'100w_fixed_grid_refinement.v1','100w_local_refinement.v1'} else 14400
             if (not isinstance(budget,dict) or set(budget)!={'evaluations','seconds'}
                     or type(budget['evaluations']) is not int or not 1<=budget['evaluations']<=101
                     or type(budget['seconds']) is not int or not 1<=budget['seconds']<=maximum_seconds):

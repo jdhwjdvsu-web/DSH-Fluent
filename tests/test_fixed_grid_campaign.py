@@ -152,3 +152,36 @@ def test_refinement_skips_archived_solves_and_rechecks_only_a_new_winner(tmp_pat
     assert calls==[p['name'] for p in points[5:]]+(['fresh-recheck'] if new_winner else [])
     assert len(result['points'])==14 and result['solved_points']==9 and result['reused_points']==5
     assert result['best_status']=='BEST_VERIFIED'
+
+
+def test_local_improvement_needs_three_baselines_and_an_independent_candidate():
+    from dsh_simulation_agent.capability_unlock.local_improvement import assess
+    gate={'passed':True,'status':'PASS','checks':[{'name':'thermal_window',
+        'details':{'temperature_spans_K':{'heater_max_temperature':.08}}}]}
+    base={'parameters':{'plus':0,'minus':0},'qualification':'PASS','gate':gate,
+          'objective_value':328.1,'name':'baseline','historical_provenance':{'job_id':'old'}}
+    winner={'plus':22.5,'minus':45}
+    best={**base,'name':'candidate-2','parameters':winner,'objective_value':327.9}
+    proof={'status':'verified','verified':True,'identity_valid':True,'baseline_reloaded':True,
+        'parameters':winner,'reference_objective':327.9,'verification_objective':327.9,
+        'absolute_difference':0.,'allowed_difference':1e-6,'gate':gate,
+        'verification_contract_sha256':'a'*64}
+    source={'baseline':base,'previous_response_fit':{}}
+    assert assess([base,best],source,proof,winner,1e-6)['numerical_status']=='NOT_EVALUATED'
+    rows=[base,{**base,'name':'baseline-repeat'},best]
+    result=assess(rows,source,proof,winner,1e-6)
+    assert result['numerical_status']=='RESOLVED_IMPROVEMENT'
+    assert result['same_policy_comparison_bound_K']==2e-6
+    assert result['delta_K']==pytest.approx(.2)
+    assert result['status']=='IMPROVEMENT_NOT_RESOLVED' and not result['verified']
+    assert assess(rows,source,None,winner,1e-6)['numerical_status']=='NOT_EVALUATED'
+
+
+def test_local_fit_is_bounded_to_sampled_neighborhood():
+    from dsh_simulation_agent.capability_unlock.response_surface import fit
+    observations=[{'angles_deg':p,'tmax_K':327+(p[0]-10)**2/10000+(p[1]-45)**2/10000}
+                  for p in fixed_grid.LOCAL_ANGLES[2:]]
+    result=fit(observations,local=True)
+    assert result['status']=='QUADRATIC_FIT_ONLY'
+    assert result['bounds_deg']==[[2.8125,33.75],[33.75,45]]
+    assert result['fitted_minimum']['angles_deg']==pytest.approx([10,45])
