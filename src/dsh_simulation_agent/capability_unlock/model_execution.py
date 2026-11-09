@@ -229,6 +229,9 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     plan=PlanObject.model_validate(plan_object);c=broker.controller
     diagnostic=diagnostic_request(plan.bindings)
     grid=fixed_grid.request(plan.model_dump())
+    # Preserve the byte-compatible native tool envelope. The reviewed binding
+    # carries the refinement-only effective deadline and enters the plan hash.
+    seconds=grid['wall_budget_seconds'] if fixed_grid.is_refinement(grid) else plan.seconds
     if diagnostic and (plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
         raise ValueError('DIAGNOSTIC_REQUIRES_SINGLE_FIXED_TARGET_WITHOUT_OPTIMIZATION')
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
@@ -241,7 +244,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     if plan.temperature_history_scope=='full' and intent.solver_requirements.iteration_extension_policy is not None:
         raise ValueError('FULL_TEMPERATURE_HISTORY_REQUIRES_FIXED_ITERATIONS')
     if (not intent.solver_requirements.residual_thresholds or intent.needs_information
-            or intent.termination.max_wall_time_seconds is None or intent.termination.max_wall_time_seconds>plan.seconds):
+            or intent.termination.max_wall_time_seconds is None or intent.termination.max_wall_time_seconds>seconds):
         raise ValueError('COMPLETE_NUMERICAL_CONTRACT_AND_FINITE_BUDGET_REQUIRED')
     resolved,reg=resolve_mapping(intent,plan.bindings,profile)
     resources=c.resources(task);preset=preset_for(c.root,resources)
@@ -280,10 +283,10 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     evaluations=intent.termination.max_trials+int(plan.verify_best)
     template={'connection':{'job_endpoint':broker._worker_endpoint(),
         'connect_kwargs':{'precision':'double','processor_count':2,'ui_mode':'no_gui','cleanup_on_exit':True,'start_timeout':180},
-        'solve_timeout_seconds':plan.seconds,'connect_timeout_seconds':240,'client_timeout_seconds':60,'tool_timeout_seconds':120},
+        'solve_timeout_seconds':seconds,'connect_timeout_seconds':240,'client_timeout_seconds':60,'tool_timeout_seconds':120},
         # This is a shared campaign budget, not an equal per-point allocation.
         # The controller/Worker clamp each Job to the actual remaining deadline.
-        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds,'heartbeat_seconds':2}}
+        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':seconds,'heartbeat_seconds':2}}
     endpoint='http://127.0.0.1:1/mcp' if recorded else native_for(c,task,session).require(task,session).endpoint
     experiment=compile_resolved_experiment(template,profile,resolved,reg,endpoint,task_id=task)
     def bind(spec):
@@ -310,7 +313,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
                 **({'diagnostic_request':diagnostic or {'solver_changes':grid['solver_changes']},'diagnostic_task_id':task} if diagnostic or grid else {}),
                 **({'diagnostic_capture':capture_request} if capture_request else {}),
                 **({'fixed_grid':grid} if grid else {}),
-                'compute_budget':{'evaluations':evaluations,'seconds':plan.seconds},'prior_mode':'NONE'})
+                'compute_budget':{'evaluations':evaluations,'seconds':seconds},'prior_mode':'NONE'})
     experiment=replace(experiment,semantic_spec=bind(experiment.semantic_spec),native_spec=bind(experiment.native_spec))
     if diagnostic or grid:
         from dsh_fluent.diagnostic_capture import validate_contract,resolve_profile
@@ -332,8 +335,12 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     checked=None
     if plan.mode=='fixed_points':
         points=plan.points or [{v.id:v.initial_value for v in intent.variables}]
-        if len(points)!=intent.termination.max_trials:raise ValueError('POINT_COUNT_MUST_MATCH_PLAN_TRIAL_BUDGET')
+        reused=len(fixed_grid.ANGLES) if fixed_grid.is_refinement(grid) else 0
+        if len(points)-reused!=intent.termination.max_trials:raise ValueError('POINT_COUNT_MUST_MATCH_PLAN_TRIAL_BUDGET')
         checked=broker.checked_points(experiment,points,diagnostic=diagnostic)
+        if reused:
+            from .fixed_grid_reuse import qualify
+            qualify(broker,experiment,grid,checked)
     elif plan.points is not None:raise ValueError('OPTIMIZATION_USES_THE_EXISTING_OPTUNA_SAMPLER')
     result=broker.stage_qualified(task,experiment,reg,independent_admission=evidence,verification=plan.verify_best,recorded=bool(recorded))
     if checked:
@@ -344,7 +351,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     result['snapshot_id']=snapshot_id
     result['plan_object']=plan.model_dump(mode='json')
     if version_id:result['execution_version_id']=version_id
-    if version_id:result['seconds']=plan.seconds
+    if version_id:result['seconds']=seconds
     if recorded:result['recorded_evidence_only']=True
     if expected_contract is not None and broker.scientific_contract(broker.public_plan(result))!=expected_contract:
         raise ValueError('EXECUTION_VERSION_COMPILED_CONTRACT_CHANGED')
@@ -353,5 +360,5 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
         broker.plans[identifier]=broker.plans.pop(previous)
         broker.admissions[identifier]=broker.admissions.pop(previous)
     broker._persist_plan(result,reg)
-    if publish:broker.prepare(task,result['id'],plan.seconds,recorded_only=bool(recorded))
+    if publish:broker.prepare(task,result['id'],seconds,recorded_only=bool(recorded))
     return broker.public_plan(result)

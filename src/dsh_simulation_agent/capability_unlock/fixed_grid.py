@@ -1,6 +1,7 @@
 """Reviewed continuation policy for the paired 100W fixed design."""
 
 import math
+import re
 
 KEY = '__fixed_grid__'
 CASE = 'dd85338d13aeb069645a44550ff5a03eb1ced72e00f17a2567b7944052ee15b8'
@@ -11,6 +12,18 @@ POLICY = {'kind': '100w_fixed_grid.v1', 'solver_changes': CHANGE,
           'candidate_continuation': 'TEMPERATURE_STABILITY_ONLY',
           'input_native_iteration': 2500,
           'reserve_seconds_per_remaining_job': 2250}
+REFINEMENT_ANGLES = ANGLES + ((-45,0),(0,-45),(0,45),(45,0),
+                              (0,22.5),(22.5,0),(22.5,22.5),(22.5,45),(45,22.5))
+REFINEMENT_SECONDS = 21600
+REFINEMENT_POLICY = {**POLICY,'kind':'100w_fixed_grid_refinement.v1',
+    'wall_budget_seconds':REFINEMENT_SECONDS,
+    'reserve_seconds_per_remaining_job':2000,
+    'reuse_execution_id':'execution-0818e6cbdbdf487ea4ff88b2649adb88',
+    'reuse_execution_sha256':'c517c7d39d00708aaeb90af38d5f5c4ffbdbe9455ed198aaf687ae01e984e613'}
+
+
+def is_refinement(grid):
+    return bool(grid and grid.get('kind') == REFINEMENT_POLICY['kind'])
 
 
 def request(plan):
@@ -20,16 +33,26 @@ def request(plan):
     variables = {b.get('object_name'): key for key, b in bindings.items() if key != KEY}
     names = ('ambient_inlet_plus', 'ambient_inlet_minus')
     proposal = plan['proposal']
-    if (bindings[KEY] != POLICY or len(bindings) != 3 or set(variables) != set(names)
+    policy = bindings[KEY]
+    refined = is_refinement(policy)
+    base = REFINEMENT_POLICY if refined else POLICY
+    hashes = policy.get('reuse_job_results',{})
+    if refined and (not isinstance(hashes,dict) or len(hashes)!=6 or any(not re.fullmatch(r'job-[a-f0-9]{20}',k)
+            or not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for k,v in hashes.items())):
+        raise ValueError('EXACT_REFINEMENT_REUSE_RECEIPTS_REQUIRED')
+    angles = REFINEMENT_ANGLES if refined else ANGLES
+    if (policy != (base|{'reuse_job_results':hashes} if refined else base)
+            or len(bindings) != 3 or set(variables) != set(names)
             or any(b.get('kind') != 'inlet_direction_angle_xy' for key, b in bindings.items() if key != KEY)
             or plan.get('mode') != 'fixed_points' or plan.get('verify_best') is not True
-            or plan.get('seconds') != 14400 or proposal['termination']['max_trials'] != 5
-            or proposal['termination']['max_wall_time_seconds'] != plan['seconds']):
+            or plan.get('seconds') != 14400
+            or proposal['termination']['max_trials'] != (len(angles)-len(ANGLES) if refined else len(angles))
+            or proposal['termination']['max_wall_time_seconds'] != (REFINEMENT_SECONDS if refined else plan['seconds'])):
         raise ValueError('EXACT_100W_FIXED_GRID_CONTRACT_REQUIRED')
-    expected = [dict(zip((variables[n] for n in names), angles)) for angles in ANGLES]
+    expected = [dict(zip((variables[n] for n in names), point)) for point in angles]
     if plan.get('points') != expected:
         raise ValueError('APPROVED_FIXED_GRID_POINTS_REQUIRED')
-    return POLICY
+    return policy
 
 
 def require_identity(case_sha, data_sha):

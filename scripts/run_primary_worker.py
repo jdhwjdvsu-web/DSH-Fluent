@@ -11,7 +11,7 @@ os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 # Resource ceiling; each compiled campaign carries its own smaller compute budget.
 os.environ['DSH_FLUENT_TRIAL_BUDGET'] = '101'
 os.environ['DSH_FLUENT_TRIAL_TIMEOUT_SECONDS'] = '7200'
-os.environ['DSH_FLUENT_CAMPAIGN_TIMEOUT_SECONDS'] = '14400'
+os.environ['DSH_FLUENT_CAMPAIGN_TIMEOUT_SECONDS'] = '21600'
 assets_path=ROOT.parent/'runtime-assets.json'
 assets=json.loads(assets_path.read_text(encoding='utf-8')) if assets_path.is_file() else {}
 sys.argv = ['dsh_fluent_worker.mcp_server', '--host', '127.0.0.1', '--port', '18839',

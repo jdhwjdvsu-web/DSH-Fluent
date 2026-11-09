@@ -48,9 +48,11 @@ class SingleWorkerJobService:
             raise ValueError('UNCONFIRMED_ORPHAN_BLOCKS_NEW_JOB')
         budget=(spec.experiment_spec.get('execution_contract') or {}).get('compute_budget')
         if budget is not None:
+            grid=(spec.experiment_spec.get('execution_contract') or {}).get('fixed_grid') or {}
+            maximum_seconds=21600 if grid.get('kind')=='100w_fixed_grid_refinement.v1' else 14400
             if (not isinstance(budget,dict) or set(budget)!={'evaluations','seconds'}
                     or type(budget['evaluations']) is not int or not 1<=budget['evaluations']<=101
-                    or type(budget['seconds']) is not int or not 1<=budget['seconds']<=14400):
+                    or type(budget['seconds']) is not int or not 1<=budget['seconds']<=maximum_seconds):
                 raise ValueError('INVALID_PLAN_COMPUTE_BUDGET')
             # Count durable reservations, including failed/uncertain work after restart.
             peers=[json.loads(p.read_text(encoding='utf-8')) for p in self.store.jobs_root.glob('*/job.json')]

@@ -265,7 +265,7 @@ class OwnedNative:
 
     def reserve_runtime(self, seconds):
         """Apply the computation's finite runtime budget for the current task."""
-        if type(seconds) is not int or not 1 <= seconds <= 14400:
+        if type(seconds) is not int or not 1 <= seconds <= 21600:
             raise ValueError('BOUNDED_RUNTIME_SECONDS_REQUIRED')
         with self.lock:
             if self.timer:

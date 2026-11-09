@@ -11,7 +11,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, CondPageBreak
-from reportlab.graphics.shapes import Drawing, Line, String, PolyLine
+from reportlab.graphics.shapes import Drawing, Line, String, PolyLine, Circle, Polygon
 
 
 def measured_series(samples,field,log=False):
@@ -74,19 +74,52 @@ def render(value,path):
             for i,v in enumerate(item):yield from flatten(v,prefix+'['+str(i)+']')
         else:yield prefix,'NOT_AVAILABLE' if item is None else item
     closeouts=value.get('fixed_grid_closeouts',[])
+    refined=any(g.get('design')=='REFINED_GRID' for g in closeouts)
     grid_jobs={j['job_id']:j for grid in closeouts for j in grid.get('jobs',[])}
-    title='DSH-Fluent 五点科研复盘 / Fixed grid closeout' if closeouts else 'DSH-Fluent 实验报告 / Experiment report'
+    title=('DSH-Fluent 角度加密寻优 / Refined angle grid' if refined else
+           'DSH-Fluent 五点科研复盘 / Fixed grid closeout' if closeouts else 'DSH-Fluent 实验报告 / Experiment report')
     body.extend([paragraph(title,'Title'),paragraph(value['task_id']),paragraph(value['generated_at']),Spacer(1,10),paragraph(value['completeness']['note'])])
     for grid in closeouts:
-        heading('五点温度比较与独立复算 / Observed ranking and repeatability')
+        heading('固定点温度比较与独立复算 / Observed ranking and repeatability')
         table((k,grid.get(k)) for k in ('status','campaign_id','execution_id','compiled_plan_sha256',
                                        'independent_repeatability','improvement_status','improvement_verified'))
-        body.append(paragraph('排名仅适用于本次五点。ΔT = 本点 Tmax − 基线 Tmax。观测降幅 = −ΔT / 基线绝对温度（K）× 100%。'))
+        body.append(paragraph('排名仅适用于本次固定采样。ΔT = 本点 Tmax − 基线 Tmax。观测降幅 = −ΔT / 基线绝对温度（K）× 100%。'))
         table((str(p['rank'])+' · '+p['name'],
                f"{p['angles_deg'][0]:+g}° / {p['angles_deg'][1]:+g}°"
                f"    Tmax {p['tmax_K']:.6f} K    ΔT {p['delta_tmax_K']:+.6f} K    {p['reduction_pct_of_baseline_K']:+.5f}%")
               for p in grid['ranking'])
         body.append(paragraph('BEST_VERIFIED 表示同一候选从原始初场独立复算通过 Gate 和原容差。本轮的改善证据为相对单次合格基线的观测差，正式改善验证未评估。'))
+        if grid.get('design')=='REFINED_GRID' and grid['ranking']:
+            response=grid['response_surface']
+            heading('入口角度温度响应 / Measured response and fitted contours')
+            body.append(paragraph('颜色从蓝到红对应合格实测 Tmax 由低到高。菱形表示复用实测，圆形表示本轮新测。右侧曲线为二次拟合等高线。'))
+            graphic=Drawing(490,238)
+            lo=min(p['tmax_K'] for p in grid['ranking']);hi=max(p['tmax_K'] for p in grid['ranking'])
+            for offset, fitted in ((0,False),(245,True)):
+                x=lambda a:offset+38+(a+45)*1.9
+                y=lambda a:37+(a+45)*1.9
+                graphic.add(String(offset+38,224,'Quadratic fit only' if fitted else 'Measured Tmax (K)',fontSize=9))
+                for tick in (-45,-22.5,0,22.5,45):
+                    graphic.add(Line(x(tick),y(-45),x(tick),y(45),strokeColor=colors.lightgrey))
+                    graphic.add(Line(x(-45),y(tick),x(45),y(tick),strokeColor=colors.lightgrey))
+                    graphic.add(String(x(tick)-5,24,str(tick),fontSize=7))
+                    graphic.add(String(offset+14,y(tick)-3,str(tick),fontSize=7))
+                graphic.add(String(offset+93,10,'plus angle (deg)',fontSize=8))
+                graphic.add(String(offset+3,213,'minus angle',fontSize=7))
+                if fitted:
+                    for item in response.get('contours',[]):
+                        for a,b in item['segments']:
+                            graphic.add(Line(x(a[0]),y(a[1]),x(b[0]),y(b[1]),strokeColor=colors.HexColor('#66798d')))
+                for p in grid['ranking']:
+                    a,b=p['angles_deg'];px,py=x(a),y(b)
+                    ratio=(p['tmax_K']-lo)/max(hi-lo,1e-9)
+                    fill=colors.Color(.14+.73*ratio,.32-.09*ratio,.75-.59*ratio)
+                    if p['source']=='REUSED_MEASURED':
+                        graphic.add(Polygon([px-4,py,px,py+4,px+4,py,px,py-4],fillColor=fill,strokeColor=colors.white))
+                    else:
+                        graphic.add(Circle(px,py,3.8,fillColor=fill,strokeColor=colors.white))
+            body.append(graphic)
+            table((k,v) for k,v in response.items() if k!='contours')
         heading('状态来源与辅助证据 / Evidence scope')
         table((k,grid.get(k)) for k in ('association_status','temperature_comparability','particle_diagnostic_scope'))
         body.append(paragraph('Case/Data 关联依据各 Job 的受控成对加载回执。原生直接会话身份不可用时保留该状态。目录模型的整体物理有效性和新执行就绪性均未由本轮结果独立验证。'))
@@ -146,8 +179,8 @@ def render(value,path):
         heading('单点诊断 / Single-point diagnostic - not an optimum')
         table((key,diagnostic.get(key)) for key in ('experiment_mode','diagnostic_status','native_initial','approved_target','native_readback','numerical_readback','gate'))
     for grid in value.get('fixed_grid_experiments',[]):
-        heading('Courant 0.5 五点比较 / Fixed grid comparison')
-        table((p['name'],{k:p.get(k) for k in ('parameters','qualification','objective_value','elapsed_seconds')})
+        heading('Courant 0.5 固定点比较 / Fixed grid comparison')
+        table((p['name'],{k:p[k] for k in ('parameters','qualification','objective_value','tavg_K','iterations_actual','elapsed_seconds','historical_provenance') if k in p})
               for p in grid['points'])
         table((key,grid.get(key)) for key in ('best_status','best_params','best_value','verification'))
     heading('5. 温度结果、Gate 与独立复算 / Results, Gate and verification')

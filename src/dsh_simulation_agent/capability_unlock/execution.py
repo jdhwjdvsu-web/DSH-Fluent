@@ -448,7 +448,7 @@ class ExecutionBroker:
                 'verification':proof,'receipt_valid':valid,'additional_job_submitted':False}
 
     @staticmethod
-    async def _run_points(experiment,output,registry,plan,factory,*,deadline=None):
+    async def _run_points(experiment,output,registry,plan,factory,*,deadline=None,reuse=None):
         from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
         from dsh_fluent.verification import run_independent_verification,verification_is_trusted
         def mapped(spec,path):
@@ -460,7 +460,8 @@ class ExecutionBroker:
             reserve=grid['reserve_seconds_per_remaining_job']
             def can_start(jobs):
                 return deadline is not None and deadline-time.monotonic()>=jobs*reserve
-            rows=await ExecutionBroker._point_records(experiment,output,registry,points,factory,can_start=can_start)
+            options={'historical':reuse[0]} if reuse else {}
+            rows=await ExecutionBroker._point_records(experiment,output,registry,points,factory,can_start=can_start,**options)
         else:
             rows=await ExecutionBroker._point_records(experiment,output,registry,points,factory)
         if plan['payload'].get('diagnostic_target'):
@@ -468,6 +469,9 @@ class ExecutionBroker:
             return summary(plan['payload']['diagnostic_target'],rows)
         valid=[r for r in rows if r['gate']['passed']]
         summary={'points':rows,'solved_points':len(rows),'best_status':'NO_QUALIFIED_RESULT'}
+        if reuse:
+            summary['reused_points']=len(reuse[0])
+            summary['solved_points']=sum(not r.get('historical_provenance') for r in rows)
         if grid:
             summary['experiment_mode']='FIXED_GRID_OPTIMIZATION'
             baseline=rows[0] if rows else None
@@ -484,6 +488,12 @@ class ExecutionBroker:
         if valid:
             best=(min if experiment.semantic_spec.objective.direction=='minimize' else max)(valid,key=lambda r:r['objective_value'])
             summary.update(best_params=best['parameters'],best_value=best['objective_value'],best_status='BEST_OBSERVED')
+            if reuse and can_verify and best.get('historical_provenance'):
+                proof=reuse[1]
+                if not verification_is_trusted(proof,best['parameters'],best['objective_value']):
+                    raise ValueError('REUSED_WINNER_HAS_NO_QUALIFIED_INDEPENDENT_RECHECK')
+                summary.update(verification=proof,best_status='BEST_VERIFIED')
+                return summary
             if grid and can_verify and not can_start(1):
                 summary['verification']['reason']='INSUFFICIENT_VERIFICATION_BUDGET'
                 can_verify=False
@@ -555,7 +565,10 @@ class ExecutionBroker:
         self.controller.app.state.reviews.require(task,'mapping')
         plan, experiment, registry = self._current(task,identifier,recorded_only=recorded_only)
         c = self.controller
-        if type(seconds) is not int or not 1<=seconds<=14400:
+        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
+        refined=fixed_grid.is_refinement(grid)
+        if (type(seconds) is not int or not 1<=seconds<=(fixed_grid.REFINEMENT_SECONDS if refined else 14400)
+                or refined and seconds!=fixed_grid.REFINEMENT_SECONDS):
             raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
         if seconds<experiment.resolved_task.task.termination.max_wall_time_seconds:
             raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL')
@@ -612,6 +625,7 @@ class ExecutionBroker:
         if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
         validate_experiment(experiment,registry)
         output = c.task_output(task,plan_id)/'campaign'
+        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
         def action():
             if output.exists():raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
             remaining=plan['seconds']
@@ -621,12 +635,15 @@ class ExecutionBroker:
             # consumption never extends the original approved hard deadline.
             remaining=math.floor(remaining)
             if remaining < 1:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
+            reuse=None
+            if fixed_grid.is_refinement(grid):
+                from .fixed_grid_reuse import qualify
+                reuse=qualify(self,experiment,grid,plan['payload']['fixed_points'])
             output.mkdir()
             deadline=time.monotonic()+remaining
             native_for(c,task,session).reserve_runtime(remaining)
             # The validated campaign has a finite monotonic deadline.
             state = {'trials':0,'verification':0,'failed':False,'names':set()}
-            grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
             def guard():
                 current_review=c.app.state.reviews.require(task,'execution')
                 if (current_review['review']['id']!=approved['review']['id'] or
@@ -686,6 +703,7 @@ class ExecutionBroker:
             try:
                 if plan['execution_kind']=='FIXED_POINTS':
                     options={'deadline':deadline} if grid else {}
+                    if reuse:options['reuse']=reuse
                     result=asyncio.run(self._run_points(experiment,output,registry,plan,factory,**options))
                 elif plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
                     result=asyncio.run(self._run_fixed_pair(experiment,output,registry,plan['payload']['fixed_points'],factory))
@@ -698,7 +716,8 @@ class ExecutionBroker:
                 # not in the model's context window or the event projection.
                 summary={k:v for k,v in result.items() if k not in {'points','trials','best_trial'}}
                 summary['points']=[{k:v for k,v in row.items() if k in {'name','objective_value','reports','diagnostic_reports',
-                    'parameters','gate','status','qualification','saved_case_data','solver_diagnostics','elapsed_seconds'}} for row in result.get('points',[])]
+                    'parameters','gate','status','qualification','saved_case_data','solver_diagnostics','elapsed_seconds',
+                    'tavg_K','iterations_actual','historical_provenance'}} for row in result.get('points',[])]
                 return {'output':str(output),'summary':summary}
             finally:
                 # A lost Controller transport must not terminate a Job that the
@@ -733,7 +752,7 @@ class ExecutionBroker:
 
 
     @staticmethod
-    async def _point_records(experiment,output,registry,points,factory,*,can_start=None):
+    async def _point_records(experiment,output,registry,points,factory,*,can_start=None,historical=None):
         """Shared fixed-design evaluation using the original adapter and Gate."""
         from dsh_fluent.experiment_orchestrator import MappingRunnerAdapter
         from dsh_fluent.validity import evaluate_result_gate
@@ -741,14 +760,23 @@ class ExecutionBroker:
         runner=MappingRunnerAdapter(experiment.semantic_spec,output,native_spec=experiment.native_spec,
             resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         records=[]
+        historical=historical or {}
+        remaining=sum(p['name'] not in historical for p in points)
         try:
             await runner.open_session()
             for i,point in enumerate(points):
-                if can_start and not can_start(len(points)-i+1):
+                if point['name'] in historical:
+                    records.append(historical[point['name']])
+                    continue
+                if can_start and not can_start(remaining+1):
                     break
+                remaining-=1
                 result=await runner.evaluate_point(point['parameters'],name=point['name'],artifact_stem=f'point-{i:04d}')
                 gate=evaluate_result_gate(experiment.semantic_spec,result)
                 row={**result,'name':point['name'],'gate':gate.to_dict()}
+                if historical:
+                    temperatures=(result.get('diagnostic_capture') or {}).get('history',{}).get('records',[])
+                    row['tavg_K']=temperatures[-1]['reports']['heater_avg_temperature'] if temperatures else None
                 if can_start:
                     if not fixed_grid.evidence_complete(result):
                         row['qualification']='EVIDENCE_INCOMPLETE'

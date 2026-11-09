@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -106,3 +107,48 @@ def test_live_native_report_needs_loaded_anchor_and_contiguous_current_rows(tmp_
     job=dict(counts,job_id='baseline')
     scoped=scope_samples([{'job_id':'baseline','iteration':2500},{'job_id':'baseline','iteration':2501}], [job])
     assert [(s['sample_scope'],s['added_iteration']) for s in scoped]==[('loaded_data',0),('current_job',1)]
+
+
+@pytest.mark.parametrize('new_winner',[True,False])
+def test_refinement_skips_archived_solves_and_rechecks_only_a_new_winner(tmp_path,monkeypatch,new_winner):
+    from dsh_simulation_agent.capability_unlock.execution import ExecutionBroker
+    from dsh_fluent.validity import GateResult
+    from dsh_fluent.task_schema import SolverRequirements
+    from dsh_fluent import experiment_orchestrator, validity, verification
+
+    points=[{'name':'baseline' if i==0 else f'p{i}','parameters':{'plus':a,'minus':b}}
+            for i,(a,b) in enumerate(fixed_grid.REFINEMENT_ANGLES)]
+    archived={p['name']:{**p,'gate':{'passed':True},'qualification':'PASS',
+                        'objective_value':330-i*.25,'historical_provenance':{'job_id':f'old-{i}'}}
+              for i,p in enumerate(points[:5])}
+    def receipt(parameters,value):
+        return {'status':'verified','verified':True,'identity_valid':True,'baseline_reloaded':True,
+                'parameters':parameters,'reference_objective':value,'verification_objective':value,
+                'absolute_difference':0.,'allowed_difference':1e-6,'gate':{'passed':True,'status':'PASS'},
+                'verification_contract_sha256':'a'*64}
+    previous=receipt(points[4]['parameters'],329.)
+    previous['historical_provenance']={'job_id':'original-recheck'}
+    calls=[]
+    class Boundary:
+        def __init__(self,*a,**kw):pass
+        async def open_session(self):pass
+        async def close_session(self):pass
+        async def evaluate_point(self,parameters,*,name,artifact_stem):
+            calls.append(name)
+            return {'objective_value':328. if new_winner and name=='p5' else 331.,'parameters':parameters}
+    async def recheck(spec,output,parameters,value,**kwargs):
+        calls.append('fresh-recheck')
+        return receipt(parameters,value)
+    monkeypatch.setattr(experiment_orchestrator,'MappingRunnerAdapter',Boundary)
+    monkeypatch.setattr(validity,'evaluate_result_gate',lambda *_:GateResult(True))
+    monkeypatch.setattr(fixed_grid,'evidence_complete',lambda _:True)
+    monkeypatch.setattr(verification,'run_independent_verification',recheck)
+    experiment=SimpleNamespace(native_spec=SimpleNamespace(execution_contract={'fixed_grid':fixed_grid.REFINEMENT_POLICY}),
+        semantic_spec=SimpleNamespace(objective=SimpleNamespace(direction='minimize')),
+        resolved_task=SimpleNamespace(task=SimpleNamespace(solver_requirements=SolverRequirements())))
+    result=asyncio.run(ExecutionBroker._run_points(experiment,tmp_path,None,
+        {'payload':{'fixed_points':points},'verification_limit':1},None,deadline=time.monotonic()+21600,
+        reuse=(archived,previous)))
+    assert calls==[p['name'] for p in points[5:]]+(['fresh-recheck'] if new_winner else [])
+    assert len(result['points'])==14 and result['solved_points']==9 and result['reused_points']==5
+    assert result['best_status']=='BEST_VERIFIED'

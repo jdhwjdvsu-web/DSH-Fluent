@@ -5,6 +5,7 @@ import re
 
 from dsh_fluent.verification import verification_is_trusted
 
+from .fixed_grid import is_refinement
 from .resources import digest
 
 
@@ -94,18 +95,29 @@ def project(run, record, campaign):
     inlet_keys = [next(key for key,binding in bindings.items() if binding.get('object_name')==name)
                   for name in ('ambient_inlet_plus','ambient_inlet_minus')]
     gate_results = {job['trial_id']:job for job in run['jobs']}
+    grid = spec['execution_contract']['fixed_grid']
+    refined = is_refinement(grid)
+    def archived(provenance):
+        return bool(refined and provenance and provenance.get('execution_id')==grid['reuse_execution_id']
+                    and provenance.get('job_id') in grid['reuse_job_results']
+                    and provenance.get('result_sha256')==grid['reuse_job_results'][provenance['job_id']])
     ranked = []
+    reused = set()
     for point in points:
         name = point['name']
         job = by_name.get(name)
         value = point.get('objective_value')
-        if (point.get('qualification') == 'PASS' and job and job['complete'] and job['gate'] == 'PASS'
-                and any(p['name'] == name and p['parameters'] == point['parameters'] for p in approved)
-                and type(value) in (int,float) and math.isfinite(value) and value > 0
-                and value == gate_results[name].get('objective_value')):
+        provenance=point.get('historical_provenance')
+        same_point=any(p['name']==name and p['parameters']==point['parameters'] for p in approved)
+        historical=same_point and archived(provenance) and point.get('gate',{}).get('passed') is True
+        if historical:reused.add(name)
+        current=job and job['complete'] and job['gate']=='PASS' and value==gate_results[name].get('objective_value')
+        if (point.get('qualification')=='PASS' and (current or historical)
+                and same_point and type(value) in (int,float) and math.isfinite(value) and value>0):
             ranked.append({'name':name,'parameters':point['parameters'],
                            'angles_deg':[point['parameters'][k] for k in inlet_keys],
-                           'tmax_K':value,'job_id':job['job_id']})
+                           'tmax_K':value,'job_id':provenance['job_id'] if historical else job['job_id'],
+                           **({'source':'REUSED_MEASURED' if historical else 'NEW_MEASURED'} if refined else {})})
     baseline = next((p['tmax_K'] for p in ranked if p['name']=='baseline'),None)
     ranking = []
     if baseline is not None:
@@ -116,12 +128,13 @@ def project(run, record, campaign):
     recompute = by_name.get('independent-best-verification') or {}
     winner = next((p for p in ranking if p['parameters'] == summary.get('best_params')
                    and p['tmax_K'] == summary.get('best_value')),None)
-    repeated = bool(winner and recompute.get('complete') and recompute.get('gate') == 'PASS'
+    archived_recheck=archived(proof.get('historical_provenance'))
+    repeated = bool(winner and (archived_recheck or recompute.get('complete') and recompute.get('gate') == 'PASS')
                     and verification_is_trusted(proof,winner['parameters'],winner['tmax_K']))
-    grid_complete = all((by_name.get(p['name']) or {}).get('complete') for p in approved)
-    recompute_complete = (recompute.get('complete') if recompute else proof.get('status')=='NOT_RUN')
+    grid_complete = all(p['name'] in reused or (by_name.get(p['name']) or {}).get('complete') for p in approved)
+    recompute_complete = archived_recheck and repeated or (recompute.get('complete') if recompute else proof.get('status')=='NOT_RUN')
     complete = grid_complete and recompute_complete
-    return {
+    result = {
         'status':'COMPLETE' if complete else 'EVIDENCE_INCOMPLETE',
         'execution_id':run['plan'], 'campaign_id':campaign, 'compiled_plan_sha256':record['sha256'],
         'worker_spec_sha256':spec_sha, 'jobs':jobs, 'ranking':ranking, 'baseline_tmax_K':baseline,
@@ -132,3 +145,7 @@ def project(run, record, campaign):
         'improvement_verified':proof.get('improvement_verified'), 'improvement_status':proof.get('improvement_status','NOT_ASSESSED'),
         'particle_diagnostic_scope':'OUTSIDE_APPROVED_THERMAL_EVIDENCE; NATIVE_DPM_STATE_NOT_VERIFIED',
     }
+    if refined:
+        from .response_surface import fit
+        result.update(design='REFINED_GRID',point_count=len(approved),reused_points=len(reused),response_surface=fit(ranking))
+    return result
