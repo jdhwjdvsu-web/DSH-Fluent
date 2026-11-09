@@ -73,13 +73,37 @@ def render(value,path):
             if not item:yield prefix,'NOT_AVAILABLE'
             for i,v in enumerate(item):yield from flatten(v,prefix+'['+str(i)+']')
         else:yield prefix,'NOT_AVAILABLE' if item is None else item
-    body.extend([paragraph('DSH-Fluent 实验报告 / Experiment report','Title'),paragraph(value['task_id']),paragraph(value['generated_at']),Spacer(1,10),paragraph(value['completeness']['note'])])
+    closeouts=value.get('fixed_grid_closeouts',[])
+    grid_jobs={j['job_id']:j for grid in closeouts for j in grid.get('jobs',[])}
+    title='DSH-Fluent 五点科研复盘 / Fixed grid closeout' if closeouts else 'DSH-Fluent 实验报告 / Experiment report'
+    body.extend([paragraph(title,'Title'),paragraph(value['task_id']),paragraph(value['generated_at']),Spacer(1,10),paragraph(value['completeness']['note'])])
+    for grid in closeouts:
+        heading('五点温度比较与独立复算 / Observed ranking and repeatability')
+        table((k,grid.get(k)) for k in ('status','campaign_id','execution_id','compiled_plan_sha256',
+                                       'independent_repeatability','improvement_status','improvement_verified'))
+        body.append(paragraph('排名仅适用于本次五点。ΔT = 本点 Tmax − 基线 Tmax。观测降幅 = −ΔT / 基线绝对温度（K）× 100%。'))
+        table((str(p['rank'])+' · '+p['name'],
+               f"{p['angles_deg'][0]:+g}° / {p['angles_deg'][1]:+g}°"
+               f"    Tmax {p['tmax_K']:.6f} K    ΔT {p['delta_tmax_K']:+.6f} K    {p['reduction_pct_of_baseline_K']:+.5f}%")
+              for p in grid['ranking'])
+        body.append(paragraph('BEST_VERIFIED 表示同一候选从原始初场独立复算通过 Gate 和原容差。本轮的改善证据为相对单次合格基线的观测差，正式改善验证未评估。'))
+        heading('状态来源与辅助证据 / Evidence scope')
+        table((k,grid.get(k)) for k in ('association_status','temperature_comparability','particle_diagnostic_scope'))
+        body.append(paragraph('Case/Data 关联依据各 Job 的受控成对加载回执。原生直接会话身份不可用时保留该状态。目录模型的整体物理有效性和新执行就绪性均未由本轮结果独立验证。'))
+        body.append(paragraph('残差用于各 Job 的原 Gate。记录未包含原生归一化配置，残差幅值跨点可比性未证实。粒子质量核算超出本次热学证据范围，原生 DPM 开关未核验。'))
+        body.append(paragraph('本轮采集使用 Fluent 原生 report_files。仅原生字段快照适配使用 native_profile_sha256。未配置该适配时，该哈希不适用。'))
+        for j in grid.get('jobs',[]):
+            table([(j['job_id'],{k:v for k,v in j.items() if k not in {'job_id','native_profile_sha256'}})])
     heading('1. 模型、Case/Data 身份与任务 / Identity')
     if value.get('execution_version'):
         details={k:v for k,v in (value.get('execution_version_details') or {}).items() if k!='plan_object'}
+        if details.get('legacy') is True:
+            body.append(paragraph('legacy: 标识初次执行取自原审阅草案的版本投影。Execution ID 对应批准计划，Campaign ID 取自持久化执行清单。'))
         table(flatten({'execution_version':value['execution_version'],'execution_version_details':details}))
     identity=dict(value['identity'])
     if value.get('execution_version') and 'goal' in identity:identity['original_task_goal']=identity.pop('goal')
+    if closeouts:
+        body.append(paragraph('以下模型字段来自任务绑定时的目录快照。运行证据见前述状态来源。'))
     table(flatten(identity))
     heading('2. 科学配置与三次科研审批 / Scientific configuration')
     scientific=value['scientific_configuration']
@@ -138,7 +162,12 @@ def render(value,path):
         capture=(job.get('result') or {}).get('diagnostic_capture')
         if not capture:continue
         heading('原生诊断采集 / Native diagnostic capture - '+job['job_id'])
-        table(flatten({k:v for k,v in capture.items() if k not in {'history','field_snapshots'}}))
+        capture_details={k:v for k,v in capture.items() if k not in {'history','field_snapshots'}}
+        if grid_jobs.get(job['job_id'],{}).get('native_profile_status')=='NOT_APPLICABLE_REPORT_FILES_ONLY':
+            provenance=dict(capture_details['provenance'])
+            provenance.pop('native_profile_sha256',None)
+            capture_details['provenance']=provenance|{'native_profile_status':'NOT_APPLICABLE_REPORT_FILES_ONLY'}
+        table(flatten(capture_details))
         history=capture.get('history') or {}
         table(flatten({'history':{k:v for k,v in history.items() if k!='records'},'record_count':len(history.get('records',[]))}))
         if capture.get('field_snapshots'):

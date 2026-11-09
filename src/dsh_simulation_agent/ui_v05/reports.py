@@ -24,10 +24,17 @@ def snapshot(app,task_id,execution_version='current'):
     if selected:
         with app.state.store.db() as db:
             row=db.execute("SELECT * FROM ui_drafts WHERE task_id=? AND stage='execution' AND sha=? ORDER BY version DESC LIMIT 1",(task_id,selected['execution_sha'])).fetchone()
-            review=db.execute("SELECT * FROM ui_reviews WHERE task_id=? AND stage='execution' AND draft_sha=? ORDER BY rowid DESC LIMIT 1",(task_id,selected['execution_sha'])).fetchone()
+            review=db.execute("""SELECT r.*, a.payload AS authority_payload FROM ui_reviews r
+                LEFT JOIN ui_review_authorities a ON a.review_id=r.id
+                WHERE r.task_id=? AND r.stage='execution' AND r.draft_sha=?
+                ORDER BY r.rowid DESC LIMIT 1""",(task_id,selected['execution_sha'])).fetchone()
         if row:
             draft=dict(row);draft['payload']=json.loads(draft['payload'])
-            state['stages']['execution']={'draft':draft,'review':dict(review) if review else None,
+            decision=dict(review) if review else None
+            if decision:
+                authority=decision.pop('authority_payload')
+                if authority:decision['authority']=json.loads(authority)
+            state['stages']['execution']={'draft':draft,'review':decision,
                 'status':'REVIEWED' if review and review['decision']=='accept' else 'AWAITING_REVIEW'}
     data=monitor(app,task_id,0,10000,execution_version)
     while data['has_more']:
@@ -48,14 +55,20 @@ def snapshot(app,task_id,execution_version='current'):
                        for r in runs if r.get('error'))
     elapsed=[(j.get('result') or {}).get('elapsed_seconds') for j in jobs]
     recorded_elapsed=sum(elapsed) if elapsed and all(isinstance(v,(int,float)) for v in elapsed) else None
-    final_temperatures={p['job_id']:{k:p.get(k) for k in ('job_id','iteration','temperatures','observed_at','source')}
-                        for p in data['points'] if p.get('temperatures')}
+    final_temperatures={}
+    for p in data['points']:
+        if p.get('sample_scope')!='current_job' or not p.get('temperatures'):continue
+        previous=final_temperatures.get(p['job_id'])
+        if previous and previous['iteration']>=p['iteration']:continue
+        final_temperatures[p['job_id']]={k:p.get(k) for k in (
+            'job_id','iteration','added_iteration','temperatures','observed_at','source')}
     return dict(schema_version=1,task_id=task_id,generated_at=now(),identity=state['binding'],
         execution_version=selected['version_id'] if selected else 'all',execution_version_details=selected,
         scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
         calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
         diagnostic_experiments=[r.get('result',{}).get('summary') for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='SINGLE_POINT_DIAGNOSTIC'],
         fixed_grid_experiments=[r['result']['summary'] for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='FIXED_GRID_OPTIMIZATION'],
+        fixed_grid_closeouts=[r['closeout'] for r in runs if r.get('closeout')],
         monitor=data,temperature_results=list(final_temperatures.values()) or {'status':'NOT_AVAILABLE'},
         gate=[{'job_id':j['job_id'],'gate':j.get('gate'),'convergence':(j.get('result') or {}).get('convergence'),
                             'thermal_guard':(j.get('result') or {}).get('thermal_guard'),'diagnostic_capture':capture_summary((j.get('result') or {}).get('diagnostic_capture'))} for j in jobs] or {'status':'NOT_RUN'},

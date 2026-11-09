@@ -315,6 +315,8 @@ class ExecutionBroker:
             plan,_,_=self._current(task,plan_id)
             return {'plan_id':plan_id,'status':'PREPARED','budget':{k:plan[k] for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
         value=dict(run)
+        grid_summary=(run.get('result') or {}).get('summary',{})
+        grid=grid_summary.get('experiment_mode')=='FIXED_GRID_OPTIMIZATION'
         if run.get('budget_seconds'):
             value['remaining_budget_seconds']=max(0,math.floor(
                 run['deadline_utc']-(run.get('finished_utc') or time.time())))
@@ -335,6 +337,11 @@ class ExecutionBroker:
                         persisted=json.loads((folder/'job.json').read_text(encoding='utf-8'))
                         job.update(worker_state=persisted['state'],error=persisted.get('error'),
                             **{k:persisted.get(k) for k in ('created_at','started_at','updated_at','finished_at')})
+                        if grid:
+                            worker_spec=persisted['job_spec']
+                            job['worker_binding']={'job_id':persisted['job_id'],'payload_sha256':persisted['payload_sha256'],
+                                'trial_id':worker_spec['trial_id'],'campaign_id':worker_spec['campaign_id'],
+                                'spec_sha256':digest(worker_spec['experiment_spec'])}
                         proof_path=folder/'termination-check.json'
                         if proof_path.is_file():
                             proof=json.loads(proof_path.read_text(encoding='utf-8'))
@@ -358,6 +365,14 @@ class ExecutionBroker:
         if value['status']=='RECOVERY_REQUIRED_NO_AUTOMATIC_RETRY' and completed.is_file():
             result=json.loads(completed.read_text(encoding='utf-8'))
             value.update(status='FINISHED',result={'output':str(output),'summary':{k:v for k,v in result.items() if k not in {'points','trials','best_trial'}}})
+        if grid:
+            from .fixed_grid_closeout import project
+            path=safe_path(self.controller.workspace,self.controller.workspace/'execution-plan-records'/(plan_id+'.json'))
+            try:
+                record=json.loads(path.read_text(encoding='utf-8'))
+            except (OSError,ValueError):
+                record={}
+            value['closeout']=project(value,record,self.versions.campaign_id(run))
         return value
 
     def recover_prepared(self):

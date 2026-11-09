@@ -33,6 +33,15 @@ class ExecutionVersions:
         with self.c.app.state.store.db() as db:
             db.execute('UPDATE ui_execution_versions SET payload=? WHERE version_id=?',(json.dumps(fields,ensure_ascii=False),row['version_id']))
 
+    def campaign_id(self,run):
+        """An execution plan ID is never a substitute for the Campaign manifest."""
+        if not run or not run.get('output'):return None
+        try:
+            path=safe_path(self.c.workspace,Path(run['output'])/'campaign.json',exists=True)
+            return json.loads(path.read_text(encoding='utf-8'))['campaign_id']
+        except (OSError,ValueError,KeyError):
+            return None
+
     def projection(self,task):
         self.db_ready();reviews=self.c.app.state.reviews
         state=reviews.current(task);draft=state['stages']['execution'].get('draft')
@@ -50,7 +59,8 @@ class ExecutionVersions:
             run=next((r for r in self.broker.runs.values() if r['task']==task and decision and r.get('review_id')==decision['id']),{})
             versions.append(dict(version_id='legacy:'+pid,number=d['version'],execution_sha=d['sha'],plan_id=pid,
                 created_at=d['created_at'],status=run.get('status','APPROVED' if decision and decision['decision']=='accept' else 'AWAITING_REVIEW'),
-                review_id=decision['id'] if decision else None,campaign_id=pid if run else None,legacy=True))
+                review_id=decision['id'] if decision else None,campaign_id=self.campaign_id(run),
+                version_origin='INITIAL_EXECUTION_DRAFT',legacy=True))
         for row in rows:
             v={**dict(row),**json.loads(row['payload'])};v.pop('payload',None)
             published=next((d for d in reversed(drafts) if json.loads(d['payload'])['content'].get('execution_version_id')==v['version_id']),None)
@@ -60,7 +70,8 @@ class ExecutionVersions:
             run=next((r for r in self.broker.runs.values() if r['task']==task and r.get('execution_version_id')==v['version_id']),{})
             status=run.get('status') or ('APPROVED' if decision and decision['decision']=='accept' else 'CHANGES_REQUESTED' if decision else v.get('status','PREPARING'))
             versions.append({k:v.get(k) for k in ('version_id','number','request_id','execution_sha','plan_id','base_execution_sha','created_at')}|
-                dict(status=status,review_id=decision['id'] if decision else None,campaign_id=v.get('plan_id') if run else None,
+                dict(status=status,review_id=decision['id'] if decision else None,campaign_id=self.campaign_id(run),
+                     version_origin='VERSION_LEDGER',
                      plan_object=v['plan_object'],compile_mode='RECORDED_EVIDENCE_NO_SOLVER'))
         current=next((v for v in versions if v['version_id']==current_id),None)
         if not current and draft:current=next((v for v in reversed(versions) if v.get('execution_sha')==draft['sha']),None)
