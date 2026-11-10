@@ -155,7 +155,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     from .history_archive import install as install_history_archive
     install_history_archive(app,workspace,security)
     from .delegations import install as install_delegations
-    install_delegations(app,security,reviews)
+    install_delegations(app,security,reviews,control)
 
     def owned(task_id):
         try:
