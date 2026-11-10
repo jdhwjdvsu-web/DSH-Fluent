@@ -80,8 +80,9 @@ class Delegations:
             if grid: record['scope'] = grid['kind']
             if human_prior_id:
                 record.update(human_prior_review_id=human_prior_id, allowed_stages=['mapping','execution'])
+            stored = {**record,'approved_plan_object':plan} if fixed_grid.is_extension(grid) else record
             db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
-                       (identifier, body.task_id, json.dumps(record, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
+                       (identifier, body.task_id, json.dumps(stored, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
         self.reviews.store.event(body.task_id, 'ui.diagnostic_delegation_registered', record)
         return {'delegation': record, 'credential': identifier + '.' + token}
 
@@ -113,6 +114,73 @@ class Delegations:
             plan = PlanObject.model_validate(draft['payload']['content']['plan_object']).model_dump()
             if fingerprint(plan) != record['plan_sha256']: raise ValueError('DELEGATED_PLAN_SCOPE_CHANGED')
         return {k: record[k] for k in ('id', 'kind', 'actor', 'authorization_reference', 'authorization_sha256', 'plan_sha256')}
+
+    def extension_plan(self, task, authority):
+        if not authority:return None
+        with self.reviews.store.db() as db:
+            row=db.execute('SELECT payload FROM ui_diagnostic_delegations WHERE id=? AND task_id=?',
+                           (authority['id'],task)).fetchone()
+        record=json.loads(row[0]) if row else {}
+        plan=record.get('approved_plan_object')
+        if plan is None:return None
+        from ..capability_unlock import fixed_grid
+        if (not fixed_grid.is_extension(fixed_grid.request(plan)) or fingerprint(plan)!=authority['plan_sha256']
+                or record['plan_sha256']!=authority['plan_sha256']):
+            raise ValueError('DELEGATED_EXTENSION_PLAN_CHANGED')
+        return plan
+
+
+def continue_extension(controller, task, session, stage, review, plan):
+    """Materialize the next draft through the registered tools; never submit a Job."""
+    reviews=controller.app.state.reviews
+    store=reviews.store
+    current=reviews.require(task,stage)
+    if current['review']['id']!=review['id'] or store.task(task)['stopped']:
+        raise ValueError('DELEGATED_EXTENSION_REVIEW_CHANGED')
+    next_stage={'prior':'mapping','mapping':'execution'}[stage]
+    if reviews.current(task)['stages'][next_stage].get('draft'):
+        return
+
+    def call(tool,args):
+        call_id='delegated-extension-'+uuid4().hex
+        result=controller.tools.call(tool,args,task_id=task,session_id=session,call_id=call_id)
+        key='tool-result:'+call_id
+        store.event(task,'tool.result',result,key=key)
+        if not result['ok']:
+            raise ValueError(result.get('error',{}).get('code','DELEGATED_EXTENSION_TOOL_FAILED'))
+        with store.db() as db:
+            event=db.execute('SELECT id FROM events WHERE task_id=? AND event_key=?',(task,key)).fetchone()[0]
+        return result['data'],event
+
+    if stage=='mapping':
+        content=current['draft']['payload']['content']
+        if fingerprint(content['plan_object'])!=fingerprint(plan):
+            raise ValueError('DELEGATED_EXTENSION_MAPPING_CHANGED')
+        call('simulation_prepare',{'snapshot_id':content['native_snapshot_id'],'plan_object':plan})
+        return
+
+    call('fluent_connect',{})
+    scan,event=call('simulation_scan',{})
+    groups={row['object_name']:row for row in scan['angle_controls']}
+    proposal=plan['proposal']
+    variables=[]
+    for var in proposal['variables']:
+        object_name=plan['bindings'][var['id']]['object_name']
+        row=groups[object_name]
+        if row['initial_angle_deg']!=var['initial_value']:
+            raise ValueError('DELEGATED_EXTENSION_NATIVE_INITIAL_CHANGED')
+        variables.append({'name':var['id'],'meaning':var['name'],'unit':'deg',
+            'range':f"{var['minimum']} to {var['maximum']}; initial {row['initial_angle_deg']}",
+            'object':object_name,'native_path':row['collection']+'.'+object_name+'.momentum.flow_direction',
+            'case_binding':row['coordinate_convention'],'software_support':'Registered independent XYZ adapter',
+            'verification':'Current native scan; Runner validates direction writes by readback'})
+    obj=proposal['objective']
+    call('workbench_publish',{'stage':'mapping','evidence_event_ids':[event],'content':{
+        'summary':'按本轮冻结合同映射两入口及温度目标，等待本轮映射审批。',
+        'evidence':[scan['snapshot_id']],'uncertainties':['原生稳定会话 UUID 不可用；同策略基线证据独立归档。'],
+        'blockers':[],'variables':variables,'objective':{'report':obj['metric_key'],'direction':obj['direction'],
+            'unit':obj['unit'],'definition':obj['semantic_metric']},
+        'constraints':proposal['preserved_conditions'],'native_snapshot_id':scan['snapshot_id'],'plan_object':plan}})
 
 
 def install(app, security, reviews):

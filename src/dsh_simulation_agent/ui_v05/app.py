@@ -344,7 +344,21 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                     controller.execution.versions.ensure_available(task_id)
                 elif body.decision!='accept' or not item.get('review') or item['review']['draft_sha']!=body.draft_sha:
                     raise ValueError('CAMPAIGN_RESERVED_REVIEW_IMMUTABLE')
+            extension=(app.state.diagnostic_delegations.extension_plan(task_id,authority)
+                       if controller and stage in ('prior','mapping') and body.decision=='accept' else None)
             review=reviews.review(task_id,stage,body.draft_sha,body.decision,body.feedback,body.request_id,authority=authority)
+            if extension:
+                from .delegations import continue_extension
+                async def advance_extension():
+                    previous=app.state.running.get(task_id)
+                    if previous and not previous.done():await asyncio.shield(previous)
+                    try:
+                        await asyncio.to_thread(continue_extension,controller,task_id,task['session_id'],stage,review,extension)
+                    except (ValueError,KeyError,OSError) as exc:
+                        app.state.store.event(task_id,'ui.execution.diagnostic',
+                            {'code':'DELEGATED_EXTENSION_CONTINUATION_FAILED','stage':stage,'error':str(exc)})
+                asyncio.create_task(advance_extension())
+                return {'review':review,'continuation_scheduled':True}
             if stage=='execution' and controller and reviews.current(task_id)['stages']['execution']['draft']['payload']['content'].get('execution_version_id') and body.decision=='revise':
                 # Revision requests do not launch the native solver to compile a review.
                 return {'review':review,'continuation_scheduled':False,'execution_version_revision_required':True}

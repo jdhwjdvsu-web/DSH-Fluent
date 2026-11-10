@@ -105,3 +105,48 @@ def test_local_delegation_keeps_existing_human_prior_and_covers_remaining_stages
         assert r.status_code==200,r.text
         assert r.json()['review']['authority']['actor']=='Codex'
     assert 'authority' not in app.state.reviews.require(t['id'],'prior')['review']
+
+
+def test_extension_delegation_advances_registered_drafts_and_launches_only_after_third_review(dev,monkeypatch):
+    import time
+    from dsh_simulation_agent.capability_unlock import fixed_grid
+    app,c,h,t,_,body,admin=provision(dev)
+    monkeypatch.setattr(fixed_grid,'require_identity',lambda *_:None)
+    bindings={s:{'kind':'inlet_direction_angle_xy','object_name':'ambient_inlet_'+s} for s in ('plus','minus')}
+    plan={'proposal':{'variables':[dict(id=s,name=s,initial_value=0,minimum=-45,maximum=45) for s in bindings],
+            'objective':{'metric_key':'temp','direction':'minimize','unit':'K','semantic_metric':'Tmax'},
+            'preserved_conditions':['original Gate'],'termination':{'max_trials':9,'max_wall_time_seconds':21600}},
+        'bindings':{**bindings,fixed_grid.KEY:{**fixed_grid.EXTENSION_POLICY,
+            'reuse_job_results':{f'job-{i:020x}':'a'*64 for i in range(5)}}},
+        'points':[dict(zip(bindings,p)) for p in fixed_grid.EXTENSION_ANGLES],
+        'mode':'fixed_points','verify_best':True,'seconds':14400,'prior':'NONE'}
+    grant=c.post('/internal/diagnostic-delegations',headers=admin,json={**body,'plan_object':plan}).json()
+    assert 'approved_plan_object' not in grant['delegation']
+    headers={**h,'x-ui-delegation':grant['credential']}
+    calls=[]
+    def call(name,args,**kwargs):
+        calls.append(name);data={}
+        if name=='simulation_scan':
+            data={'snapshot_id':'OFFLINE_SCAN','angle_controls':[dict(object_name=b['object_name'],
+                initial_angle_deg=0,collection='pressure_inlet',coordinate_convention='XY') for b in bindings.values()]}
+        elif name=='workbench_publish':
+            app.state.reviews.publish(t['id'],args['stage'],args['content'],args['evidence_event_ids'])
+        elif name=='simulation_prepare':
+            assert args['snapshot_id']=='OFFLINE_SCAN'
+            publish(app,t,'execution',{'plan_object':args['plan_object'],'plan_id':'OFFLINE_EXECUTION'})
+        return {'ok':True,'data':data}
+    monkeypatch.setattr(app.state.capability.tools,'call',call)
+    monkeypatch.setattr(app.state.capability.execution,'start',lambda *a:calls.append('original_start') or {'status':'OFFLINE'})
+    publish(app,t,'prior',{'mode':'NONE'})
+    for stage in ('prior','mapping','execution'):
+        for _ in range(60):
+            draft=app.state.reviews.current(t['id'])['stages'][stage]['draft']
+            if draft:break
+            time.sleep(.02)
+        assert draft
+        assert 'original_start' not in calls
+        r=c.post(f"/api/ui/tasks/{t['id']}/reviews/{stage}",headers=headers,json={'request_id':uuid4().hex,
+                  'draft_sha':draft['sha'],'decision':'accept','feedback':'Offline delegated extension fixture'})
+        assert r.status_code==200,r.text
+        assert r.json()['review']['authority']['id']==grant['delegation']['id']
+    assert calls==['fluent_connect','simulation_scan','workbench_publish','simulation_prepare','original_start']
