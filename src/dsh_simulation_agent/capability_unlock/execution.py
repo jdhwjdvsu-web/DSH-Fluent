@@ -144,7 +144,43 @@ class ExecutionBroker:
             self._launch(task,session,plan_id,plan,run)
             return dict(run)
 
-    def _launch(self,task,session,plan_id,plan,run):
+    def resume(self,task,session,plan_id,authority):
+        """Resume only the locally reconciled baseline case, never replay a Job."""
+        with self.lock:
+            c=self.controller
+            run=self.runs.get(plan_id)
+            approval=c.app.state.reviews.require(task,'execution')
+            if (not run or (run['task'],run['session'])!=(task,session)
+                    or run['review_id']!=approval['review']['id']
+                    or not authority or authority!=approval['review'].get('authority')):
+                raise ValueError('RESUME_ORIGINAL_DELEGATED_APPROVAL_REQUIRED')
+            if run.get('recovery'):
+                return dict(run)
+            if run['status']!='FAILED_REQUIRES_REVIEW' or run.get('error')!='SCIENTIFIC_PLAN_CHANGED_DURING_EXECUTION':
+                raise ValueError('RESUME_HANDLE_RACE_REQUIRED')
+            plan,experiment,_=self.restore_plan(plan_id)
+            card=approval['draft']['payload']['content']
+            alias=self.restore_plan(card['plan_id'])[0]
+            grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
+            if (not fixed_grid.is_local(grid) or alias['id']==plan_id
+                    or (alias['task'],alias['session'],alias['sha256'])!=(task,session,plan['sha256'])
+                    or alias['payload']!=plan['payload'] or card['plan_object']!=plan['plan_object']
+                    or self.scientific_contract(self.public_plan(plan))!=card['compiled_contract']
+                    or (plan['task'],plan['session'])!=(task,session)
+                    or run['budget_seconds']!=plan['seconds'] or time.time()>=run['deadline_utc']
+                    or c.app.state.store.task(task)['stopped']):
+                raise ValueError('RESUME_FROZEN_PLAN_OR_BUDGET_MISMATCH')
+            run['recovery']={'prior_error':run['error'],'prior_finished_utc':run['finished_utc'],
+                'approval_draft_sha256':approval['draft']['sha'],'approval_plan_handle':alias['id'],
+                'compiled_sha256':plan['sha256'],'authority':authority}
+            run.pop('finished_utc')
+            run.update(status='RUNNING',phase='RECONCILING_BASELINE')
+            self._save()
+            c.app.state.store.event(task,'ui.execution.resume_requested',{'plan':plan_id,**run['recovery']})
+            self._launch(task,session,plan_id,plan,run,recover=True)
+            return dict(run)
+
+    def _launch(self,task,session,plan_id,plan,run,*,recover=False):
         c=self.controller
         def worker():
             try:
@@ -152,7 +188,8 @@ class ExecutionBroker:
                     self.versions.preflight(task,session,plan_id,run)
                 if run.get('execution_version_id'):
                     run['phase']='EXECUTING';self._save()
-                result=self.dispatch(task,session,plan_id,'campaign-'+plan_id)
+                result=self.dispatch(task,session,plan_id,'campaign-'+plan_id,**({'recover':True} if recover else {}))
+                if recover:run.update(phase='RECOVERED_EXECUTION_FINISHED',error=None)
                 run.update(status='FINISHED',result=result)
             except BaseException as exc:
                 run.update(status='FAILED_REQUIRES_REVIEW',error=str(exc)[:2000])
@@ -474,7 +511,7 @@ class ExecutionBroker:
         valid=[r for r in rows if r['gate']['passed']]
         summary={'points':rows,'solved_points':len(rows),'best_status':'NO_QUALIFIED_RESULT'}
         if reuse:
-            summary['reused_points']=len(reuse[0])
+            summary['reused_points']=sum(bool(r.get('historical_provenance')) for r in rows)
             summary['solved_points']=sum(not r.get('historical_provenance') for r in rows)
         if grid:
             summary['experiment_mode']='FIXED_GRID_OPTIMIZATION'
@@ -577,8 +614,10 @@ class ExecutionBroker:
         with self.lock:
             current=self.controller.app.state.reviews.current(task)['stages']['execution']
             decision=(current.get('review') or {}).get('id')
+            revision=recorded_only and self.restore_plan(identifier)[0].get('execution_version_id')
             if any(run['task']==task and (run['status']=='RUNNING' or
-                       decision is not None and run.get('review_id')==decision) for run in self.runs.values()):
+                       not revision and decision is not None and run.get('review_id')==decision)
+                       for run in self.runs.values()):
                 raise ValueError('RESERVED_CAMPAIGN_EXECUTION_DRAFT_IMMUTABLE')
             return self._prepare(task,identifier,seconds,recorded_only=recorded_only)
 
@@ -637,47 +676,73 @@ class ExecutionBroker:
             self.start(task,plan['session'],identifier)
         return public
 
-    def dispatch(self, task, session, plan_id, call_id):
+    def dispatch(self, task, session, plan_id, call_id, *, recover=False):
         c = self.controller
         approved=c.app.state.reviews.require(task,'execution')
-        if approved['draft']['payload']['content'].get('plan_id')!=plan_id:
+        run=self.runs.get(plan_id,{})
+        expected_handle=run['recovery']['approval_plan_handle'] if recover else plan_id
+        if (approved['draft']['payload']['content'].get('plan_id')!=expected_handle
+                or recover and (approved['review']['id']!=run['review_id']
+                    or approved['draft']['sha']!=run['recovery']['approval_draft_sha256'])):
             raise ValueError('APPROVED_EXECUTION_PLAN_REQUIRED')
-        plan, experiment, registry = self._current(task,plan_id)
+        plan, experiment, registry = self.restore_plan(plan_id) if recover else self._current(task,plan_id)
         if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
         validate_experiment(experiment,registry)
         output = c.task_output(task,plan_id)/'campaign'
         grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
         def action():
-            if output.exists():raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
+            if output.exists()!=recover:raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
+            current=experiment
+            reuse=None
+            if fixed_grid.has_extended_budget(grid):
+                from .fixed_grid_reuse import qualify
+                reuse=qualify(self,experiment,grid,plan['payload']['fixed_points'])
+            if recover:
+                from . import local_grid_recovery
+                if experiment.native_spec.connection.job_endpoint!=self._worker_endpoint():
+                    raise ValueError('DEDICATED_WORKER_CHANGED')
+                for path,expected in plan['files'].items():
+                    if sha(self._evidence_path(path))!=expected:
+                        raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
+                ledger,recovered_baseline,evidence=local_grid_recovery.qualify(self,run,plan,experiment)
+                current=local_grid_recovery.rebind(self,run,plan,experiment,evidence)
+                try:
+                    if run['deadline_utc']-time.time() < (plan['evaluations']-1)*grid['reserve_seconds_per_remaining_job']:
+                        raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL_FOR_REMAINING_GRID')
+                    local_grid_recovery.record_baseline(output,ledger,recovered_baseline,evidence)
+                    reuse[0]['baseline']=recovered_baseline
+                    run['recovery'].update(evidence)
+                    run['phase']='EXECUTING_REMAINING_POINTS'
+                    with self.lock:self._save()
+                    c.app.state.store.event(task,'ui.execution.baseline_reconciled',{'plan':plan_id,**evidence})
+                except BaseException:
+                    native_for(c,task,session).close()
+                    raise
             remaining=plan['seconds']
-            run=self.runs.get(plan_id,{})
             if run.get('deadline_utc'):remaining=min(remaining,run['deadline_utc']-time.time())
             # OwnedNative takes bounded integer seconds. Round down so preflight
             # consumption never extends the original approved hard deadline.
             remaining=math.floor(remaining)
             if remaining < 1:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
-            reuse=None
-            if fixed_grid.has_extended_budget(grid):
-                from .fixed_grid_reuse import qualify
-                reuse=qualify(self,experiment,grid,plan['payload']['fixed_points'])
-            output.mkdir()
+            if not recover:output.mkdir()
             deadline=time.monotonic()+remaining
             native_for(c,task,session).reserve_runtime(remaining)
             # The validated campaign has a finite monotonic deadline.
-            state = {'trials':0,'verification':0,'failed':False,'names':set()}
+            state = {'trials':int(recover),'verification':0,'failed':False,'names':{'baseline'} if recover else set()}
             def guard():
                 current_review=c.app.state.reviews.require(task,'execution')
                 if (current_review['review']['id']!=approved['review']['id'] or
-                        current_review['draft']['payload']['content'].get('plan_id')!=plan_id):
+                        current_review['draft']['sha']!=approved['draft']['sha'] or
+                        current_review['draft']['payload']['content'].get('plan_id')!=expected_handle):
                     raise FluentStateUncertainError('SCIENTIFIC_PLAN_CHANGED_DURING_EXECUTION')
                 if c.app.state.store.task(task)['stopped'] or state['failed']:
                     raise FluentStateUncertainError('Execution stopped after task stop or failure')
                 if time.monotonic()>=deadline:raise FluentStateUncertainError('EXECUTION_TIME_BUDGET_EXHAUSTED')
-                validate_experiment(experiment,registry)
+                validate_experiment(current,registry)
             def factory(spec,path):
                 from dsh_fluent.controller import FluentJobController
-                inner = FluentJobController(spec,path,campaign_spec=experiment.semantic_spec,
-                    execution_context=(experiment,registry)) if spec.connection.job_endpoint else FluentExperimentRunner(spec,path,execution_context=(experiment,registry))
+                inner = FluentJobController(spec,path,campaign_spec=current.semantic_spec,
+                    execution_context=(current,registry)) if spec.connection.job_endpoint else FluentExperimentRunner(spec,path,execution_context=(current,registry))
                 if spec.connection.job_endpoint:
                     inner.campaign_deadline = deadline
                 class BudgetedRunner:
@@ -725,7 +790,7 @@ class ExecutionBroker:
                 if plan['execution_kind']=='FIXED_POINTS':
                     options={'deadline':deadline} if grid else {}
                     if reuse:options['reuse']=reuse
-                    result=asyncio.run(self._run_points(experiment,output,registry,plan,factory,**options))
+                    result=asyncio.run(self._run_points(current,output,registry,plan,factory,**options))
                 elif plan['execution_kind']=='FIXED_BASELINE_CANDIDATE':
                     result=asyncio.run(self._run_fixed_pair(experiment,output,registry,plan['payload']['fixed_points'],factory))
                 else:
@@ -748,7 +813,7 @@ class ExecutionBroker:
                     native_for(c,task,session).close()
         # Reserve the whole campaign including independent verification before any solve.
         return c.operations.execute(task,call_id,'campaign:'+plan_id,{'plan':plan['sha256']},action,
-            iterations=plan['iterations'],iteration_limit=plan['iterations'])
+            iterations=plan['iterations'],iteration_limit=plan['iterations'],resume_campaign=recover)
 
     @staticmethod
     async def _run_fixed_pair(experiment, output, registry, points, factory):

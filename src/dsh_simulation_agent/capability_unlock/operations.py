@@ -20,7 +20,7 @@ class Operations:
             db.row_factory=sqlite3.Row
             yield db
 
-    def execute(self,task,key,operation,request,action,*,iterations=0,iteration_limit=100000,parent_key=None):
+    def execute(self,task,key,operation,request,action,*,iterations=0,iteration_limit=100000,parent_key=None,resume_campaign=False):
         if type(iterations) is not int or iterations<0 or iterations>iteration_limit:
             raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
         request_sha=digest([request,operation,iterations])
@@ -32,19 +32,26 @@ class Operations:
                 old=db.execute('SELECT * FROM operations WHERE task=? AND key=?',(task,key)).fetchone()
                 if old:
                     if old['request']!=request_sha:raise ValueError('IDEMPOTENCY_CONFLICT')
-                    if old['state']!='COMPLETED':raise ValueError('OPERATION_UNCERTAIN_NO_REPLAY')
-                    return json.loads(old['result'])
+                    if not resume_campaign:
+                        if old['state']!='COMPLETED':raise ValueError('OPERATION_UNCERTAIN_NO_REPLAY')
+                        return json.loads(old['result'])
+                if resume_campaign and (not old or old['state']!='UNCERTAIN' or not operation.startswith('campaign:')):
+                    raise ValueError('EXISTING_UNCERTAIN_CAMPAIGN_RESERVATION_REQUIRED')
                 active=db.execute("SELECT key,operation FROM operations WHERE task=? AND state IN ('RUNNING','UNCERTAIN')",(task,)).fetchall()
                 if parent_key is not None and not any(r['key']==parent_key and r['operation']=='adapter_test' for r in active):
                     raise ValueError('ADAPTER_PARENT_RESERVATION_REQUIRED')
-                if any(r['key']!=parent_key or r['operation']!='adapter_test' for r in active):
+                if any((r['key']!=parent_key or r['operation']!='adapter_test')
+                       and not (resume_campaign and r['key']==key) for r in active):
                     raise ValueError('PREVIOUS_OPERATION_UNCERTAIN_STOP')
                 if operation.startswith('campaign:'):
                     used=db.execute('SELECT COALESCE(SUM(iterations),0) FROM operations WHERE task=? AND operation=?',(task,operation)).fetchone()[0]
                 else:
                     used=db.execute('SELECT COALESCE(SUM(iterations),0) FROM operations WHERE task=?',(task,)).fetchone()[0]
-                if used+iterations>iteration_limit:raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
-                db.execute("INSERT INTO operations VALUES(?,?,?,?,?,'RUNNING',NULL)",(task,key,request_sha,operation,iterations))
+                if used+(0 if resume_campaign else iterations)>iteration_limit:raise ValueError('EXECUTION_BUDGET_EXHAUSTED')
+                if resume_campaign:
+                    db.execute("UPDATE operations SET state='RUNNING' WHERE task=? AND key=?",(task,key))
+                else:
+                    db.execute("INSERT INTO operations VALUES(?,?,?,?,?,'RUNNING',NULL)",(task,key,request_sha,operation,iterations))
             try:
                 result=action();encoded=canonical(result)
             except BaseException as exc:

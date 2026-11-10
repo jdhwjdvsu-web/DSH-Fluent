@@ -214,8 +214,13 @@ class Controller:
             return self.status(task)
 
         @app.post('/api/ui/tasks/{task}/capability/execution/{plan}/start')
-        async def execution_start(task:str,plan:str,request:Request):
+        async def execution_start(task:str,plan:str,request:Request,resume:bool=False):
             current=owned(task,request)
+            if resume:
+                reviews=app.state.reviews
+                approved=reviews.require(task,'execution')
+                authority=app.state.diagnostic_delegations.resolve(request,task,'execution',approved['draft']['sha'])
+                return await asyncio.to_thread(self.execution.resume,task,current['session_id'],plan,authority)
             return self.execution.start(task,current['session_id'],plan)
 
         from contextlib import asynccontextmanager

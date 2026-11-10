@@ -86,7 +86,10 @@ def project(run, record, campaign):
             or not (spec.get('execution_contract') or {}).get('fixed_grid')):
         return {'status':'EVIDENCE_INCOMPLETE','execution_id':run['plan'],'campaign_id':campaign,'ranking':[]}
     spec_sha = digest(spec)
-    jobs = [_job_evidence(job,spec,spec_sha,campaign) for job in run['jobs']]
+    recovery=run.get('recovery') or {}
+    resumed_sha=recovery.get('runtime_native_spec_sha256')
+    jobs = [_job_evidence(job,spec,resumed_sha if resumed_sha and job['job_id']!=recovery['baseline_job_id'] else spec_sha,
+                         campaign) for job in run['jobs']]
     by_name = {job['trial_id']:job for job in jobs}
     summary = run['result']['summary']
     points = summary.get('points',[])

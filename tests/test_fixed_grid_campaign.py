@@ -185,3 +185,39 @@ def test_local_fit_is_bounded_to_sampled_neighborhood():
     assert result['status']=='QUADRATIC_FIT_ONLY'
     assert result['bounds_deg']==[[2.8125,33.75],[33.75,45]]
     assert result['fitted_minimum']['angles_deg']==pytest.approx([10,45])
+
+
+def test_local_resume_keeps_one_reservation_and_rejects_changed_science():
+    import threading
+    from dsh_simulation_agent.capability_unlock.execution import ExecutionBroker
+    authority={'actor':'Codex','kind':'USER_DELEGATED_CODEX','id':'grant'}
+    plan=dict(id='original',task='t',session='s',sha256='frozen',seconds=21600,
+              payload={'science':'frozen'},plan_object={'frozen':True})
+    alias={**plan,'id':'refreshed'}
+    card=dict(plan_id='refreshed',plan_object=plan['plan_object'],compiled_contract={})
+    review={'review':{'id':'review','authority':authority},'draft':{'sha':'draft','payload':{'content':card}}}
+    store=SimpleNamespace(task=lambda _: {'stopped':False},event=lambda *_:None)
+    controller=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        reviews=SimpleNamespace(require=lambda *_:review),store=store)))
+    experiment=SimpleNamespace(native_spec=SimpleNamespace(execution_contract={'fixed_grid':fixed_grid.LOCAL_POLICY}))
+    broker=object.__new__(ExecutionBroker)
+    broker.lock=threading.RLock()
+    broker.controller=controller
+    broker.restore_plan=lambda identifier: ((plan if identifier=='original' else alias),experiment,None)
+    broker.public_plan=lambda _:{}
+    deadline=time.time()+21600
+    broker.runs={'original':dict(task='t',session='s',review_id='review',status='FAILED_REQUIRES_REVIEW',
+        error='SCIENTIFIC_PLAN_CHANGED_DURING_EXECUTION',budget_seconds=21600,deadline_utc=deadline,
+        finished_utc=time.time())}
+    launches=[]
+    broker._save=lambda:None
+    broker._launch=lambda *args,**kwargs:launches.append((args[2],kwargs['recover']))
+    with pytest.raises(ValueError,match='DELEGATED_APPROVAL'):
+        broker.resume('t','s','original',None)
+    alias['payload']={'science':'changed'}
+    with pytest.raises(ValueError,match='FROZEN_PLAN'):
+        broker.resume('t','s','original',authority)
+    alias['payload']=plan['payload']
+    first=broker.resume('t','s','original',authority)
+    assert broker.resume('t','s','original',authority)==first
+    assert launches==[('original',True)] and first['deadline_utc']==deadline

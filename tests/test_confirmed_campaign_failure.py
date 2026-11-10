@@ -1,5 +1,26 @@
 import pytest
 from dsh_simulation_agent.capability_unlock.operations import Operations
+
+
+def test_reconciled_campaign_reuses_the_exact_existing_budget(tmp_path):
+    import pytest
+    ops=Operations(tmp_path)
+    args=('task','key','campaign:original',{'plan':'original-sha'})
+    def uncertain():
+        raise RuntimeError('original stopped')
+    with pytest.raises(RuntimeError):
+        ops.execute(*args,uncertain,iterations=37500,iteration_limit=37500)
+    with pytest.raises(ValueError,match='OPERATION_UNCERTAIN_NO_REPLAY'):
+        ops.execute(*args,lambda:None,iterations=37500,iteration_limit=37500)
+    with pytest.raises(ValueError,match='IDEMPOTENCY_CONFLICT'):
+        ops.execute(*args[:3],{'plan':'changed'},lambda:None,iterations=37500,
+                    iteration_limit=37500,resume_campaign=True)
+    assert ops.execute(*args,lambda:{'resumed':True},iterations=37500,
+                       iteration_limit=37500,resume_campaign=True)=={'resumed':True}
+    with pytest.raises(ValueError,match='EXISTING_UNCERTAIN_CAMPAIGN_RESERVATION_REQUIRED'):
+        ops.execute(*args,lambda:None,iterations=37500,iteration_limit=37500,resume_campaign=True)
+    with ops.db() as db:
+        assert [tuple(row) for row in db.execute('select iterations,state from operations')]==[(37500,'COMPLETED')]
 from dsh_fluent.runner import FluentExperimentError
 
 
