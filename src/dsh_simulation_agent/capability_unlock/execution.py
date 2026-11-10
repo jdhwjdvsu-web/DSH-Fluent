@@ -352,7 +352,7 @@ class ExecutionBroker:
             if i==0 and not diagnostic and normalized!=experiment.semantic_spec.design_points[0].values:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
             name='diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i)
-            if i==1 and fixed_grid.is_local(grid):name='baseline-repeat'
+            if i==1 and fixed_grid.uses_local_comparison(grid):name='baseline-repeat'
             output.append({'name':name,'parameters':normalized})
         return output
 
@@ -504,7 +504,7 @@ class ExecutionBroker:
                 resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         points=plan['payload']['fixed_points']
         grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid') if experiment is not None else None
-        local=fixed_grid.is_local(grid)
+        local=fixed_grid.uses_local_comparison(grid)
         if grid:
             reserve=grid['reserve_seconds_per_remaining_job']
             def can_start(jobs):

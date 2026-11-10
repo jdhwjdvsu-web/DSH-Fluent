@@ -226,3 +226,24 @@ def test_local_resume_keeps_one_reservation_and_rejects_changed_science():
     retried=broker.resume('t','s','original',authority)
     assert retried['recovery']['preflight_errors'][0]['error']=='PATH_OUTSIDE_WORKSPACE'
     assert retried['deadline_utc']==deadline and launches==[('original',True),('original',True)]
+
+
+def test_local_extension_freezes_requested_rectangle_and_reuses_four_points():
+    from copy import deepcopy
+    policy={**fixed_grid.EXTENSION_POLICY,'reuse_job_results':{f'job-{i:020x}':'a'*64 for i in range(5)}}
+    plan={'bindings':{'plus':{'object_name':'ambient_inlet_plus','kind':'inlet_direction_angle_xy'},
+                      'minus':{'object_name':'ambient_inlet_minus','kind':'inlet_direction_angle_xy'},
+                      fixed_grid.KEY:policy},
+          'proposal':{'termination':{'max_trials':9,'max_wall_time_seconds':21600}},
+          'mode':'fixed_points','verify_best':True,'seconds':14400,
+          'points':[dict(zip(('plus','minus'),angles)) for angles in fixed_grid.EXTENSION_ANGLES]}
+    assert fixed_grid.request(plan)==policy and fixed_grid.reuse_count(policy)==4
+    assert len({tuple(p.values()) for p in plan['points'][3:]})==10
+    assert plan['points'][-1]=={'plus':45,'minus':45}
+    changed=deepcopy(plan)
+    changed['points'][-1]['minus']=44
+    with pytest.raises(ValueError,match='APPROVED_FIXED_GRID_POINTS'):
+        fixed_grid.request(changed)
+    plan['proposal']['termination']['max_trials']=10
+    with pytest.raises(ValueError,match='EXACT_100W_FIXED_GRID_CONTRACT'):
+        fixed_grid.request(plan)

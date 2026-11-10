@@ -5,7 +5,7 @@ import re
 
 from dsh_fluent.verification import verification_is_trusted
 
-from .fixed_grid import BASELINES, is_local, is_refinement
+from .fixed_grid import BASELINES, REFINEMENT_POLICY, is_extension, is_refinement, uses_local_comparison
 from .resources import digest
 
 
@@ -100,13 +100,15 @@ def project(run, record, campaign):
     gate_results = {job['trial_id']:job for job in run['jobs']}
     grid = spec['execution_contract']['fixed_grid']
     refined = is_refinement(grid)
-    local = is_local(grid)
+    local = uses_local_comparison(grid)
     def archived(provenance):
         continuation=grid.get('continuation') or {}
         if (refined and provenance and continuation and provenance.get('execution_id')==continuation['execution_id']
                 and provenance.get('job_id')==continuation['completed_job_id']):
             return provenance.get('result_sha256')==continuation['completed_result_sha256']
-        return bool((refined or local) and provenance and provenance.get('execution_id')==grid['reuse_execution_id']
+        source_ids={grid.get('reuse_execution_id')}
+        if is_extension(grid):source_ids.add(REFINEMENT_POLICY['reuse_execution_id'])
+        return bool((refined or local) and provenance and provenance.get('execution_id') in source_ids
                     and provenance.get('job_id') in grid['reuse_job_results']
                     and provenance.get('result_sha256')==grid['reuse_job_results'][provenance['job_id']])
     ranked = []
