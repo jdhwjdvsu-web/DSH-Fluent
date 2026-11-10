@@ -154,9 +154,14 @@ class ExecutionBroker:
                     or run['review_id']!=approval['review']['id']
                     or not authority or authority!=approval['review'].get('authority')):
                 raise ValueError('RESUME_ORIGINAL_DELEGATED_APPROVAL_REQUIRED')
-            if run.get('recovery'):
+            recovery=run.get('recovery')
+            preflight_retry=bool(recovery and run['status']=='FAILED_REQUIRES_REVIEW'
+                and run.get('phase')=='RECONCILING_BASELINE' and run.get('error')=='PATH_OUTSIDE_WORKSPACE'
+                and not recovery.get('baseline_job_id') and not recovery.get('preflight_errors'))
+            if recovery and not preflight_retry:
                 return dict(run)
-            if run['status']!='FAILED_REQUIRES_REVIEW' or run.get('error')!='SCIENTIFIC_PLAN_CHANGED_DURING_EXECUTION':
+            if not preflight_retry and (run['status']!='FAILED_REQUIRES_REVIEW'
+                    or run.get('error')!='SCIENTIFIC_PLAN_CHANGED_DURING_EXECUTION'):
                 raise ValueError('RESUME_HANDLE_RACE_REQUIRED')
             plan,experiment,_=self.restore_plan(plan_id)
             card=approval['draft']['payload']['content']
@@ -170,11 +175,14 @@ class ExecutionBroker:
                     or run['budget_seconds']!=plan['seconds'] or time.time()>=run['deadline_utc']
                     or c.app.state.store.task(task)['stopped']):
                 raise ValueError('RESUME_FROZEN_PLAN_OR_BUDGET_MISMATCH')
-            run['recovery']={'prior_error':run['error'],'prior_finished_utc':run['finished_utc'],
-                'approval_draft_sha256':approval['draft']['sha'],'approval_plan_handle':alias['id'],
-                'compiled_sha256':plan['sha256'],'authority':authority}
+            if preflight_retry:
+                recovery['preflight_errors']=[{'error':run['error'],'finished_utc':run['finished_utc']}]
+            else:
+                run['recovery']={'prior_error':run['error'],'prior_finished_utc':run['finished_utc'],
+                    'approval_draft_sha256':approval['draft']['sha'],'approval_plan_handle':alias['id'],
+                    'compiled_sha256':plan['sha256'],'authority':authority}
             run.pop('finished_utc')
-            run.update(status='RUNNING',phase='RECONCILING_BASELINE')
+            run.update(status='RUNNING',phase='RECONCILING_BASELINE',error=None)
             self._save()
             c.app.state.store.event(task,'ui.execution.resume_requested',{'plan':plan_id,**run['recovery']})
             self._launch(task,session,plan_id,plan,run,recover=True)
@@ -701,9 +709,7 @@ class ExecutionBroker:
                 from . import local_grid_recovery
                 if experiment.native_spec.connection.job_endpoint!=self._worker_endpoint():
                     raise ValueError('DEDICATED_WORKER_CHANGED')
-                for path,expected in plan['files'].items():
-                    if sha(self._evidence_path(path))!=expected:
-                        raise ValueError('EXECUTION_EVIDENCE_OR_MODEL_CHANGED')
+                self.versions.recorded(task,plan)
                 ledger,recovered_baseline,evidence=local_grid_recovery.qualify(self,run,plan,experiment)
                 current=local_grid_recovery.rebind(self,run,plan,experiment,evidence)
                 try:

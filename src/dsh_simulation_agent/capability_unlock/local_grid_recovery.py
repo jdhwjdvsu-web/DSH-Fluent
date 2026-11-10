@@ -96,7 +96,7 @@ def qualify(broker, run, plan, experiment):
     baseline_row={**result,**baseline,'gate':gate,'qualification':'PASS','fluent_parameters':job.parameters,
                   'tavg_K':records[-1]['reports']['heater_avg_temperature']}
     return ledger,baseline_row,{'campaign_id':campaign,'baseline_job_id':job.job_id,
-        'baseline_result_sha256':sha(path),'baseline_gate':gate,'prior_error':run['error']}
+        'baseline_result_sha256':sha(path),'baseline_gate':gate}
 
 
 def rebind(broker, run, plan, experiment, evidence):

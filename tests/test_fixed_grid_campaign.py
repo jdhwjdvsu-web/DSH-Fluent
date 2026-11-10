@@ -221,3 +221,8 @@ def test_local_resume_keeps_one_reservation_and_rejects_changed_science():
     first=broker.resume('t','s','original',authority)
     assert broker.resume('t','s','original',authority)==first
     assert launches==[('original',True)] and first['deadline_utc']==deadline
+    run=broker.runs['original']
+    run.update(status='FAILED_REQUIRES_REVIEW',error='PATH_OUTSIDE_WORKSPACE',finished_utc=time.time())
+    retried=broker.resume('t','s','original',authority)
+    assert retried['recovery']['preflight_errors'][0]['error']=='PATH_OUTSIDE_WORKSPACE'
+    assert retried['deadline_utc']==deadline and launches==[('original',True),('original',True)]
