@@ -271,7 +271,7 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         return {'task': task, 'binding': reviews.binding(task['id']), 'created': created}
 
     @app.get('/api/ui/tasks/{task_id}')
-    async def projection(task_id: str):
+    async def projection(task_id: str,compact: bool=False):
         owned(task_id)
         state = reviews.current(task_id)
         plans = []
@@ -286,6 +286,9 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         if controller:
             state['model_resources'] = controller.model_state(state['binding']['model_id'],task_id)
             state['capability'] = controller.status(task_id)
+            if compact:
+                from .observability import compact_runs
+                state['capability']['execution_runs']=compact_runs(state['capability']['execution_runs'])
             state['current_jobs'] = [job for run in state['capability']['execution_runs'] for job in run.get('jobs',[])]
             state.update(controller.execution.versions.projection(task_id))
         return {'task': app.state.store.task(task_id), **state, 'plans': plans,

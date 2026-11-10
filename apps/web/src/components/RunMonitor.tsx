@@ -10,7 +10,7 @@ export function RunMonitor({task,executionVersion,version,runs=[]}:{task?:string
  const [points,setPoints]=useState<MonitorPoint[]>([]),[snapshot,setSnapshot]=useState<MonitorData|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(!!task);
  useEffect(()=>{if(!task)return;let closed=false,cursor=0,timer:ReturnType<typeof setTimeout>,recover=true;const controller=new AbortController();
   async function poll(){try{let batch:MonitorPoint[]=[],page:MonitorData;const reset=recover;if(reset)cursor=0;
-    do{page=await api<MonitorData>(`/api/ui/tasks/${encodeURIComponent(task!)}/monitor?after=${cursor}&limit=2000&${versionQuery(executionVersion)}`,{signal:controller.signal});if(closed)return;if(page.task_id!==task)throw Error('监控数据任务身份不匹配');
+    do{page=await api<MonitorData>(`/api/ui/tasks/${encodeURIComponent(task!)}/monitor?compact=true&after=${cursor}&limit=2000&${versionQuery(executionVersion)}`,{signal:controller.signal});if(closed)return;if(page.task_id!==task)throw Error('监控数据任务身份不匹配');
      assertVersion(page,executionVersion);batch=mergePoints(batch,page.points);if(page.has_more&&page.next_cursor<=cursor)throw Error('历史游标未推进，已暂停补齐');cursor=page.next_cursor;
     }while(page.has_more&&!closed);
     if(closed)return;setPoints(old=>reset?batch:batch.length?mergePoints(old,batch):old);setSnapshot(old=>mergeMonitorCounters(old,page!));setLoading(false);setError('');recover=false;

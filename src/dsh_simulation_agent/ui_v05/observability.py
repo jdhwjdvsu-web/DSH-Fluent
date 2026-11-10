@@ -217,6 +217,29 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                 availability='available' if samples else 'pending' if runs else 'not_started')
 
 
+def compact_job(job):
+    """Keep live state and final metadata; time series use monitor cursors."""
+    result=job.get('result')
+    if not result:return job
+    keys=('name','status','parameters','objective_value','objective_unit','reports',
+          'residuals','execution_context','diagnostic_numerical_readback','iterations_actual',
+          'last_iteration_number','thermal_guard','elapsed_seconds','stop_reason')
+    return {**job,'result':{k:result[k] for k in keys if k in result}}
+
+
+def compact_runs(runs):
+    values=[]
+    for run in runs:
+        value={**run,'jobs':[compact_job(job) for job in run.get('jobs',[])]}
+        result=run.get('result')
+        if result and 'points' in result.get('summary',{}):
+            summary=result['summary']
+            value['result']={**result,'summary':{**summary,
+                'points':[{k:v for k,v in point.items() if k!='solver_diagnostics'} for point in summary['points']]}}
+        values.append(value)
+    return values
+
+
 def install(app,owned):
     from fastapi import HTTPException, Query
     def reconcile():
@@ -241,7 +264,10 @@ def install(app,owned):
         owned(task_id)
         return {'operations':app.state.store.tool_receipts(task_id),'server_time':now()}
     @app.get('/api/ui/tasks/{task_id}/monitor')
-    async def get_monitor(task_id:str,after:int=0,limit:int=Query(default=2000,ge=1,le=10000),execution_version:str|None=None):
+    async def get_monitor(task_id:str,after:int=0,limit:int=Query(default=2000,ge=1,le=10000),execution_version:str|None=None,compact:bool=False):
         owned(task_id)
         if after<0:raise HTTPException(422,'INVALID_CURSOR')
-        return monitor(app,task_id,after,limit,execution_version)
+        data=monitor(app,task_id,after,limit,execution_version)
+        if compact:
+            data.update(jobs=[compact_job(job) for job in data['jobs']],runs=compact_runs(data['runs']))
+        return data

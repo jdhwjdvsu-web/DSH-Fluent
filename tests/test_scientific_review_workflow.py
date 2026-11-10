@@ -214,3 +214,17 @@ def test_three_ui_reviews_auto_submit_monitor_results_and_gate(dev,thermal,tmp_p
     with app.state.store.db() as db:assert db.execute("SELECT COUNT(*) FROM ui_reviews WHERE task_id=? AND decision='accept'",(t['id'],)).fetchone()[0]==3
     assert sha(resources['case'])==model['case_sha256'] and sha(resources['data'])==model['data_sha256']
     assert 'independent-best-verification' in calls[-1][0] if baseline_pass else calls[0][0]=='baseline'
+
+
+def test_compact_browser_projection_retains_evidence_ids_and_omits_duplicate_curves():
+    from dsh_simulation_agent.ui_v05.observability import compact_runs
+    rows=[{'iteration':2501,'value':1e-6}]
+    point={'name':'baseline','objective_value':328.1,'solver_diagnostics':{'residual_rows':rows}}
+    job={'job_id':'job-a','result_sha256':'a'*64,'gate':{'status':'PASS'},'iterations_added':1000,
+         'result':{'residuals':{'energy':1e-6},'solver_diagnostics':{'residual_rows':rows},
+                   'diagnostic_capture':{'history':{'records':rows}}}}
+    runs=[{'plan':'execution-a','status':'FINISHED','jobs':[job],'result':{'summary':{'points':[point]}}}]
+    compact=compact_runs(runs)[0]
+    assert compact['jobs'][0]=={**job,'result':{'residuals':{'energy':1e-6}}}
+    assert compact['result']['summary']['points']==[{'name':'baseline','objective_value':328.1}]
+    assert job['result']['diagnostic_capture']['history']['records']==rows
