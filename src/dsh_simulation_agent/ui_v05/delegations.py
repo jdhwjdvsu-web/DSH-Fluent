@@ -55,9 +55,17 @@ class Delegations:
         with self.reviews.store.db() as db:
             owner = db.execute('SELECT owner_id FROM ui_task_owners WHERE task_id=?', (body.task_id,)).fetchone()
             if not owner: raise ValueError('DELEGATION_OWNER_REQUIRED')
-            # Do not attach authority retrospectively to an existing decision.
-            if db.execute('SELECT 1 FROM ui_reviews WHERE task_id=?', (body.task_id,)).fetchone():
-                raise ValueError('DELEGATION_MUST_PRECEDE_REVIEWS')
+            previous = db.execute('SELECT id,stage FROM ui_reviews WHERE task_id=?', (body.task_id,)).fetchall()
+            human_prior_id = None
+            if previous:
+                # An approved human prior remains immutable. The local plan can
+                # delegate only the two decisions that still lie ahead.
+                if not fixed_grid.is_local(grid) or len(previous)!=1 or previous[0]['stage']!='prior':
+                    raise ValueError('DELEGATION_MUST_PRECEDE_REVIEWS')
+                prior = self.reviews.require(body.task_id,'prior')['review']
+                if prior['id']!=previous[0]['id'] or prior.get('authority'):
+                    raise ValueError('DELEGATION_REQUIRES_CURRENT_HUMAN_PRIOR')
+                human_prior_id = prior['id']
             if db.execute('SELECT 1 FROM ui_diagnostic_delegations WHERE task_id=?', (body.task_id,)).fetchone():
                 raise ValueError('DELEGATION_ALREADY_REGISTERED_NO_REISSUE')
             identifier = 'delegation-' + uuid4().hex
@@ -70,6 +78,8 @@ class Delegations:
                       'case_sha256': body.case_sha256, 'data_sha256': body.data_sha256,
                       'created_at': now(), 'expires_at': time.time() + 8 * 3600}
             if grid: record['scope'] = grid['kind']
+            if human_prior_id:
+                record.update(human_prior_review_id=human_prior_id, allowed_stages=['mapping','execution'])
             db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
                        (identifier, body.task_id, json.dumps(record, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
         self.reviews.store.event(body.task_id, 'ui.diagnostic_delegation_registered', record)
@@ -90,7 +100,13 @@ class Delegations:
             raise HTTPException(403, 'DELEGATION_EXPIRED_OR_OWNER_CHANGED')
         binding = self.reviews.binding(task)
         if binding['binding_sha256'] != record['binding_sha256']: raise ValueError('DELEGATED_TASK_CHANGED')
-        item = self.reviews.current(task)['stages'].get(stage, {})
+        stages = self.reviews.current(task)['stages']
+        if record.get('human_prior_review_id'):
+            prior = stages['prior']
+            if (stage not in record['allowed_stages'] or prior['status']!='REVIEWED'
+                    or prior['review']['id']!=record['human_prior_review_id'] or prior['review'].get('authority')):
+                raise ValueError('DELEGATION_HUMAN_PRIOR_BOUNDARY')
+        item = stages.get(stage, {})
         draft = item.get('draft')
         if draft and draft['sha'] == draft_sha and stage in ('mapping', 'execution'):
             from ..capability_unlock.model_execution import PlanObject

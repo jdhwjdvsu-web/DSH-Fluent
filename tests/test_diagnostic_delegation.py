@@ -69,3 +69,39 @@ def test_delegated_three_reviews_use_original_execution_and_are_idempotent(dev,m
         assert r.json()['review']['authority']['plan_sha256']==grant['delegation']['plan_sha256']
         assert c.post(route,headers=headers,json=body).json()['duplicate']
     assert len(calls)==1 and app.state.reviews.current(t['id'])['execution_enabled']
+
+
+def test_local_delegation_keeps_existing_human_prior_and_covers_remaining_stages(dev,monkeypatch):
+    from dsh_simulation_agent.capability_unlock import fixed_grid
+    app,c,h,t,_,body,admin=provision(dev)
+    async def idle(value,message):app.state.store.set_message(message.message_id,'agent_idle')
+    monkeypatch.setattr(app.state,'run_message',idle)
+    monkeypatch.setattr(fixed_grid,'require_identity',lambda *_:None)
+    path='/api/ui/tasks/'+t['id']+'/reviews/'
+    prior=publish(app,t,'prior',{'mode':'NONE'})
+    decision={'request_id':uuid4().hex,'draft_sha':prior['sha'],'decision':'accept','feedback':'Human prior'}
+    assert c.post(path+'prior',headers=h,json=decision).status_code==200
+    assert c.post('/internal/diagnostic-delegations',headers=admin,json=body).status_code==409
+    plan={'proposal':{'variables':[],'objective':{},'termination':{'max_trials':14,'max_wall_time_seconds':21600}},
+        'bindings':{'plus':{'object_name':'ambient_inlet_plus','kind':'inlet_direction_angle_xy'},
+            'minus':{'object_name':'ambient_inlet_minus','kind':'inlet_direction_angle_xy'},
+            fixed_grid.KEY:{**fixed_grid.LOCAL_POLICY,'reuse_job_results':{'job-'+'1'*20:'a'*64,'job-'+'2'*20:'b'*64}}},
+        'mode':'fixed_points','points':[dict(zip(('plus','minus'),p)) for p in fixed_grid.LOCAL_ANGLES],
+        'verify_best':True,'seconds':14400,'prior':'NONE'}
+    r=c.post('/internal/diagnostic-delegations',headers=admin,json={**body,'plan_object':plan})
+    assert r.status_code==200,r.text
+    grant=r.json()
+    assert grant['delegation']['human_prior_review_id']==decision['request_id']
+    assert grant['delegation']['allowed_stages']==['mapping','execution']
+    headers={**h,'x-ui-delegation':grant['credential']}
+    assert c.post(path+'prior',headers=headers,json=decision).status_code==409
+    assert c.post(path+'prior',headers=h,json=decision).json()['duplicate']
+    for stage in ('mapping','execution'):
+        if stage=='execution':
+            monkeypatch.setattr(app.state.capability.execution,'start',lambda *args:{'status':'OFFLINE'})
+        draft=publish(app,t,stage,{'plan_object':plan,**({'plan_id':'OFFLINE'} if stage=='execution' else {})})
+        r=c.post(path+stage,headers=headers,json={'request_id':uuid4().hex,'draft_sha':draft['sha'],
+                    'decision':'accept','feedback':'OFFLINE bounded handoff'})
+        assert r.status_code==200,r.text
+        assert r.json()['review']['authority']['actor']=='Codex'
+    assert 'authority' not in app.state.reviews.require(t['id'],'prior')['review']
