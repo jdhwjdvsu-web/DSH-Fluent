@@ -57,6 +57,9 @@ class ExecutionVersions:
             if content.get('execution_version_id') or not pid or d['sha'] in seen:continue
             seen.add(d['sha']);decision=next((r for r in reversed(decisions) if r['draft_sha']==d['sha']),None)
             run=next((r for r in self.broker.runs.values() if r['task']==task and decision and r.get('review_id')==decision['id']),{})
+            # The reserved ledger is authoritative if a legacy technical
+            # refresh replaced the handle on the same approved draft.
+            pid=run.get('plan',pid)
             versions.append(dict(version_id='legacy:'+pid,number=d['version'],execution_sha=d['sha'],plan_id=pid,
                 created_at=d['created_at'],status=run.get('status','APPROVED' if decision and decision['decision']=='accept' else 'AWAITING_REVIEW'),
                 review_id=decision['id'] if decision else None,campaign_id=self.campaign_id(run),

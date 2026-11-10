@@ -96,26 +96,12 @@ def test_local_delegation_keeps_existing_human_prior_and_covers_remaining_stages
     headers={**h,'x-ui-delegation':grant['credential']}
     assert c.post(path+'prior',headers=headers,json=decision).status_code==409
     assert c.post(path+'prior',headers=h,json=decision).json()['duplicate']
-    draft=publish(app,t,'mapping',{'plan_object':plan})
-    def decide(stage,draft):
-        return c.post(path+stage,headers=headers,json={'request_id':uuid4().hex,'draft_sha':draft['sha'],
-                      'decision':'accept','feedback':'OFFLINE bounded handoff'})
-    assert decide('mapping',draft).json()['review']['authority']['actor']=='Codex'
-    prepared='/api/ui/tasks/'+t['id']+'/delegated-execution-prepare'
-    calls=[]
-    def tools(name,args,**kwargs):
-        calls.append(name)
-        if name=='simulation_prepare':
-            assert args=={'snapshot_id':'OFFLINE_SNAPSHOT','plan_object':plan}
-            publish(app,t,'execution',{'plan_object':plan,'plan_id':'OFFLINE_PLAN'})
-        return {'ok':True,'data':{'snapshot_id':'OFFLINE_SNAPSHOT','plan_id':'OFFLINE_PLAN'}}
-    monkeypatch.setattr(app.state.capability.tools,'call',tools)
-    monkeypatch.setattr(app.state.capability.execution,'start',lambda *args:calls.append('approved_start') or {'status':'OFFLINE'})
-    assert c.post(prepared,headers=h,json={}).status_code==403
-    assert c.post(prepared,headers=headers,json={}).json()=={'plan_id':'OFFLINE_PLAN','already_prepared':False}
-    assert c.post(prepared,headers=headers,json={}).json()['already_prepared']
-    assert calls==['fluent_connect','simulation_scan','simulation_prepare']
-    execution=app.state.reviews.current(t['id'])['stages']['execution']['draft']
-    assert decide('execution',execution).json()['review']['authority']['actor']=='Codex'
-    assert calls[-1]=='approved_start' and calls.count('approved_start')==1
+    for stage in ('mapping','execution'):
+        if stage=='execution':
+            monkeypatch.setattr(app.state.capability.execution,'start',lambda *args:{'status':'OFFLINE'})
+        draft=publish(app,t,stage,{'plan_object':plan,**({'plan_id':'OFFLINE'} if stage=='execution' else {})})
+        r=c.post(path+stage,headers=headers,json={'request_id':uuid4().hex,'draft_sha':draft['sha'],
+                    'decision':'accept','feedback':'OFFLINE bounded handoff'})
+        assert r.status_code==200,r.text
+        assert r.json()['review']['authority']['actor']=='Codex'
     assert 'authority' not in app.state.reviews.require(t['id'],'prior')['review']

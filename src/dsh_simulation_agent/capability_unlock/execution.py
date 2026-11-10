@@ -572,6 +572,17 @@ class ExecutionBroker:
         return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target','fixed_grid') if k in public}
 
     def prepare(self, task, identifier, seconds, *, recorded_only=False):
+        # Publishing a new technical handle and reserving an approved campaign
+        # must be serialized. A recovery scan may race the approval request.
+        with self.lock:
+            current=self.controller.app.state.reviews.current(task)['stages']['execution']
+            decision=(current.get('review') or {}).get('id')
+            if any(run['task']==task and (run['status']=='RUNNING' or
+                       decision is not None and run.get('review_id')==decision) for run in self.runs.values()):
+                raise ValueError('RESERVED_CAMPAIGN_EXECUTION_DRAFT_IMMUTABLE')
+            return self._prepare(task,identifier,seconds,recorded_only=recorded_only)
+
+    def _prepare(self, task, identifier, seconds, *, recorded_only):
         self.controller.app.state.reviews.require(task,'mapping')
         plan, experiment, registry = self._current(task,identifier,recorded_only=recorded_only)
         c = self.controller

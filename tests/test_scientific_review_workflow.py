@@ -186,6 +186,11 @@ def test_three_ui_reviews_auto_submit_monitor_results_and_gate(dev,thermal,tmp_p
         assert app.state.reviews.current(t['id'])['stages']['execution']['draft']['sha']==execution['sha']
     else:assert response.json()['automatic_submission']
 
+    reserved=app.state.reviews.current(t['id'])['stages']['execution']['draft']
+    competing=invoke('simulation_prepare',{'snapshot_id':scan['data']['snapshot_id'],'plan_object':proposal})
+    assert not competing['ok'] and competing['error']['code']=='RESERVED_CAMPAIGN_EXECUTION_DRAFT_IMMUTABLE'
+    assert app.state.reviews.current(t['id'])['stages']['execution']['draft']==reserved
+
     for _ in range(150):
         status=controller.execution.status(t['id'],plan_id)
         if status['status']!='RUNNING':break
@@ -195,6 +200,13 @@ def test_three_ui_reviews_auto_submit_monitor_results_and_gate(dev,thermal,tmp_p
     assert len(calls)==(6 if baseline_pass else 1)
     result=status['result']['summary']
     assert result['best_status']==('BEST_VERIFIED' if baseline_pass else 'NO_QUALIFIED_RESULT')
+    if scenario=='pass':
+        # Simulate an old draft refreshed before the reservation lock existed.
+        payload=reserved['payload']
+        app.state.reviews.publish(t['id'],'execution',{**payload['content'],'plan_id':'execution-'+'1'*32},
+                                  payload['evidence_event_ids'])
+        version=controller.execution.versions.projection(t['id'])['current_execution_version']
+        assert version['plan_id']==plan_id and version['status']=='FINISHED'
     projection=c.get('/api/ui/tasks/'+t['id']).json()
     assert projection['capability']['execution_runs'][0]['result']['summary']==json.loads(json.dumps(result))
     assert projection['current_jobs'] and all(j['job_id'].startswith('job-') for j in projection['current_jobs'])

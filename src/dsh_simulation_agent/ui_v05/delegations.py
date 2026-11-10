@@ -3,7 +3,6 @@
 Only the maintenance authority can register an actual user instruction. DSH has
 no grant/decision tool. Decisions still enter the original three-review route.
 """
-import asyncio
 import hashlib
 import hmac
 import json
@@ -116,54 +115,12 @@ class Delegations:
         return {k: record[k] for k in ('id', 'kind', 'actor', 'authorization_reference', 'authorization_sha256', 'plan_sha256')}
 
 
-def install(app, security, reviews, control):
+def install(app, security, reviews):
     service = Delegations(app, security, reviews)
     app.state.diagnostic_delegations = service
-    prepare_lock = asyncio.Lock()
 
     @app.post('/internal/diagnostic-delegations')
     async def register(body: DiagnosticDelegation, request: Request):
         if not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + security.admin):
             raise HTTPException(403, 'LOCAL_MAINTENANCE_AUTHORITY_REQUIRED')
         return service.create(body)
-
-    @app.post('/api/ui/tasks/{task}/delegated-execution-prepare')
-    async def prepare(task: str, request: Request):
-        """Continue only the platform-accepted local handoff through its existing tools."""
-        control(request)
-        security.owns(security.owner(request),task)
-        async with prepare_lock:
-            state = reviews.current(task)
-            mapped = reviews.require(task,'mapping')
-            authority = service.resolve(request,task,'mapping',mapped['draft']['sha'])
-            if (not authority or mapped['review'].get('authority')!=authority
-                    or 'authority' in state['stages']['prior']['review']):
-                raise HTTPException(403,'ACCEPTED_DELEGATED_MAPPING_REQUIRED')
-            plan = mapped['draft']['payload']['content']['plan_object']
-            from ..capability_unlock import fixed_grid
-            if not fixed_grid.is_local(fixed_grid.request(plan)):
-                raise ValueError('DELEGATED_LOCAL_PLAN_REQUIRED')
-            execution = state['stages']['execution']
-            if execution.get('draft'):
-                if execution['status']!='AWAITING_REVIEW':
-                    raise ValueError('EXECUTION_DRAFT_ALREADY_DECIDED_OR_STALE')
-                return {'plan_id':execution['draft']['payload']['content']['plan_id'],'already_prepared':True}
-            if any(m['status'] in {'running','queued','enqueued'} for m in state['messages']):
-                raise ValueError('ACTIVE_RESEARCH_MESSAGE_PRESERVED')
-            session = reviews.store.task(task)['session_id']
-            controller = app.state.capability
-
-            async def call(name, arguments):
-                receipt = await asyncio.to_thread(controller.tools.call,name,arguments,
-                    task_id=task,session_id=session,call_id='delegated-prepare-'+uuid4().hex)
-                reviews.store.event(task,'ui.delegated_prepare_tool',{'review_id':mapped['review']['id'],
-                    'delegation_id':authority['id'],'name':name,'call_id':receipt.get('call_id'),
-                    'ok':receipt['ok'],'error':receipt.get('error')})
-                if not receipt['ok']:
-                    raise HTTPException(409,receipt.get('error') or 'DELEGATED_PREPARE_FAILED')
-                return receipt['data']
-
-            await call('fluent_connect',{})
-            scanned = await call('simulation_scan',{})
-            result = await call('simulation_prepare',{'snapshot_id':scanned['snapshot_id'],'plan_object':plan})
-            return {'plan_id':result['plan_id'],'already_prepared':False}
