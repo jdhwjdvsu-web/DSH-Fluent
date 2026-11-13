@@ -1,4 +1,5 @@
-export type MonitorPoint={id:number;job_id:string;trial_id?:string;iteration:number;added_iteration?:number|null;sample_scope?:string;residuals:Record<string,number|null>;temperatures:Record<string,{value:number|null;unit:string}>;gate:any;observed_at:string|null;elapsed_seconds:number|null;source:string};
+export type MonitorPoint={id:number;job_id:string;trial_id?:string;iteration:number;added_iteration?:number|null;sample_scope?:string;residuals:Record<string,number|null>;temperatures:Record<string,{value:number|null;unit:string}>;balances?:Record<string,{value:number|null;unit:string}>;gate:any;observed_at:string|null;elapsed_seconds:number|null;source:string};
+export type CurveKind='residuals'|'temperatures'|'balances';
 export type MonitorData={execution_version?:string;schema_version:number;task_id:string;server_time:string;points:MonitorPoint[];next_cursor:number;has_more:boolean;jobs:any[];runs:any[];availability:string};
 export type Sample={x:number;y:number|null;point:MonitorPoint};
 export function mergePoints(old:MonitorPoint[],incoming:MonitorPoint[]){
@@ -23,10 +24,10 @@ export function downsample(samples:Sample[],limit=700):Sample[]{
  }return safe;
 }
 export function analysisPoints(points:MonitorPoint[]){return points.filter(p=>p.sample_scope==='current_job'&&typeof p.added_iteration==='number'&&p.added_iteration>0)}
-export function seriesFor(points:MonitorPoint[],kind:'residuals'|'temperatures',key:string,axis:'added'|'native'='added'):Sample[]{
+export function seriesFor(points:MonitorPoint[],kind:CurveKind,key:string,axis:'added'|'native'='added'):Sample[]{
  const byIteration=new Map<string,{sample:Sample;conflict:boolean}>();
  for(const point of analysisPoints(points)){
-  const raw=kind==='residuals'?point.residuals?.[key]:point.temperatures?.[key]?.value;
+  const raw=kind==='residuals'?point.residuals?.[key]:point[kind]?.[key]?.value;
   const sample:Sample={x:axis==='added'?point.added_iteration!:point.iteration,y:typeof raw==='number'&&Number.isFinite(raw)&&(kind!=='residuals'||raw>0)?raw:null,point};
   const identity=JSON.stringify([point.job_id,point.iteration,point.added_iteration]),old=byIteration.get(identity);
   if(!old){byIteration.set(identity,{sample,conflict:false});continue}
@@ -71,7 +72,8 @@ export function mergeMonitorCounters(previous:MonitorData|null,incoming:MonitorD
   const retained={...job};for(const key of fields)retained[key]=old[key];retained.counter_status='last_verified';return retained;
  })};
 }
-export function pointsForKind(points:MonitorPoint[],kind:'residuals'|'temperatures'){
- const hasValues=(point:MonitorPoint,metric:'residuals'|'temperatures')=>Object.values(point[metric]||{}).some(entry=>{const value=typeof entry==='object'&&entry!==null?entry.value:entry;return typeof value==='number'&&Number.isFinite(value)});
- return points.filter(point=>hasValues(point,kind)||!hasValues(point,kind==='residuals'?'temperatures':'residuals'));
+export function pointsForKind(points:MonitorPoint[],kind:CurveKind){
+ const kinds:CurveKind[]=['residuals','temperatures','balances'];
+ const hasValues=(point:MonitorPoint,metric:CurveKind)=>Object.values(point[metric]||{}).some(entry=>{const value=typeof entry==='object'&&entry!==null?entry.value:entry;return typeof value==='number'&&Number.isFinite(value)});
+ return points.filter(point=>hasValues(point,kind)||!kinds.some(metric=>hasValues(point,metric)));
 }

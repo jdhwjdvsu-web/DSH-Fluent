@@ -6,6 +6,7 @@ no grant/decision tool. Decisions still enter the original three-review route.
 import hashlib
 import hmac
 import json
+from itertools import product
 import secrets
 import time
 from uuid import uuid4
@@ -26,6 +27,31 @@ class DiagnosticDelegation(BaseModel):
     plan_object: dict
     case_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
     data_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+def matches_plan_fingerprint(plan, expected):
+    if fingerprint(plan) == expected:
+        return True
+    from ..capability_unlock.diagnostic_workflow import KEY, KIND, request
+    if plan['bindings'].get(KEY, {}).get('kind') != KIND:
+        return False
+    # JSON transports can serialize an integral Courant as either 1 or 1.0.
+    # Preserve existing approval hashes and allow only that representation change.
+    contract = request(plan['bindings'])
+    path = 'thermal_guard.pseudo_courant'
+    courant = contract['solver_changes'].get(path)
+    if not courant:
+        return False
+    options = []
+    for value in courant.values():
+        other = float(value) if type(value) is int else int(value)
+        options.append((value, other) if value == other else (value,))
+    alternate = {**plan, 'bindings': {**plan['bindings'], KEY: contract}}
+    for values in product(*options):
+        contract['solver_changes'][path] = dict(zip(courant, values))
+        if fingerprint(alternate) == expected:
+            return True
+    return False
 
 
 class Delegations:
@@ -112,7 +138,7 @@ class Delegations:
         if draft and draft['sha'] == draft_sha and stage in ('mapping', 'execution'):
             from ..capability_unlock.model_execution import PlanObject
             plan = PlanObject.model_validate(draft['payload']['content']['plan_object']).model_dump()
-            if fingerprint(plan) != record['plan_sha256']: raise ValueError('DELEGATED_PLAN_SCOPE_CHANGED')
+            if not matches_plan_fingerprint(plan, record['plan_sha256']): raise ValueError('DELEGATED_PLAN_SCOPE_CHANGED')
         return {k: record[k] for k in ('id', 'kind', 'actor', 'authorization_reference', 'authorization_sha256', 'plan_sha256')}
 
     def extension_plan(self, task, authority):

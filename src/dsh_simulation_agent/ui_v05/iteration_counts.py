@@ -83,7 +83,14 @@ def live_grid_progress(value, folder, spec):
     from dsh_fluent.diagnostic_capture import read_report
     contract=spec['execution_contract']
     names=contract['diagnostic_capture']['reports']
-    start=contract['fixed_grid']['input_native_iteration']
+    grid=contract.get('fixed_grid')
+    if grid:
+        start=grid['input_native_iteration']
+    else:
+        from ..capability_unlock.fixed_grid import CASE, DATA, POLICY
+        fields=contract['diagnostic_capture'].get('native_fields') or {}
+        if (fields.get('case_sha256'), fields.get('data_sha256')) != (CASE, DATA):return []
+        start=POLICY['input_native_iteration']
     policy=spec['solver']['iteration_extension_policy']
     paths=list((folder/'diagnostic-capture').glob('*/iterations*.out'))
     if len(paths)!=1:return []

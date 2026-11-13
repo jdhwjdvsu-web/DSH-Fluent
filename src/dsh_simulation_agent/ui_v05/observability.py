@@ -87,9 +87,13 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                     job.update({k:doc.get(k) for k in ('created_at','updated_at','started_at','finished_at','error')})
             capture=(result.get('diagnostic_capture') or {}).get('history',{})
             spec=doc.get('job_spec',{}).get('experiment_spec',{})
-            grid=(spec.get('execution_contract') or {}).get('fixed_grid')
-            temp_names=(spec.get('solver',{}).get('thermal_guard') or {}).get('temperature_reports',[])
-            if grid:
+            contract=spec.get('execution_contract') or {}
+            grid=contract.get('fixed_grid')
+            native_capture=bool(contract.get('diagnostic_capture'))
+            live_capture=grid or (contract.get('diagnostic_capture') or {}).get('native_fields')
+            thermal_config=spec.get('solver',{}).get('thermal_guard') or {}
+            temp_names=thermal_config.get('temperature_reports',[])
+            if grid or native_capture:
                 job['plan_id']=run['plan']
                 job['remaining_budget_seconds']=run.get('remaining_budget_seconds')
                 directions=job.get('parameters') or {}
@@ -100,16 +104,17 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                         for side in ('plus','minus')]
                 except (StopIteration,TypeError,ValueError):pass
                 guard=result.get('thermal_guard') or {}
-                checks=sorted((folder/'iteration_checks').glob('*.json'))
+                checks=sorted((folder/'iteration_checks').glob('*.json')) if folder else []
                 if not guard and len(checks)==1:
                     try:
                         sealed=json.loads(checks[0].read_text(encoding='utf8'))
                         if sealed:guard=sealed[-1]['thermal_guard']
                     except (OSError,KeyError,ValueError):pass
                 job['thermal_guard']=guard
-            def add(key,iteration,residuals=None,temperatures=None,source=None,observed_at=None):
+            def add(key,iteration,residuals=None,temperatures=None,source=None,observed_at=None,balances=None):
                 samples.append((jid+':'+key,dict(job_id=jid,trial_id=job.get('trial_id'),iteration=iteration,
                     residuals=residuals or {},temperatures=temperatures or {},gate=job.get('gate'),
+                    **({'balances':balances} if balances else {}),
                     observed_at=observed_at,elapsed_seconds=None,source=source)))
             diagnostics=result.get('solver_diagnostics') or {}
             rows=diagnostics.get('residual_rows',[])
@@ -130,7 +135,8 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
                         # late reconnect can recover the same observations.
                         try:
                             from dsh_fluent.codegen import RESULT_MARKER, extract_result_payload, normalize_computed_reports, parse_last_residuals
-                            names=set(doc['job_spec']['experiment_spec']['solver']['thermal_guard']['temperature_reports'])
+                            names=set(temp_names)
+                            if native_capture and thermal_config:names.add(thermal_config['heat_net_report'])
                             chunk=[]
                             for line in stdout.splitlines():
                                 chunk.append(line)
@@ -148,13 +154,30 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
             counts=iteration_counts(result,spec,counter_logs)
             records=capture.get('records',[])
             source='worker/result.json:diagnostic_capture'
-            if grid and job.get('worker_state')=='RUNNING' and not result:
+            if live_capture and folder and job.get('worker_state')=='RUNNING' and not result:
                 records=live_grid_progress(counts,folder,spec)
                 source='worker/native_report_file:contiguous_iterations'
+            if native_capture and thermal_config:
+                mass_in=thermal_config['mass_in_report'];mass_out=thermal_config['mass_out_report']
+                for row in records:
+                    reports=row['reports']; iteration=row['native_iteration']
+                    if mass_in not in reports or mass_out not in reports:continue
+                    incoming,outgoing=reports[mass_in],reports[mass_out]
+                    error=abs(incoming+outgoing)/max(abs(incoming),abs(outgoing),1e-15)
+                    add('balance:mass:'+str(iteration),iteration,source=source,
+                        balances={'质量相对误差':{'value':error,'unit':'1'}})
+                # Fluent report files expose boundary heat flow. Gate uses the
+                # computed Net including sources from measured segment windows.
+                for row in raw_temperatures:
+                    heat=(row.get('temperatures') or {}).get(thermal_config['heat_net_report'])
+                    if heat is None or row['iteration'] is None:continue
+                    relative=abs(heat['value'])/thermal_config['heat_source_W']
+                    add('balance:heat:'+str(row['iteration']),row['iteration'],source='worker/solver_stdout:thermal_history_raw',
+                        balances={'热量相对误差':{'value':relative,'unit':'1'}})
             native_temperatures=[{'iteration':r['native_iteration'],
                 'temperatures':{k:{'value':v,'unit':'K'} for k,v in r['reports'].items() if k in temp_names},
                 'source':source} for r in records]
-            if grid:
+            if grid or native_capture:
                 raw_temperatures=[]
                 recorded_temperatures=native_temperatures
             else:
@@ -168,7 +191,7 @@ def monitor(app,task_id,after=0,limit=2000,execution_version=None):
             temperatures.sort(key=lambda r:(r.get('iteration') is None,r.get('iteration') or 0))
             temperature_source='worker/result.json:temperature_history' if recorded_temperatures else 'worker/solver_stdout:thermal_history_raw'
             for i,row in enumerate(temperatures):
-                key='temperature:iteration:'+str(row['iteration']) if grid else 'temperature:'+str(i)
+                key='temperature:iteration:'+str(row['iteration']) if grid or native_capture else 'temperature:'+str(i)
                 add(key,row.get('iteration'),temperatures=row.get('temperatures'),source=row.get('source',temperature_source))
             if not temperatures and not grid:
                 values={k:v for k,v in result.get('reports',{}).items() if isinstance(v,dict) and v.get('unit') in {'K','degC','C'}}

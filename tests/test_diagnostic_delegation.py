@@ -55,9 +55,11 @@ def test_admin_boundary_scope_and_no_retrospective_delegation(dev,monkeypatch):
 
 def test_delegated_three_reviews_use_original_execution_and_are_idempotent(dev,monkeypatch):
     app,c,h,t,p,b,admin=provision(dev)
+    p['bindings']['__diagnostic__']['solver_changes']['thermal_guard.pseudo_courant']={'initial':1.0,'target':0.5}
     async def idle(value,message):app.state.store.set_message(message.message_id,'agent_idle')
     monkeypatch.setattr(app.state,'run_message',idle)
     grant=c.post('/internal/diagnostic-delegations',headers=admin,json=b).json()
+    p['bindings']['__diagnostic__']['solver_changes']['thermal_guard.pseudo_courant']['initial']=1
     headers={**h,'x-ui-delegation':grant['credential']};calls=[]
     def start(task,session,plan):calls.append((task,session,plan));return {'task':task,'plan':plan,'review_id':'OFFLINE','status':'OFFLINE_BOUNDARY'}
     monkeypatch.setattr(app.state.capability.execution,'start',start)

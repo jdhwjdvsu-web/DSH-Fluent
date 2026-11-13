@@ -107,6 +107,12 @@ def test_live_native_report_needs_loaded_anchor_and_contiguous_current_rows(tmp_
     job=dict(counts,job_id='baseline')
     scoped=scope_samples([{'job_id':'baseline','iteration':2500},{'job_id':'baseline','iteration':2501}], [job])
     assert [(s['sample_scope'],s['added_iteration']) for s in scoped]==[('loaded_data',0),('current_job',1)]
+    spec['execution_contract'].pop('fixed_grid')
+    spec['execution_contract']['diagnostic_capture']['native_fields']={
+        'case_sha256':fixed_grid.CASE,'data_sha256':fixed_grid.DATA}
+    assert [row['added_iteration'] for row in live_grid_progress({},tmp_path,spec)]==[1]
+    spec['execution_contract']['diagnostic_capture']['native_fields']['data_sha256']='0'*64
+    assert live_grid_progress({},tmp_path,spec)==[]
 
 
 @pytest.mark.parametrize('new_winner',[True,False])
