@@ -85,7 +85,7 @@ def preset_for(root, resources):
     return None
 
 
-def validate_preset_solver(expected,actual):
+def validate_preset_solver(expected,actual,*,bounded_diagnostic=False):
     """Preserve scientific Gates while honoring a reviewed finite iteration count.
 
     Reference extension limits are an upper bound, not an instruction to silently
@@ -96,7 +96,14 @@ def validate_preset_solver(expected,actual):
     extension=actual.get('iteration_extension_policy')
     reference=expected.get('iteration_extension_policy')
     if extension is not None and extension!=reference:
-        raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:iteration_extension_policy')
+        if not (bounded_diagnostic and reference):
+            raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:iteration_extension_policy')
+        from dsh_fluent.iteration_extension import IterationExtensionPolicy
+        bounded=IterationExtensionPolicy.model_validate(extension).model_dump()
+        limit=bounded['maximum_iterations']
+        if (limit>reference['maximum_iterations'] or
+                {**bounded,'maximum_iterations':reference['maximum_iterations'],'digest':reference['digest']}!=reference):
+            raise ValueError('SCIENTIFIC_PRESET_SOLVER_CONTRACT_CHANGED:iteration_extension_policy')
     if actual.get('iterations')!=expected.get('iterations'):
         count=actual.get('iterations');maximum=(reference or {}).get('maximum_iterations',expected['iterations'])
         window=(expected.get('thermal_guard') or {}).get('window',0)
@@ -253,7 +260,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     if preset:
         expected=preset['spec']['solver'];actual=intent.solver_requirements.model_dump(mode='json')
         if diagnostic or grid:expected=reference_solver(expected,actual,diagnostic or grid)
-        validate_preset_solver(expected,actual)
+        validate_preset_solver(expected,actual,bounded_diagnostic=DIAGNOSTIC_KEY in plan.bindings)
         numerical=preset['spec']['optimization']
         if (actual['mass_balance_required']!=numerical['enable_legacy_mass_balance']
                 or actual['mass_balance_relative_tolerance']!=numerical['mass_balance_relative_tolerance']):

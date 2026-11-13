@@ -103,3 +103,30 @@ def test_scope_excludes_loaded_data_and_never_borrows_another_job():
     assert [p['sample_scope'] for p in output]==['loaded_data','current_job','current_job','loaded_data','unknown']
     assert [p['added_iteration'] for p in output]==[0,1,1000,0,None]
     assert all('sample_scope' not in p for p in points)
+
+
+def test_fixed_count_diagnostic_replays_native_rows_without_extension_policy(tmp_path):
+    from dsh_simulation_agent.capability_unlock.fixed_grid import CASE, DATA
+    from dsh_simulation_agent.ui_v05.iteration_counts import live_grid_progress
+
+    spec={'solver':{'iterations':5,'thermal_guard':{'window':2}},
+          'execution_contract':{'diagnostic_capture':{'reports':['tmax'],
+              'native_fields':{'case_sha256':CASE,'data_sha256':DATA}}}}
+    directory=tmp_path/'diagnostic-capture'/'diagnostic-attempt-0'
+    directory.mkdir(parents=True)
+    report=directory/'iterations.out'
+    counts=iteration_counts({},spec,[])
+    report.write_text('("Iteration" "tmax")\n2500 328\n',encoding='utf8')
+    assert live_grid_progress(counts,tmp_path,spec)==[]
+    assert counts['iterations_added'] is None
+    report.write_text('("Iteration" "tmax")\n2500 328\n2501 329\n2502 327\n',encoding='utf8')
+    assert [row['native_iteration'] for row in live_grid_progress(counts,tmp_path,spec)]==[2501,2502]
+    assert (counts['iterations_added'],counts['native_iteration_latest'])==(2,2502)
+    assert (counts['segment_index'],counts['segment_iterations_completed'],counts['segment_iterations_requested'])==(1,2,5)
+    report.write_text('("Iteration" "tmax")\n2500 328\n2501 329\n',encoding='utf8')
+    assert live_grid_progress(counts,tmp_path,spec)==[]
+    assert counts['iterations_added']==2
+    result={'iterations_actual':5,'last_iteration_number':2505}
+    sealed=iteration_counts(result,spec,[segment(2500,5,5)])
+    assert (sealed['segment_index'],sealed['segment_iterations_completed'],sealed['segment_iterations_requested'])==(1,5,5)
+    assert iteration_counts(result,spec,[])['segment_iterations_completed'] is None

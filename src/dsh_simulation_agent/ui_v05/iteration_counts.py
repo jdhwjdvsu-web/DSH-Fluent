@@ -49,6 +49,9 @@ def iteration_counts(result, spec, logs):
     actual = counter(result.get('iterations_actual'))
     end = counter(result.get('last_iteration_number'))
     if actual is not None:
+        fixed_segment_verified = (not policy and value['segment_index'] == 1
+                                  and value['iterations_added'] == actual
+                                  and value['native_iteration_latest'] == end)
         value.update(iterations_added=actual, native_iteration_start=end-actual if end is not None and end >= actual else None,
                      native_iteration_latest=end, segment_index=None,
                      segment_iterations_completed=None, segment_iterations_requested=None,
@@ -63,6 +66,9 @@ def iteration_counts(result, spec, logs):
             previous = counts[-2] if len(counts)>1 else 0
             value.update(segment_index=len(counts), segment_iterations_completed=actual-previous,
                          segment_iterations_requested=base if len(counts)==1 else extension)
+        elif fixed_segment_verified:
+            value.update(segment_index=1, segment_iterations_completed=actual,
+                         segment_iterations_requested=base)
     return value
 
 
@@ -91,18 +97,23 @@ def live_grid_progress(value, folder, spec):
         fields=contract['diagnostic_capture'].get('native_fields') or {}
         if (fields.get('case_sha256'), fields.get('data_sha256')) != (CASE, DATA):return []
         start=POLICY['input_native_iteration']
-    policy=spec['solver']['iteration_extension_policy']
+    solver=spec['solver']
+    policy=solver.get('iteration_extension_policy') or {}
+    base=policy.get('base_iterations',solver.get('iterations'))
+    maximum=policy.get('maximum_iterations',base)
+    extension=policy.get('extension_iterations')
+    if not counter(base) or not counter(maximum):return []
+    if maximum<base or (maximum>base and not counter(extension)):return []
     paths=list((folder/'diagnostic-capture').glob('*/iterations*.out'))
     if len(paths)!=1:return []
     try:
-        records=read_report(paths[0],native_start=start,actual_added=policy['maximum_iterations'],
+        records=read_report(paths[0],native_start=start,actual_added=maximum,
                             names=names,live=True)['records']
     except (OSError,ValueError):return []
     if not records:return []
     added=records[-1]['added_iteration']
     if (value.get('native_iteration_start') not in (None,start)
             or added<(value.get('iterations_added') or 0)):return []
-    base=policy['base_iterations'];extension=policy['extension_iterations']
     index=0 if added<=base else 1+(added-base-1)//extension
     completed=added if not index else added-base-(index-1)*extension
     value.update(iterations_added=added,native_iteration_start=start,native_iteration_latest=start+added,
