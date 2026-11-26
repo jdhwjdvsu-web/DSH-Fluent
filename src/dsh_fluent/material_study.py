@@ -146,8 +146,6 @@ def reports(walls=HOUSING_WALLS, outlets=OUTLETS):
 
 def _native_material(solver, point, reference, *, apply):
     """Source is embedded in a fixed host transaction, including in the Worker."""
-    import hashlib
-    import json
     import math
 
     s = solver.settings
@@ -191,10 +189,6 @@ def _native_material(solver, point, reference, *, apply):
                 'methods': s.solution.methods.get_state(),
                 'controls': s.solution.controls.get_state(),
                 'residual': s.solution.monitor.residual.get_state()}
-
-    def fingerprint(obj):
-        return hashlib.sha256(json.dumps(obj, sort_keys=True, allow_nan=False,
-            separators=(',', ':')).encode()).hexdigest()
 
     heater_volume = float(solver.fields.reduction.volume(locations=[heater]))
     housing_volume = float(solver.fields.reduction.volume(locations=[housing]))
@@ -246,7 +240,6 @@ def _native_material(solver, point, reference, *, apply):
             'fluent_zone_ids': ids, 'heater_volume_m3': heater_volume,
             'housing_volume_m3': housing_volume,
             'heater_power_W': source_value * heater_volume, 'baseline_data_valid': True,
-            'state_sha256': fingerprint(current),
             'other_zone_materials': {name: row['general']['material']
                 for kind in ('fluid', 'solid') for name, row in current['cell_zones'][kind].items()
                 if name != housing}}
@@ -353,15 +346,13 @@ _CAPTURE_FILES = {'case': 'result.cas.h5', 'data': 'result.dat.h5',
 CAPTURE_MARKER = 'DSH_MATERIAL_CAPTURE='
 
 
-def _capture(solver, folder, housing_walls):
+def _capture(solver, destinations, housing_walls):
     """Read real solution fields and archive identical native post-processing views."""
     import json
     import math
-    from pathlib import Path
 
     result = {}
     s = solver.settings
-    root = Path(folder)
     housing = 'solid_housing'
     # Gradients can be unavailable when Fluent releases its temporary fields.
     # Never change the approved solver's memory controls to force availability.
@@ -418,13 +409,13 @@ def _capture(solver, folder, housing_walls):
             picture.use_window_resolution.set_state(False)
             picture.x_resolution.set_state(1600)
             picture.y_resolution.set_state(1000)
-            picture.save_picture(file_name=str(root / filename))
+            picture.save_picture(file_name=destinations[stem + "_image"])
             result[stem+'_image'] = {'status': 'REQUEST_ACK', 'field': field,
                                      'surfaces': list(surfaces), 'filename': filename}
         except Exception as exc:
             result[stem+'_image'] = {'status': 'NOT_AVAILABLE', 'reason': str(exc)[:600]}
     try:
-        s.file.write_case_data(file_name=str(root / 'result.cas.h5'))
+        s.file.write_case_data(file_name=destinations['case'])
         result['case_data'] = {'status': 'REQUEST_ACK'}
     except Exception as exc:
         result['case_data'] = {'status': 'NOT_AVAILABLE', 'reason': str(exc)[:600]}
@@ -432,9 +423,8 @@ def _capture(solver, folder, housing_walls):
 
 
 def capture_code(directory):
-    return getsource(_capture) + '\n' + (
-        f'_capture(solver, {str(directory)!r}, {list(HOUSING_WALLS)!r})\n'
-    )
+    destinations = {key: str(Path(directory) / name) for key, name in _CAPTURE_FILES.items()}
+    return getsource(_capture) + f'\n_capture(solver, {destinations!r}, {list(HOUSING_WALLS)!r})\n'
 
 
 def artifact_capture(directory, stdout):
