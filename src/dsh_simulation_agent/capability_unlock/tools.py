@@ -473,6 +473,11 @@ class UnlockTools(WorkbenchTools):
                             (tid,arguments['project'],data['source_hash'],'native_adapter',data['status'],json.dumps(data)))
                         self.development.db.commit()
                 result['source']['live_solver_contacted']=(bool(data.get('transcript')) if name=='fluent_adapter_test' else True)
+            if name in {'simulation_status','simulation_results'} and (
+                    ((data.get('result') or {}).get('summary') or {}).get('experiment_mode')=='HOUSING_MATERIAL_STUDY'
+                    or any((job.get('result') or {}).get('material_job_binding') for job in data.get('jobs',[]))):
+                from ..ui_v05.observability import compact_runs
+                data=compact_runs([data])[0]
             # Repeated compiled specs are projected to bound model context size.
             # Exact bytes remain in the persisted execution plan artifact.
             if name in {'capability_status','fluent_execution_prepare','simulation_prepare'}:

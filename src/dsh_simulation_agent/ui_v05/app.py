@@ -575,8 +575,18 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         async def scientific_lifespan(application):
             loop=asyncio.get_running_loop()
             def finished(task_id,plan_id):
-                loop.call_soon_threadsafe(continue_research,task_id,plan_id+'-finished',
-                    '现有通用Runner执行结束。请读取simulation_results和simulation_verify，依据真实Job、Gate和独立复算分析结果并给出结论；基线Gate失败时停止候选比较并诊断，不能宣称寻优成功。不得再次提交或增加预算。计划ID：'+plan_id)
+                from ..capability_unlock.material_study_review import from_content
+                state=reviews.current(task_id)['stages']['execution']
+                content=(state.get('draft') or {}).get('payload',{}).get('content',{})
+                if from_content(content) is not None:
+                    message=('五材料原生Worker运行结束。先通过capabilities_describe调用material_study_saved_field_review，'
+                             '依据真实Worker保存场补齐温度与速度截面，再读取simulation_verify和'
+                             '通过capabilities_describe调用material_study_scientific_report。审核Gate、复算和H1–H5，'
+                             '保留缺失或失败证据，不得再提交Job或扩预算。计划ID：'+plan_id)
+                else:
+                    message=('现有通用Runner执行结束。请读取simulation_results和simulation_verify，依据真实Job、Gate和独立复算分析结果并给出结论；'
+                             '基线Gate失败时停止候选比较并诊断，不能宣称寻优成功。不得再次提交或增加预算。计划ID：'+plan_id)
+                loop.call_soon_threadsafe(continue_research,task_id,plan_id+'-finished',message)
             app.state.scientific_execution_finished=finished
             async with original_lifespan(application):
                 recovery=asyncio.create_task(asyncio.to_thread(controller.execution.recover_prepared))
