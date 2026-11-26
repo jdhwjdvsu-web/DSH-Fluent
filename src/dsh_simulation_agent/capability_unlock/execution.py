@@ -429,6 +429,16 @@ class ExecutionBroker:
         if value['status']=='RECOVERY_REQUIRED_NO_AUTOMATIC_RETRY' and completed.is_file():
             result=json.loads(completed.read_text(encoding='utf-8'))
             value.update(status='FINISHED',result={'output':str(output),'summary':{k:v for k,v in result.items() if k not in {'points','trials','best_trial'}}})
+        package = value.get('result') or {}
+        summary = package.get('summary') or {}
+        if summary.get('experiment_mode')=='HOUSING_MATERIAL_STUDY':
+            from .material_postprocessing import add_saved_fields, receipt
+            try:
+                proof = receipt(self.controller, task, value)
+                if proof:
+                    value['result']={**package,'summary':add_saved_fields(summary,proof)}
+            except (KeyError,OSError,ValueError) as exc:
+                value['material_saved_fields_error']=str(exc)
         if grid:
             from .fixed_grid_closeout import project
             path=safe_path(self.controller.workspace,self.controller.workspace/'execution-plan-records'/(plan_id+'.json'))

@@ -299,6 +299,21 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                 'activity':activity(task_id),
                 'current_runtime':__import__('dsh_simulation_agent.api',fromlist=['route_matches']).route_matches(app.state.store.task(task_id)['route'],app.state.route)}
 
+    @app.get('/api/ui/tasks/{task_id}/material-report.md')
+    async def material_report(task_id: str, request: Request):
+        from ..capability_unlock.material_scientific_report import archive
+        task = owned(task_id)
+        security.owns(security.owner(request), task_id)
+        if not controller:
+            raise HTTPException(404, "MATERIAL_REPORT_UNAVAILABLE")
+        try:
+            result = await asyncio.to_thread(archive, controller, task_id, task["session_id"])
+        except (OSError, KeyError, ValueError) as exc:
+            raise HTTPException(409, str(exc)[:300]) from None
+        return FileResponse(result["path"], media_type="text/markdown",
+                            filename="DSH-Fluent-100W-material-study.md",
+                            headers={"Cache-Control": "private, no-store"})
+
     @app.get('/api/ui/tasks/{task_id}/material-artifacts/{job_id}/{artifact}')
     async def material_artifact(task_id: str, job_id: str, artifact: str, request: Request):
         from ..capability_unlock.resources import safe_path
@@ -320,19 +335,27 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                     or identity.get("job_id") != job_id or identity.get("session_id") != run["session"]):
                 continue
             files = ((result.get("material_study") or {}).get("artifacts") or {}).get("files") or {}
-            receipt = files.get(artifact)
-            if not receipt:
-                break
+            file_receipt = files.get(artifact)
+            media_type = artifact_types[artifact]
             try:
                 folder = Path(job["result_evidence"]).parent
-                path = safe_path(folder, receipt["path"], exists=True)
-                if sha(path) != receipt["sha256"] or path.stat().st_size != receipt["bytes"]:
+                if artifact in {"temperature_image", "velocity_image"}:
+                    from ..capability_unlock.material_postprocessing import receipt, _folder
+                    saved = receipt(controller, task_id, status)
+                    recovered = (saved or {}).get("groups", {}).get(job["trial_id"], {}).get("images", {}).get(artifact)
+                    if recovered:
+                        folder = _folder(controller, task_id, run["plan"])
+                        file_receipt, media_type = recovered, "image/svg+xml"
+                if not file_receipt:
+                    break
+                path = safe_path(folder, file_receipt["path"], exists=True)
+                if sha(path) != file_receipt["sha256"] or path.stat().st_size != file_receipt["bytes"]:
                     raise ValueError("MATERIAL_ARTIFACT_IDENTITY_CHANGED")
             except (OSError, KeyError, ValueError):
                 raise HTTPException(409, "MATERIAL_ARTIFACT_IDENTITY_CHANGED") from None
-            return FileResponse(path, media_type=artifact_types[artifact],
+            return FileResponse(path, media_type=media_type,
                                 filename=path.name if artifact in {"case", "data"} else None,
-                                headers={"Cache-Control": "private, no-store"})
+                                headers={"Cache-Control": "private, no-store", "Content-Security-Policy": "sandbox; default-src 'none'"})
         raise HTTPException(404, "MATERIAL_ARTIFACT_NOT_FOUND")
 
     @app.get('/api/ui/tasks/{task_id}/execution-versions')

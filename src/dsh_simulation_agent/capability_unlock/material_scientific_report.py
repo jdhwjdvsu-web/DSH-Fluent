@@ -1,0 +1,174 @@
+"""Native Workbench report for one approved, recorded material campaign."""
+
+import hashlib
+import json
+import os
+from uuid import uuid4
+
+from .material_postprocessing import _frozen_run, receipt
+from .resources import safe_path, sha
+
+CAPABILITY = "material_study_scientific_report"
+
+
+def _fmt(value, places=5):
+    return f"{value:.{places}f}" if type(value) in {int, float} else "—"
+
+
+def _table(headers, rows):
+    def cell(value):
+        return str(value).replace("|", "&#124;").replace("\n", " ")
+    return "\n".join(["| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+        *("| " + " | ".join(map(cell, row)) + " |" for row in rows)])
+
+
+def _source_rows(controller, task, prior):
+    with controller.app.state.store.db() as db:
+        for event_id in prior["evidence_event_ids"]:
+            event = db.execute("SELECT payload FROM events WHERE id=? AND task_id=? AND kind='tool.result'",
+                               (event_id, task)).fetchone()
+            if not event:
+                continue
+            value = json.loads(event[0])
+            if (value.get("source") or {}).get("kind") != "MATERIAL_SOURCE":
+                continue
+            doc = value["data"]
+            yield (event_id, doc["grade"], f"[{doc['publisher']}]({doc['source_url']})",
+                   doc["acquired_utc"], f"`{doc['sha256']}`")
+
+
+def report(controller, task, session, origin="http://127.0.0.1:18838"):
+    run, plan, binding = _frozen_run(controller, task, session)
+    stages = controller.app.state.reviews.current(task)["stages"]
+    prior = stages["prior"]["draft"]["payload"]
+    summary = (run.get("result") or {}).get("summary") or {}
+    comparison = summary.get("material_comparison")
+    if not comparison:
+        from .material_study_results import project
+        points = [{"name": job["trial_id"], **job["result"], "gate": job["gate"]}
+                  for job in run["jobs"]
+                  if job["trial_id"] in "ABCDE" and job.get("result") and job.get("gate")]
+        comparison = project(points, binding)
+    rows = comparison["rows"]
+    prior_data = prior["content"]["plan_object"]["material_study"]["materials"]
+    source_url = origin + "/api/ui/tasks/" + task
+    links = f"[原生证据与监控]({source_url}/report) · [工作台]({origin}/?task={task})"
+    evidence = receipt(controller, task, run)
+    rows_by_group = {row["group"]: row for row in rows}
+    qualities = [row for row in rows if row.get("gate_passed") and type(row.get("thermal_resistance_K_W")) in {float,int}]
+    data = ["# DSH-Fluent 100W 散热器五种材料对照仿真研究报告", links,
+        f"科研证据 **{comparison['research_status']}**。Task `{task}`，Session `{session}`。",
+        "## 目标与控制",
+        "对比同一散热器壳体的温度、热阻、热流与质量。五组从相同 Case/Data 建立独立副本，A 组重新求解。"
+        "原生 aluminum 保留给 solid_heater ID 2，只有 solid_housing ID 3 按组变更。保持网格、边界、耦合、"
+        "热源、初始化策略与原科学 Gate。壳体体积 0.01686830868942 m³，发热块输入 100 W。",
+        "基底静温使用壳体侧面区 ID 60 的面积加权平均。热阻为 (T_base − 298.15 K) / 100 W，"
+        "表示按系统总热源归一化的基底温升。发热块至空气有直接传热支路。",
+        "## 常物性与来源",
+        _table(["组", "材料", "密度 kg/m³", "比热 J/(kg·K)", "导热率 W/(m·K)", "壳体质量 kg"],
+               [(row["group"], row["material"], row["properties"]["density"], row["properties"]["specific_heat"],
+                row["properties"]["thermal_conductivity"], _fmt(row["housing_mass_kg"], 3)) for row in rows]),
+        "A 组物性同时由原 Case 和 Fluent 内置库读回。B–E 使用经逐项审批的近室温常物性。",
+        _table(["组", "状态", "参考温度", "适用温区", "资料差异"],
+               [(g, d["temper"], d["reference_temperature"], d["temperature_range"], d["differences"])
+                for g,d in prior_data.items() if g != "A"]),
+        _table(["事件", "牌号", "来源", "获取时间 UTC", "原始资料 SHA-256"], list(_source_rows(controller,task,prior))),
+        "## 三次批准与复现",
+        _table(["阶段", "身份", "审批时间 UTC", "草案 SHA-256"],
+               [(key, item["review"]["authority"]["kind"], item["review"]["created_at"], f"`{item['review']['draft_sha']}`")
+                for key,item in stages.items()]),
+        f"映射读回 SHA-256 `{binding['mapping_proof_sha256']}`。计划 `{plan['id']}`，计划 SHA-256 `{plan['sha256']}`。",
+        f"原始 Case SHA-256 `{binding['contract']['case_sha256']}`。原始 Data SHA-256 `{binding['contract']['data_sha256']}`。",
+        f"执行代码 SHA-256 `{binding['code_sha256']}`。在相同 Fluent 版本、原始哈希对和审批计划下，"
+        "照 A→E 的次序，由原生 Broker 与单一 Worker 串行运行；比较采用下表所列的各组材料指纹。",
+        _table(["组", "材料对象", "三项物性指纹"],
+               [(g,r["point"]["object"],f"`{r['point']['sha256']}`")
+                for g,r in stages["mapping"]["draft"]["payload"]["content"]["native_verification"]["groups"].items()]),
+        "## 真实 Job 与收敛",
+        _table(["Trial", "Campaign", "Job", "Worker", "新增迭代", "Gate", "质量最大相对误差", "能量最大相对误差"],
+               [(job["trial_id"],job["campaign_id"],f"`{job['job_id']}`",job.get("worker_state"),
+                 job.get("iterations") or "—",(job.get("gate") or {}).get("status","—"),
+                 _fmt(((job.get("result") or {}).get("thermal_guard") or {}).get("mass_error_max"),8),
+                 _fmt(((job.get("result") or {}).get("thermal_guard") or {}).get("heat_error_max"),8))
+                for job in run["jobs"]]),
+        "## 温度与散热性能",
+        _table(["组", "壳体最大 K", "壳体体积均值 K", "表面最高 K", "表面均值 K", "基底 K",
+                "平均梯度 K/m", "R K/W", "相对 A 改善 %", "单位质量热导 W/(K·kg)"],
+               [(r["group"], *(_fmt(r.get(k)) for k in ("temperature_max_K", "temperature_mean_K",
+                 "temperature_surface_max_K", "temperature_surface_mean_K", "temperature_base_K",
+                 "average_temperature_gradient_K_m", "thermal_resistance_K_W","resistance_improvement_pct",
+                 "conductance_per_mass_W_K_kg"))) for r in rows]),
+        _table(["组", "质量变化 %", "壳体流体界面 W", "发热块至流体 W", "壳体发热块接触 W",
+                "流体边界净热流 W", "出口质量加权温度 K"],
+               [(r["group"], *(_fmt(r.get(k)) for k in ("mass_change_pct","interface_heat_W","heater_fluid_heat_W",
+                   "heater_housing_heat_W","fluid_port_heat_W","outlet_temperature_K"))) for r in rows]),
+        "热流为 Fluent 带符号积分值。两种图使用同一批次统一色阶。温度梯度由已保存的原生温度场与四面体网格重建。",
+        "在工作台“结果与真实证据”查看热阻和质量对照图。"]
+    for row in rows:
+        job_id = row.get("job_id")
+        artifacts = row.get("artifacts") or {}
+        if job_id and artifacts:
+            files = [f"[{label}]({source_url}/material-artifacts/{job_id}/{key}) `{artifacts[key]['sha256']}`"
+                     for key,label in (("temperature_image","温度云图"),("velocity_image","速度场"),
+                                       ("case","求解 Case"),("data","求解 Data")) if key in artifacts]
+            data.append(f"{row['group']} 组 · " + " · ".join(files))
+    check = comparison["comparison_6063"]
+    baseline = rows_by_group["A"]
+    data.extend(["## H1–H5 及不确定性",
+        f"H1。6063-T5 相对 A 的基底差 {_fmt(check.get('delta_T_base_K'))} K，"
+        f"201 点均值差 {_fmt(check.get('window_mean_delta_K'))} K，保守窗口筛查量 {_fmt(check.get('window_screen_K'))} K。"
+        f"可分辨性状态 `{check['status']}`。窗口筛查以外还需要 A/B 各自重复性及网格误差依据。",
+        f"H2。C 组仿真基底 {_fmt(rows_by_group['C'].get('temperature_base_K'))} K，"
+        f"壳体体积均值 {_fmt(rows_by_group['C'].get('temperature_mean_K'))} K。均温能力还需对照上表温差和梯度。",
+        f"H3。C26000、304 的等效热阻分别为 {_fmt(rows_by_group['D'].get('thermal_resistance_K_W'))} 和 "
+        f"{_fmt(rows_by_group['E'].get('thermal_resistance_K_W'))} K/W，A 为 {_fmt(baseline.get('thermal_resistance_K_W'))} K/W。",
+        "H4。材料变化下的热阻降幅可用于判断导热收益量级。只改变一种固体材料的对照，"
+        "无法独立识别流体侧对流热阻或将其与接触、扩散贡献解耦。",
+        "H5。比较带符号的发热块至空气、发热块至壳体及壳体至空气热流。用原能量 Gate 核对收支，"
+        "界面面积加权温度独立用面区 60。",
+        "近室温数据随材料状态和温度而变。本批采用同类常物性近似；过高温区的材料排序与真实制件差异需额外验证。"])
+    if qualities:
+        best=min(qualities,key=lambda row:row["thermal_resistance_K_W"])
+        efficient=max((r for r in qualities if r.get("conductance_per_mass_W_K_kg") is not None),
+                      key=lambda r:r["conductance_per_mass_W_K_kg"],default=None)
+        copper=rows_by_group["C"]
+        data.append(f"最低合格观测热阻为 {best['group']} 组 {_fmt(best['thermal_resistance_K_W'])} K/W。")
+        data.append(f"紫铜热阻相对 A 改善 {_fmt(copper.get('resistance_improvement_pct'),3)}%，"
+                    f"壳体增重 {_fmt(copper['housing_mass_kg']-baseline['housing_mass_kg'],2)} kg。是否值得取决于设备质量约束与温度目标。")
+        if efficient:
+            data.append(f"本指标的单位质量热导最高为 {efficient['group']} 组 "
+                        f"{_fmt(efficient['conductance_per_mass_W_K_kg'],6)} W/(K·kg)。")
+    verification=comparison["independent_verification"]
+    data.extend(["## 独立复算与证据索引",
+        f"独立复算状态 `{verification.get('status')}`。基底温度绝对差 {_fmt(verification.get('absolute_difference'),8)} K，"
+        f"容限 {_fmt(verification.get('allowed_difference'),8)} K。",
+        _table(["Trial", "Worker 结果 SHA-256"],
+               [(j["trial_id"],f"`{j.get('result_sha256') or '—'}`") for j in run["jobs"]]),
+        f"保存场二次提取证据 SHA-256 `{evidence['sha256'] if evidence else '—'}`。"])
+    return "\n\n".join(data) + "\n"
+
+
+def archive(controller, task, session):
+    text = report(controller, task, session)
+    body = text.encode("utf-8")
+    identity = hashlib.sha256(body).hexdigest()
+    directory = controller.task_output(task, CAPABILITY)
+    path = safe_path(directory, directory / (identity + ".md"))
+    if not path.exists():
+        temporary = safe_path(directory, directory / (uuid4().hex + ".tmp"))
+        try:
+            with temporary.open("xb") as stream:
+                stream.write(body)
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                pass
+        finally:
+            temporary.unlink(missing_ok=True)
+    if sha(path) != identity:
+        raise ValueError("MATERIAL_SCIENTIFIC_REPORT_IDENTITY_CHANGED")
+    controller.app.state.store.event(task, "ui.material_study_report",
+        {"sha256": identity, "session": session, "path": str(path)}, key=CAPABILITY + ":" + identity)
+    return {"sha256": identity, "report": text, "path": str(path),
+            "report_url": f"/api/ui/tasks/{task}/material-report.md"}

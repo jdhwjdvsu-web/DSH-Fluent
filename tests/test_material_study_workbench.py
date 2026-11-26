@@ -51,3 +51,27 @@ def test_fixed_plan_uses_original_solver_and_discrete_order():
     assert [point["name"] for point in ExecutionBroker.checked_points(experiment, points)] == list("ABCDE")
     with pytest.raises(ValueError,match="ORDERED"):
         ExecutionBroker.checked_points(experiment, [{SELECTOR: 1}, *points[1:]])
+
+
+def test_saved_material_fields_annotate_receipts_without_upgrading_the_gate():
+    from dsh_simulation_agent.capability_unlock.material_postprocessing import add_saved_fields
+    comparison = {
+        "rows": [{"group": "A", "job_id": "job-a", "gate_passed": True,
+                  "artifacts": {"case": {}, "data": {}}},
+                 {"group": "B", "job_id": "job-b", "gate_passed": False, "artifacts": {}}],
+        "all_groups_gate_passed": False,
+        "independent_verification": {"verified": False},
+        "research_status": "EVIDENCE_INCOMPLETE",
+    }
+    image = {"bytes": 200, "sha256": "a" * 64, "type": "image/svg+xml", "color_limits": [295, 400]}
+    proof = {"sha256": "b" * 64, "groups": {
+        "A": {"job_id": "job-a", "gradient": {"volume_weighted_mean": 5, "max": 10,
+              "status": "SAVED_MESH_GREEN_GAUSS_RECONSTRUCTION", "method": "Native snapshot postprocessing"},
+              "images": {"temperature_image": image, "velocity_image": image}},
+        "B": {"job_id": "a-different-job"},
+    }}
+    output = add_saved_fields({"material_comparison": comparison}, proof)["material_comparison"]
+    assert output["research_status"] == "EVIDENCE_INCOMPLETE"
+    assert output["rows"][0]["average_temperature_gradient_K_m"] == 5
+    assert output["rows"][0]["artifacts"]["temperature_image"] == image
+    assert output["rows"][1] == comparison["rows"][1]

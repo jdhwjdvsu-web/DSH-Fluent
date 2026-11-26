@@ -1,6 +1,7 @@
 """Product projection of qualified material results from persistent Worker rows."""
 
 from math import isfinite, ulp
+from statistics import fmean
 
 from dsh_fluent.material_study import NAMES
 
@@ -119,9 +120,15 @@ def _compare_ab(source, rows, contract):
         values = [_value((sample.get("reports") or {}).get(REPORTS["temperature_base_K"])) for sample in tail]
         if actual != expected or any(value is None for value in values):
             return {**result, "status": "EVIDENCE_INSUFFICIENT", "reason": "PAIRED_END_WINDOWS_UNAVAILABLE"}
-        windows.append(max(abs(value - row["temperature_base_K"]) for value in values))
-    bound = sum(windows) + sum(ulp(row["temperature_base_K"]) for row in (a, b))
-    return {**result, "window_count": 201, "window_screen_K": bound,
-            "window_screen_K_W": bound / contract["heat_source_W"],
-            "status": "NOT_RESOLVED" if abs(delta) <= bound else "EVIDENCE_INSUFFICIENT",
-            "reason": "WINDOW_OVERLAP" if abs(delta) <= bound else "PAIRED_REPEATABILITY_NOT_ESTABLISHED"}
+        span = max(values) - min(values)
+        windows.append({"group": row["group"], "mean_K": fmean(values), "span_K": span,
+                        "end_deviation_K": max(abs(value - row["temperature_base_K"]) for value in values),
+                        "half_window_drift_K": fmean(values[-100:]) - fmean(values[:100])})
+    resolution = sum(ulp(row["temperature_base_K"]) for row in (a, b))
+    bound = sum(max(window["span_K"], window["end_deviation_K"]) for window in windows) + resolution
+    difference = windows[1]["mean_K"] - windows[0]["mean_K"]
+    overlaps = min(abs(delta), abs(difference)) <= bound
+    return {**result, "window_count": 201, "window_screen_K": bound, "windows": windows,
+            "window_mean_delta_K": difference, "window_screen_K_W": bound / contract["heat_source_W"],
+            "status": "NOT_RESOLVED" if overlaps else "EVIDENCE_INSUFFICIENT",
+            "reason": "WINDOW_OVERLAP" if overlaps else "PAIRED_REPEATABILITY_NOT_ESTABLISHED"}

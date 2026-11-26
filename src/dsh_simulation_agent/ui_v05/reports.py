@@ -67,6 +67,8 @@ def snapshot(app,task_id,execution_version='current'):
         scientific_configuration={'plan_object':plan,'reviews':stages,'identity_status':state['identity_status']},
         calculation_parameters=draft.get('compiled_contract') or proposal.get('solver_requirements') or {'status':'NOT_AVAILABLE'},
         diagnostic_experiments=[r.get('result',{}).get('summary') for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='SINGLE_POINT_DIAGNOSTIC'],
+        material_experiments=[r['result']['summary']['material_comparison'] for r in runs
+                              if r.get('result',{}).get('summary',{}).get('material_comparison')],
         fixed_grid_experiments=[r['result']['summary'] for r in runs if r.get('result',{}).get('summary',{}).get('experiment_mode')=='FIXED_GRID_OPTIMIZATION'],
         fixed_grid_closeouts=[r['closeout'] for r in runs if r.get('closeout')],
         monitor=data,temperature_results=list(final_temperatures.values()) or {'status':'NOT_AVAILABLE'},

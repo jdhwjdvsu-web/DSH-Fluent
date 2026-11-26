@@ -25,6 +25,7 @@ type Row = {
   job_id?: string;
   artifacts?: Record<string, {sha256: string; bytes: number}>;
   gradient_reason?: string;
+  gradient_method?: string;
   [key: string]: unknown;
 };
 
@@ -34,7 +35,7 @@ type Comparison = {
   research_status: string;
   independent_verification?: {verified?: boolean; allowed_difference?: number; absolute_difference?: number};
   thermal_resistance_definition: string;
-  comparison_6063: {status: string; reason?: string; delta_T_base_K?: number};
+  comparison_6063: {status: string; reason?: string; delta_T_base_K?: number; window_screen_K?: number; window_mean_delta_K?: number};
 };
 
 function formatted(value: unknown, digits: number) {
@@ -60,6 +61,7 @@ export function MaterialComparison({value, task}: {value: Comparison; task: stri
   const distinguishability = value.comparison_6063;
   return <section aria-label="五材料散热对照">
     <h2>五材料散热对照</h2>
+    <p><a href={'/api/ui/tasks/' + encodeURIComponent(task) + '/material-report.md'}>下载科研报告</a></p>
     <p>科研证据 {value.research_status === 'QUALIFIED' ? '合格' : '待补齐'} · 独立复算 {value.independent_verification?.verified ? '通过' : '尚无合格记录'}</p>
     <p>{value.thermal_resistance_definition} · {value.baseline_comparison === 'QUALIFIED_CURRENT_A' ? '对照为本批 A 组' : '本批 A 组尚无合格结果'}</p>
     <div className="tablewrap"><table className="tbl">
@@ -71,7 +73,7 @@ export function MaterialComparison({value, task}: {value: Comparison; task: stri
         </td>)}
       </tr>)}</tbody>
     </table></div>
-    <p>6063-T5 可分辨性 {distinguishability.status === 'NOT_RESOLVED' ? '未分辨' : '证据不足'} · ΔTbase {formatted(distinguishability.delta_T_base_K, 6)} K</p>
+    <p>6063-T5 可分辨性 {distinguishability.status === 'NOT_RESOLVED' ? '未分辨' : '证据不足'} · ΔTbase {formatted(distinguishability.delta_T_base_K, 6)} K · 201 点均值差 {formatted(distinguishability.window_mean_delta_K, 6)} K · 窗口判读带 {formatted(distinguishability.window_screen_K, 6)} K</p>
     <div className="material-charts">
       <ComparedValues rows={value.rows} field="thermal_resistance_K_W" title="等效热阻" unit="K/W"/>
       <ComparedValues rows={value.rows} field="housing_mass_kg" title="壳体质量估算" unit="kg"/>
@@ -79,6 +81,7 @@ export function MaterialComparison({value, task}: {value: Comparison; task: stri
     {value.rows.filter(row => row.job_id).map(row =>
       <details key={row.group}><summary>{row.group} · {row.material} · {row.job_id}</summary>
         {row.gradient_reason && <p>温度梯度证据 {row.gradient_reason}</p>}
+        {row.gradient_method && <p>温度梯度由已保存的 Fluent 温度场和四面体网格重建。</p>}
         {Object.entries(row.artifacts || {}).map(([key, receipt]) => {
           const url = '/api/ui/tasks/' + encodeURIComponent(task) + '/material-artifacts/' + encodeURIComponent(row.job_id!) + '/' + encodeURIComponent(key);
           const title = key === 'temperature_image' ? '壳体温度云图' : key === 'velocity_image' ? 'XY 截面速度场' : key === 'case' ? '求解 Case' : '求解 Data';

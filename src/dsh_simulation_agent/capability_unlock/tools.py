@@ -205,6 +205,24 @@ class UnlockTools(WorkbenchTools):
                     'error':{'code':'OFFLINE_NATIVE_INSTANCE_FLUENT_DISABLED','recoverable':False},'source':{'solver_contacted':False}}
         development_tool=name.startswith(('development_','extension_')) or name in {'research_read','mapping_analyze','capabilities_report_gap'}
         source_argument = {'capabilities_describe': 'capability_id', 'research_read': 'document'}.get(name)
+        material_operation = arguments.get('capability_id') if name == 'capabilities_describe' else None
+        if material_operation in ('material_study_saved_field_review', 'material_study_scientific_report'):
+            if set(arguments) != {'capability_id'}:
+                return {'ok':False,'tool':name,**common,'error':{'code':'MATERIAL_REPORT_INPUT_INVALID'}}
+            from .material_postprocessing import recover
+            answer={'ok':False,'tool':name,**common,'source':{'kind':'MATERIAL_SAVED_FIELD_REVIEW','live_solver_contacted':False}}
+            try:
+                if stopped or self.reviews.store.task(task_id)['stopped']:
+                    raise ValueError('TASK_STOPPED')
+                if material_operation == 'material_study_scientific_report':
+                    from .material_scientific_report import archive
+                    data=archive(self.controller,task_id,session_id)
+                else:
+                    data=recover(self.controller,task_id,session_id,call_id)
+                answer.update(ok=True,data=data,error=None)
+            except (OSError, KeyError, ValueError, RuntimeError) as exc:
+                answer['error']={'code':str(exc)[:300],'recoverable':True}
+            return answer
         if source_argument:
             from ..ui_v05 import material_sources
             source_id = arguments.get(source_argument)
@@ -284,7 +302,15 @@ class UnlockTools(WorkbenchTools):
                     data['materials_source_catalog']=catalog()
                     data['materials_source_tool']={'name':'capabilities_describe','arguments':{'capability_id':'exact catalog source_id'}}
                     study=discovery_for(c,task_id)
-                    if study is not None:data['material_study']=study
+                    if study is not None:
+                        from .material_postprocessing import CAPABILITY
+                        data['material_study']=study
+                        study['saved_field_review']={'tool':'capabilities_describe','arguments':{'capability_id':CAPABILITY},
+                            'purpose':'Verify and display saved native solved fields after the campaign ends. No solver or iterations.'}
+                        from .material_scientific_report import CAPABILITY as REPORT_CAPABILITY
+                        study['scientific_report']={'tool':'capabilities_describe',
+                            'arguments':{'capability_id':REPORT_CAPABILITY},
+                            'purpose':'Archive and return the workbench scientific report from the immutable campaign and evidence.'}
             elif name=='fluent_adapter_test' and arguments.get('project')==material_study_review.PROJECT:
                 if arguments['payload'] == {'action': 'read_baseline'}:
                     from .material_study import observe_baseline
