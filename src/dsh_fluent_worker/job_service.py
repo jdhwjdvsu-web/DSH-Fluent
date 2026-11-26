@@ -9,7 +9,7 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from dsh_fluent.resources import SingleWorkerResourceGuard
 from dsh_fluent.runner import FluentStateUncertainError
@@ -31,10 +31,12 @@ class SingleWorkerJobService:
         executor: JobExecutor,
         *,
         resource_guard: SingleWorkerResourceGuard | None = None,
+        admission: Callable[[JobSpec], None] | None = None,
     ):
         self.store = store
         self.executor = executor
         self.resource_guard = resource_guard
+        self.admission = admission
         self._worker_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._confirmed_cancellations: set[str] = set()
@@ -44,6 +46,8 @@ class SingleWorkerJobService:
 
     async def submit_job(self, raw_spec: dict[str, Any]) -> dict[str, Any]:
         spec = JobSpec.from_dict(raw_spec)
+        if self.admission:
+            self.admission(spec)
         if not self.store.job_dir(spec.job_id).exists() and self._unconfirmed_orphans():
             raise ValueError('UNCONFIRMED_ORPHAN_BLOCKS_NEW_JOB')
         budget=(spec.experiment_spec.get('execution_contract') or {}).get('compute_budget')
@@ -132,6 +136,8 @@ class SingleWorkerJobService:
                     return
                 if self._unconfirmed_orphans():
                     raise ValueError('UNCONFIRMED_ORPHAN_BLOCKS_NEW_JOB')
+                if self.admission:
+                    self.admission(spec)
                 if self.resource_guard is not None:
                     started_at = self._campaign_started_at.setdefault(
                         spec.campaign_id, self.resource_guard.timestamp()

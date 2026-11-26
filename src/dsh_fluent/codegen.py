@@ -67,6 +67,11 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, dia
         if (spec.execution_contract or {}).get('native_basic_fixed_points',{}).get(point.name)!=point.values:
             raise ValueError('NATIVE_BASIC_POINT_OUTSIDE_APPROVED_FIXED_PAIR')
     lines = [f"__vp_point_name = {point.name!r}", "__vp_applied = {}"]
+    from .material_study import SELECTOR, TEMP_REPORTS, native_lines, validate_spec
+    material = validate_spec(spec, point.values)
+    if material:
+        lines.extend(native_lines(material, point.values))
+        lines.append(f"__vp_applied[{SELECTOR!r}] = {point.values[SELECTOR]!r}")
     from .numerical_policy import solve_lines as numerical_policy_lines
     lines.extend(numerical_policy_lines(spec.solver.numerical_policy))
     direction_lines, direction_names = update_lines(
@@ -84,7 +89,8 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, dia
         case_sha256=spec.connection.baseline_sha256, output_dir=position_dir)
     lines.extend(position_lines)
     for name, value in point.values.items():
-        if name in direction_names or name in axis_names or name in position_names:
+        if (name in direction_names or name in axis_names or name in position_names
+                or (material and name == SELECTOR)):
             continue
         target = _settings_expression(parameter_by_name[name])
         lines.append(f"{target} = {value!r}")
@@ -128,6 +134,8 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, dia
         monitored_reports = sorted(
             {monitor.report for monitor in spec.optimization.numerical_monitors}
         )
+    if material:
+        monitored_reports = sorted(set(monitored_reports) | set(TEMP_REPORTS))
     if spec.solver.thermal_guard:
         from .thermal_guard import solve_lines
         lines.extend(solve_lines(spec.solver.thermal_guard, spec.solver.iterations,
@@ -194,6 +202,9 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, dia
         lines.append("__vp_payload['temperature_iteration_offsets'] = __vp_temperature_iteration_offsets")
     if spec.solver.numerical_policy:
         lines.append("__vp_payload['numerical_policy_evidence'] = __vp_numeric_evidence")
+    if material:
+        lines.extend(native_lines(material, point.values, apply=False))
+        lines.append("__vp_payload['material_study_readback'] = __vp_material_readback")
     if axis_names:
         lines.extend([
             "__vp_pw_enabled = solver.rp_vars('perforated/model-on?')",
@@ -267,11 +278,17 @@ def build_extension_code(spec: ExperimentSpec, point: DesignPointSpec, *, captur
     from .thermal_guard import solve_lines
     iterations = spec.solver.iteration_extension_policy['extension_iterations']
     monitors = {m.report for m in spec.optimization.numerical_monitors} if spec.optimization else set()
+    from .material_study import TEMP_REPORTS, native_lines, validate_spec
+    material = validate_spec(spec, point.values)
+    if material:
+        monitors.update(TEMP_REPORTS)
     lines = solve_lines(spec.solver.thermal_guard, iterations,
                         additional_reports=report_compute_names(spec, monitors))
     from .diagnostic_capture import setup_lines as capture_setup
     from .diagnostic_capture import numerical_readback_lines
     lines = numerical_readback_lines(spec)+capture_setup(spec,capture_directory,continuation=True)+lines
+    if material:
+        lines = native_lines(material, point.values, apply=False) + lines
     lines.append('__vp_computed = solver.settings.solution.report_definitions.compute'
                  + f'(report_defs={report_compute_names(spec)!r})')
     lines.append('__vp_payload = ' + repr({'name': point.name, 'parameters': point.values,
@@ -279,6 +296,9 @@ def build_extension_code(spec: ExperimentSpec, point: DesignPointSpec, *, captur
     lines.extend(["__vp_payload['computed_reports'] = __vp_computed",
                   "__vp_payload['monitor_history_raw'] = __vp_thermal_history_raw" if monitors else "__vp_payload['monitor_history_raw'] = []",
                   "__vp_payload['thermal_history_raw'] = __vp_thermal_history_raw"])
+    if material:
+        lines.extend(native_lines(material, point.values, apply=False))
+        lines.append("__vp_payload['material_study_readback'] = __vp_material_readback")
     if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
     from .diagnostic_capture import snapshot_lines
     lines.extend(snapshot_lines(spec))

@@ -14,6 +14,7 @@ from dsh_fluent.resources import ResourcePolicy, SingleWorkerResourceGuard
 from .fluent_worker import FluentJobExecutor
 from .job_service import SingleWorkerJobService
 from .job_store import JobStore
+from .material_admission import admit_material_job
 
 
 def create_server(jobs_root: str | Path) -> FastMCP:
@@ -36,7 +37,8 @@ def create_server(jobs_root: str | Path) -> FastMCP:
         ),
     )
     service = SingleWorkerJobService(
-        JobStore(root), FluentJobExecutor(), resource_guard=guard
+        JobStore(root), FluentJobExecutor(), resource_guard=guard,
+        admission=lambda spec: admit_material_job(spec, root),
     )
     mcp = FastMCP("DSH Fluent Job Service")
 

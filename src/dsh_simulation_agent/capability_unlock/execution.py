@@ -77,6 +77,9 @@ class ExecutionBroker:
                 path=Path(row['snapshot_path'])
                 if sha(path)!=row['snapshot_sha256']:raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
                 self.versions.validate_recorded(plan['task'],json.loads(path.read_text(encoding='utf-8')),path)
+            elif plan.get('material_mapping_id'):
+                from .material_study_compile import verify_mapping
+                verify_mapping(c,plan['task'],plan['session'],plan['material_mapping_id'],plan['plan_object'])
             elif plan.get('snapshot_id'):
                 from .model_execution import current_snapshot
                 current_snapshot(c,plan['task'],plan['session'],plan['snapshot_id'])
@@ -131,12 +134,18 @@ class ExecutionBroker:
             raw=self.restore_plan(plan_id)[0]
             plan,_,_=(self._current(task,plan_id,recorded_only=True) if raw.get('recorded_evidence_only') else self._current(task,plan_id))
             if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
+            if plan.get('material_mapping_id'):
+                from .material_study_compile import _delegated
+                _, scope = _delegated(c, task, 'execution')
+                if scope != plan['payload']['native_spec']['execution_contract']['material_study']['scope_sha256']:
+                    raise ValueError('MATERIAL_STUDY_EXECUTION_REVIEW_SCOPE_CHANGED')
             if 'seconds' not in plan:raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
             if plan_id in self.runs:return dict(self.runs[plan_id])
             run={'task':task,'session':session,'plan':plan_id,'status':'RUNNING',
                  'review_id':approved['review']['id'],
                  'output':str(c.task_output(task,plan_id)/'campaign')}
-            if (plan['payload']['native_spec'].get('execution_contract') or {}).get('fixed_grid'):
+            contract=plan['payload']['native_spec'].get('execution_contract') or {}
+            if contract.get('fixed_grid') or contract.get('material_study'):
                 run.update(deadline_utc=time.time()+plan['seconds'], budget_seconds=plan['seconds'])
             if plan.get('execution_version_id'):
                 run.update(execution_version_id=plan['execution_version_id'],phase='PREPARING',deadline_utc=time.time()+plan['seconds'])
@@ -345,7 +354,13 @@ class ExecutionBroker:
         if not points:raise ValueError('AT_LEAST_ONE_POINT_REQUIRED')
         if diagnostic and len(points)!=1:raise ValueError('DIAGNOSTIC_REQUIRES_ONE_TARGET')
         output=[]
-        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
+        contract=experiment.native_spec.execution_contract or {}
+        grid=contract.get('fixed_grid')
+        study=contract.get('material_study')
+        if study:
+            from dsh_fluent.material_study import SELECTOR
+            if points!=[{SELECTOR:i} for i in range(5)]:
+                raise ValueError('MATERIAL_STUDY_REQUIRES_ORDERED_A_TO_E')
         for i,values in enumerate(points):
             normalized,gate=validate_parameter_values(experiment.semantic_spec,values)
             if not gate.passed:raise ValueError('FIXED_POINT_OUTSIDE_QUALIFIED_DOMAIN')
@@ -353,6 +368,7 @@ class ExecutionBroker:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
             name='diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i)
             if i==1 and fixed_grid.uses_local_comparison(grid):name='baseline-repeat'
+            if study:name='ABCDE'[i]
             output.append({'name':name,'parameters':normalized})
         return output
 
@@ -503,7 +519,9 @@ class ExecutionBroker:
             return MappingRunnerAdapter(spec,path,native_spec=experiment.native_spec,
                 resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         points=plan['payload']['fixed_points']
-        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid') if experiment is not None else None
+        execution_contract=experiment.native_spec.execution_contract or {} if experiment is not None else {}
+        grid=execution_contract.get('fixed_grid')
+        study=execution_contract.get('material_study')
         local=fixed_grid.uses_local_comparison(grid)
         if grid:
             reserve=grid['reserve_seconds_per_remaining_job']
@@ -556,6 +574,10 @@ class ExecutionBroker:
                     policy_basis=req.verification_policy_basis,runner_factory=mapped)
                 summary['verification']=proof
                 if verification_is_trusted(proof,best['parameters'],best['objective_value']):summary['best_status']='BEST_VERIFIED'
+        if study:
+            from .material_study_results import project
+            summary['experiment_mode']='HOUSING_MATERIAL_STUDY'
+            summary['material_comparison']=project(rows, study, summary.get('verification'))
         if local:
             from .local_improvement import assess
             summary['improvement']=assess(rows,reuse[2],summary.get('verification'),summary.get('best_params'),
@@ -575,6 +597,7 @@ class ExecutionBroker:
             'full_plan_file_sha256':sha(path),'fixed_points':plan['payload'].get('fixed_points'),
             **({'diagnostic_target':plan['payload']['diagnostic_target']} if plan['payload'].get('diagnostic_target') else {}),
             **({'fixed_grid':raw['execution_contract']['fixed_grid']} if raw.get('execution_contract',{}).get('fixed_grid') else {}),
+            **({'material_study':raw['execution_contract']['material_study']} if raw.get('execution_contract',{}).get('material_study') else {}),
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
             **({'temperature_sampling':raw.get('execution_contract',{}).get('temperature_sampling')} if raw.get('execution_contract',{}).get('temperature_sampling') else {}),
             'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
@@ -614,7 +637,7 @@ class ExecutionBroker:
 
     @staticmethod
     def scientific_contract(public):
-        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target','fixed_grid') if k in public}
+        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target','fixed_grid','material_study') if k in public}
 
     def prepare(self, task, identifier, seconds, *, recorded_only=False):
         # Publishing a new technical handle and reserving an approved campaign
@@ -697,7 +720,8 @@ class ExecutionBroker:
         if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
         validate_experiment(experiment,registry)
         output = c.task_output(task,plan_id)/'campaign'
-        grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
+        contract=experiment.native_spec.execution_contract or {}
+        grid=contract.get('fixed_grid')
         def action():
             if output.exists()!=recover:raise ValueError('CAMPAIGN_ALREADY_RESERVED_NO_AUTOMATIC_REPLAY')
             current=experiment

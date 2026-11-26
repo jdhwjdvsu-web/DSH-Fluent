@@ -4,6 +4,7 @@ import type {History,Projection} from '../api';
 import {Tag} from './shared';
 import {RunMonitor} from './RunMonitor';
 import {GridResponse} from './GridResponse';
+import {MaterialComparison} from './MaterialComparison';
 
 function angles(parameters:Record<string,number>={}){
  const groups:Record<string,Record<string,number>>={};
@@ -36,6 +37,7 @@ export function HistoryPage({state,history,results}:{state?:Projection|null;hist
  {runs.map((run:any)=>{const summary=run.result?.summary,proof=summary?.verification,closeout=run.closeout;return <section className="card below" key={run.plan}>
   <div className="cardhead"><strong>计划 {run.plan}</strong><Tag>{run.status}</Tag></div><div className="cardbody">
   {run.error&&<p role="alert">{run.error}</p>}{run.jobs?.some((j:any)=>j.termination_status==='CONFIRMED_STOPPED')&&<p>已确认专属Worker终止；上方保留原异常记录，本次未重放或补写求解结果。</p>}<p>Job 数量：{run.jobs?.length||0} · 结论：{summary?.experiment_mode==='SINGLE_POINT_DIAGNOSTIC'?`单点诊断 · ${summary.diagnostic_status}`:summary?.best_status||'尚未形成最终最优点或独立复算结论'}</p>
+  {state&&summary?.material_comparison&&<MaterialComparison value={summary.material_comparison} task={state.task.id}/>}
   {summary?.best_value!=null&&<p><strong>最佳合格观测温度：{summary.best_value} K</strong> · 参数：{JSON.stringify(summary.best_params)}</p>}
   {closeout&&<>
    <p>Campaign <code>{closeout.campaign_id||'未知'}</code> · {version?.version_id.startsWith('legacy:')?'初次执行（原审阅草案）':'执行版本账本'}</p>
@@ -56,8 +58,8 @@ export function HistoryPage({state,history,results}:{state?:Projection|null;hist
   {closeout?.response_surface&&<GridResponse samples={closeout.response_samples??closeout.ranking} surface={closeout.response_surface}/>}
   <p>独立复算：{summary?.experiment_mode==='SINGLE_POINT_DIAGNOSTIC'?'不适用：单点诊断不生成最优结果验证':summary?.best_status==='BEST_VERIFIED'?'已通过（BEST_VERIFIED）':proof?.status?`${proof.status}，以整体验证结论为准`:'未运行或尚无可信回执'}{proof?.absolute_difference!=null?` · 温差 ${proof.absolute_difference} K`:''}</p>
   {proof?.historical_provenance&&<p>复用已核验独立复算 <code>{proof.historical_provenance.job_id}</code></p>}
-  <div className="tablewrap"><table className="tbl"><thead><tr><th>试验 / Job</th><th>入口角度</th><th>状态</th><th>实际迭代</th><th>目标温度 K</th><th>Gate</th></tr></thead><tbody>{run.jobs?.map((j:any)=><tr key={j.job_id||j.trial_id}>
-   <td><strong>{j.trial_id}</strong><br/><code title={j.job_id}>{j.job_id}</code></td><td>{angles(j.parameters||j.result?.parameters)}</td><td>{j.state}</td><td>{j.iterations??'—'}</td><td>{j.objective_value??'—'}</td><td>{j.gate?.status||'待核验'}</td>
+  <div className="tablewrap"><table className="tbl"><thead><tr><th>试验 / Job</th><th>{summary?.material_comparison?'材料组序号':'入口角度'}</th><th>状态</th><th>实际迭代</th><th>目标温度 K</th><th>Gate</th></tr></thead><tbody>{run.jobs?.map((j:any)=><tr key={j.job_id||j.trial_id}>
+   <td><strong>{j.trial_id}</strong><br/><code title={j.job_id}>{j.job_id}</code></td><td>{summary?.material_comparison ? ((j.parameters||j.result?.parameters||{}).material_index ?? '—') : angles(j.parameters||j.result?.parameters)}</td><td>{j.state}</td><td>{j.iterations??'—'}</td><td>{j.objective_value??'—'}</td><td>{j.gate?.status||'待核验'}</td>
   </tr>)}</tbody></table></div>
   {closeout?.jobs&&<details><summary>证据范围与辅助诊断</summary>
    <p>温度比较按批准合同核验。残差归一化与残差跨点可比性以原始记录为准。粒子质量核算未纳入本次热学证据。</p>

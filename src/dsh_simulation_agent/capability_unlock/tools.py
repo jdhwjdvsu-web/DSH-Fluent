@@ -11,6 +11,7 @@ from ..p3.validation import run_check, source_hash
 from ..p4.execution import run_adapter
 from .resources import sha, safe_path, digest
 from .native import discovery
+from . import material_study_review
 
 
 G={}
@@ -149,6 +150,33 @@ class UnlockTools(WorkbenchTools):
     def binding(self):
         return {'scope':'TASK_EXPERIMENT_COPIES','public_preview':False}
 
+    def _material_source(self, module, arguments, *, task_id, session_id, call_id, stopped, _parent_key=None):
+        result = {
+            'ok': False, 'tool': 'research_read', 'task_id': task_id,
+            'session_id': session_id, 'call_id': call_id, 'read_only': True,
+            'source': {'kind': 'MATERIAL_SOURCE', 'live_solver_contacted': False},
+        }
+        try:
+            Draft202012Validator(obj({'document':STRING}, ['document'])).validate(arguments)
+            current = self.reviews.store.task(task_id)
+            if stopped or current['stopped'] or current['session_id'] != session_id:
+                raise ValueError('TASK_SESSION_PERMISSION_REJECTED')
+            c = self.controller
+            if not c.app.state.route.get('native_standard') or c.offline_native:
+                raise ValueError('ONLINE_NATIVE_RESEARCH_REQUIRED')
+            evidence = c.task_output(task_id, call_id)
+            data = c.operations.execute(
+                task_id, call_id, 'research', arguments,
+                lambda: module.read_source(arguments['document'], evidence_dir=evidence, root=c.root),
+            )
+            if data.get('status') != 'RETRIEVED':
+                raise ValueError('MATERIAL_SOURCE_EXTRACTION_INCOMPLETE')
+            result['source'].update(id=arguments['document'], grade=data['grade'], sha256=data['sha256'])
+            result.update(ok=True,data=data,error=None)
+        except (ValueError, RuntimeError, OSError, ValidationError) as exc:
+            result['error']={'code':'MATERIAL_SOURCE_UNAVAILABLE','message':str(exc)[:450],'recoverable':True}
+        return result
+
     def call(self,name,arguments,*,task_id,session_id,call_id,stopped=False,_parent_key=None):
         common=dict(task_id=task_id,session_id=session_id,call_id=call_id,stopped=stopped)
         if self.reviews and (name in {'simulation_scan','simulation_prepare'} or (name.startswith('fluent_') and name!='fluent_disconnect')):
@@ -175,6 +203,11 @@ class UnlockTools(WorkbenchTools):
             return {'ok':False,'tool':name,'task_id':task_id,'session_id':session_id,'call_id':call_id,
                     'error':{'code':'OFFLINE_NATIVE_INSTANCE_FLUENT_DISABLED','recoverable':False},'source':{'solver_contacted':False}}
         development_tool=name.startswith(('development_','extension_')) or name in {'research_read','mapping_analyze','capabilities_report_gap'}
+        if name == 'research_read':
+            from ..ui_v05 import material_sources
+            document = arguments.get('document')
+            if isinstance(document, str) and document in material_sources.SOURCE_IDS:
+                return self._material_source(material_sources, arguments, **common)
         if name in {'capabilities_search','math_evaluate'} or (name=='mapping_validate' and not arguments):
             current=self.reviews.store.task(task_id)
             if current['session_id']!=session_id or current['stopped'] or stopped:
@@ -201,7 +234,11 @@ class UnlockTools(WorkbenchTools):
                     if stage=='execution':
                         raise ValueError('EXECUTION_REVIEW_IS_GENERATED_BY_SIMULATION_PREPARE')
                     if stage=='mapping':
-                        from .model_execution import verify_mapping
+                        material_plan = material_study_review.from_content(content)
+                        if material_plan is not None:
+                            from .material_study_compile import verify_mapping
+                        else:
+                            from .model_execution import verify_mapping
                         proof=verify_mapping(self.controller,task_id,session_id,
                             content['native_snapshot_id'],content['plan_object'])
                         # Server evidence, not an Agent-authored PASS flag.
@@ -239,6 +276,21 @@ class UnlockTools(WorkbenchTools):
             if name=='capability_status': data=c.status(task_id)
             elif name=='capability_operations':
                 data={'tools':self.schemas(),'adapter_client':{'read':'client.request(installed_mcp_read_tool, arguments)','write':'client.request(platform_tool_name, arguments)','allowed_write_tools':['fluent_hole_axis_apply','fluent_objective','fluent_save_reload']},'proposal_schema':__import__('dsh_fluent.task_schema',fromlist=['SimulationTaskObject']).SimulationTaskObject.model_json_schema(),'plan_object_schema':PlanObject.model_json_schema()}
+                if c.app.state.route.get('native_standard') and not c.offline_native:
+                    from ..ui_v05.material_sources import catalog
+                    from .material_study_compile import discovery_for
+                    data['materials_source_catalog']=catalog()
+                    study=discovery_for(c,task_id)
+                    if study is not None:data['material_study']=study
+            elif name=='fluent_adapter_test' and arguments.get('project')==material_study_review.PROJECT:
+                if arguments['payload'] == {'action': 'read_baseline'}:
+                    from .material_study import observe_baseline
+                    data=observe_baseline(c,task_id,session_id)
+                    result['source'].update(kind='MATERIAL_BASELINE',sha256=data['evidence_sha256'])
+                else:
+                    from .material_study_compile import qualify_mapping
+                    data=qualify_mapping(c,task_id,session_id,arguments['payload'],call_id)
+                result['source']['live_solver_contacted']=True
             elif name=='simulation_prepare':
                 data=c.execution.compile(task_id,session_id,arguments['snapshot_id'],arguments['plan_object'])
                 data['plan_id']=data['id']
@@ -251,7 +303,11 @@ class UnlockTools(WorkbenchTools):
                     plan=c.execution.compile_basic(task_id,session_id,arguments['snapshot_id'],arguments['proposal'],arguments['candidate'],arguments['seconds'])
                     data={'qualified_plan':c.execution.public_plan(plan),'execution_plan':c.execution.prepare(task_id,plan['id'],arguments['seconds'])}
                 elif set(arguments)=={'seconds','plan'}:
-                    data=c.execution.prepare(task_id,arguments['plan'],arguments['seconds'])
+                    if arguments['plan']==material_study_review.PROJECT:
+                        from .material_study_compile import compile_material_study
+                        data=compile_material_study(c.execution,task_id,session_id,arguments['seconds'])
+                    else:
+                        data=c.execution.prepare(task_id,arguments['plan'],arguments['seconds'])
                 else:raise ValueError('USE_EXACT_PLAN_OR_SNAPSHOT_PROPOSAL_CANDIDATE_INPUT')
                 self.reviews.store.event(task_id,'ui.capability.proposed',data)
             elif name=='fluent_optimization_start':

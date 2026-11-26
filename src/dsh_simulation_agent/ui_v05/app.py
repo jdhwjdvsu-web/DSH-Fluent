@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 import json
+import re
 import os
 from pathlib import Path
 import secrets
@@ -117,6 +118,9 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
     reviews = Reviews(app.state.store, catalog)
     tools.reviews = reviews
     app.state.catalog, app.state.reviews = catalog, reviews
+    if controller:
+        from ..capability_unlock.material_study_review import approval_scope
+        app.state.material_study_review_scope = lambda task,stage,draft: approval_scope(controller,task,stage,draft)
     security = LocalAccess(workspace, app.state.store, port)
     app.state.security = security
     create_lock = asyncio.Lock()
@@ -295,6 +299,42 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                 'activity':activity(task_id),
                 'current_runtime':__import__('dsh_simulation_agent.api',fromlist=['route_matches']).route_matches(app.state.store.task(task_id)['route'],app.state.route)}
 
+    @app.get('/api/ui/tasks/{task_id}/material-artifacts/{job_id}/{artifact}')
+    async def material_artifact(task_id: str, job_id: str, artifact: str, request: Request):
+        from ..capability_unlock.resources import safe_path
+        owned(task_id)
+        security.owns(security.owner(request), task_id)
+        artifact_types = {"temperature_image": "image/png", "velocity_image": "image/png",
+                          "case": "application/octet-stream", "data": "application/octet-stream"}
+        if (not controller or artifact not in artifact_types
+                or not re.fullmatch(r"job-[0-9a-f]{20}", job_id)):
+            raise HTTPException(404, "MATERIAL_ARTIFACT_NOT_FOUND")
+        for run in controller.execution.runs.values():
+            if run["task"] != task_id:
+                continue
+            status = controller.execution.status(task_id, run["plan"])
+            job = next((item for item in status["jobs"] if item.get("job_id") == job_id), {})
+            result = job.get("result") or {}
+            identity = result.get("material_job_binding") or {}
+            if (job.get("worker_state") != "SUCCEEDED" or identity.get("task_id") != task_id
+                    or identity.get("job_id") != job_id or identity.get("session_id") != run["session"]):
+                continue
+            files = ((result.get("material_study") or {}).get("artifacts") or {}).get("files") or {}
+            receipt = files.get(artifact)
+            if not receipt:
+                break
+            try:
+                folder = Path(job["result_evidence"]).parent
+                path = safe_path(folder, receipt["path"], exists=True)
+                if sha(path) != receipt["sha256"] or path.stat().st_size != receipt["bytes"]:
+                    raise ValueError("MATERIAL_ARTIFACT_IDENTITY_CHANGED")
+            except (OSError, KeyError, ValueError):
+                raise HTTPException(409, "MATERIAL_ARTIFACT_IDENTITY_CHANGED") from None
+            return FileResponse(path, media_type=artifact_types[artifact],
+                                filename=path.name if artifact in {"case", "data"} else None,
+                                headers={"Cache-Control": "private, no-store"})
+        raise HTTPException(404, "MATERIAL_ARTIFACT_NOT_FOUND")
+
     @app.get('/api/ui/tasks/{task_id}/execution-versions')
     async def execution_versions(task_id:str):
         owned(task_id)
@@ -321,7 +361,8 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         control(request);task=owned(task_id)
         security.owns(security.owner(request),task_id)
         async with create_lock:
-            authority=app.state.diagnostic_delegations.resolve(request,task_id,stage,body.draft_sha)
+            authority=app.state.diagnostic_delegations.resolve(request,task_id,stage,body.draft_sha,
+                                                               decision=body.decision,feedback=body.feedback)
             # A replay of a historical accepted request is read-only, even when a
             # new execution card is now current. Never route it to the new plan.
             with reviews.store.db() as db:
@@ -374,9 +415,17 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
                         '。读取当前状态并诊断、正常恢复连接/扫描；不得放宽科学方案、Gate或预算。相同科研内容重新prepare复用审批并自动提交，不得要求第四次批准。')
                     return {'review':review,'automatic_submission':False,'diagnostic':str(exc)}
             action=('审批已通过，继续下一阶段。' if body.decision=='accept' else '用户要求修改当前阶段，修订后重新展示当前阶段，停止等待UI审批。反馈：'+body.feedback)
+            material_content=reviews.current(task_id)['stages'][stage]['draft']['payload']['content']
+            from ..capability_unlock.material_study_review import from_content
+            next_steps=(
+                '先调用 capability_operations 查看本任务 material_study 的已注册操作。'
+                '先验批准后通过受控 adapter 生成五组原生读回并发布 mapping。'
+                '映射批准后通过受控 fluent_execution_prepare 编译五组执行计划。每阶段发布后停止。'
+                if from_content(material_content) is not None else
+                '先调用workbench_context核对当前Task/Case及三阶段状态。先验通过后完成原生扫描、参数和目标映射并workbench_publish mapping；映射通过后simulation_prepare生成完整执行审批卡。发布后停止等待真实UI审批。第三次审批已自动提交，无需再请求运行或其他批准。'
+            )
             continue_research(task_id,review['id'],
-                '服务端科研状态通知（不是代替用户的消息）：'+stage+' '+action+
-                '先调用workbench_context核对当前Task/Case及三阶段状态。先验通过后完成原生扫描、参数和目标映射并workbench_publish mapping；映射通过后simulation_prepare生成完整执行审批卡。发布后停止等待真实UI审批。第三次审批已自动提交，无需再请求运行或其他批准。')
+                '服务端科研状态通知（不是代替用户的消息）：'+stage+' '+action+next_steps)
             return {'review':review,'continuation_scheduled':True}
 
 

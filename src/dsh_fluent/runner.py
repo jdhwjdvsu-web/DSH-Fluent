@@ -530,6 +530,10 @@ class FluentExperimentRunner:
         # Preserve the already measured thermal window, including true iteration
         # indices. No interpolation or guessed per-sample wall-clock timestamps.
         thermal_raw=payload.get('temperature_history_raw',payload.get('thermal_history_raw',[]))
+        from .material_study import KEY as MATERIAL_STUDY, evaluate_measurements
+        if (self.spec.execution_contract or {}).get(MATERIAL_STUDY) is not None:
+            result[MATERIAL_STUDY] = evaluate_measurements(
+                self.spec, values, payload, reports, thermal_raw, (residuals or {}).get('iteration'))
         result['temperature_history']=[]
         if thermal_raw and self.spec.solver.thermal_guard:
             names=set(self.spec.solver.thermal_guard['temperature_reports'])
@@ -635,6 +639,21 @@ class FluentExperimentRunner:
                     'numerical_readback':result.get('diagnostic_numerical_readback'),
                     'native_profile_sha256':capture_config.get('native_profile_sha256')})
             result['elapsed_seconds']=time.perf_counter()-started
+        if MATERIAL_STUDY in result:
+            from .material_study import artifact_capture, capture_code
+            directory = self.output_dir / 'material-results' / stem
+            directory.mkdir(parents=True, exist_ok=False)
+            await self._check_session('before_trial', stem)
+            captured = await self._validated_run_code(
+                self._client, capture_code(directory), run_timeout_seconds=self.spec.connection.tool_timeout_seconds)
+            await self._check_session('after_trial', stem)
+            capture_stdout = str(captured.get('stdout', ''))
+            (directory / 'native-capture.log').write_text(capture_stdout, encoding='utf-8')
+            artifacts = artifact_capture(directory, capture_stdout)
+            result[MATERIAL_STUDY]['artifacts'] = artifacts
+            result[MATERIAL_STUDY]['gradient'] = artifacts.get('native_details', {}).get(
+                'gradient', {'status': 'NOT_AVAILABLE', 'reason': 'NATIVE_CAPTURE_NOT_AVAILABLE'})
+            result['elapsed_seconds'] = time.perf_counter() - started
         return result
 
     async def close_session(self) -> str | None:

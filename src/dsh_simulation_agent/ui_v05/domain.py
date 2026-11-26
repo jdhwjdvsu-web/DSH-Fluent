@@ -256,6 +256,10 @@ class Reviews:
         dependency = self.dependency(state, stage)
         if not evidence_event_ids:
             raise ValueError('TOOL_EVIDENCE_REQUIRED')
+        from ..capability_unlock import material_study_review
+        material_study = material_study_review.from_content(content)
+        material_facts = (material_study_review.checks(self, task_id, content, evidence_event_ids)
+                          if stage=='prior' and material_study is not None else None)
         with self.store.db() as db:
             for eid in evidence_event_ids:
                 row = db.execute('SELECT kind,payload FROM events WHERE id=? AND task_id=?', (eid, task_id)).fetchone()
@@ -269,9 +273,15 @@ class Reviews:
             # Fresh scan receipts do not change the scientific content version.
             if stage=='prior':
                 material={k:content.get(k) for k in ('mode','physical_facts','mechanism','scope','constraints','uncertainties','blockers')}
+                if material_facts is not None:
+                    material.update(material_study=material_study, source_receipts=material_facts['sources'],
+                                    native_baseline=material_facts['baseline'])
             elif stage=='mapping':
                 from ..capability_unlock.model_execution import mapping_contract
-                material=mapping_contract(content['plan_object']) if 'plan_object' in content else content
+                if material_study is not None:
+                    material = {'material_study':material_study,'native_verification':content['native_verification']}
+                else:
+                    material=mapping_contract(content['plan_object']) if 'plan_object' in content else content
             else:
                 material={k:content.get(k) for k in ('plan_object','compiled_contract')}
                 if content.get('execution_version_id'):material['execution_version_id']=content['execution_version_id']

@@ -32,6 +32,8 @@ class FluentJobExecutor:
         if actual_baseline != job.baseline_fingerprint:
             raise ValueError("baseline_fingerprint does not match experiment_spec")
         output_dir = transcript.parent
+        from dsh_fluent.material_study import material_group, worker_copy
+        spec = worker_copy(spec, job.parameters, output_dir / 'material-inputs')
         runner = FluentExperimentRunner(spec, output_dir)
         runner.artifact_identity = {'job_id':job.job_id,'campaign_id':job.campaign_id,
             'trial_id':job.trial_id,'attempt_id':job.attempt_id,'job_payload_sha256':job.payload_sha256}
@@ -49,6 +51,15 @@ class FluentJobExecutor:
                 warning = await runner.close_session()
             finally:
                 self._active.discard(job.job_id)
+        study = (spec.execution_contract or {}).get("material_study")
+        if study:
+            result["material_job_binding"] = {
+                **runner.artifact_identity,
+                "task_id": study["task_id"], "session_id": study["session_id"],
+                "code_sha256": study["code_sha256"], "binding_sha256": study["binding_sha256"],
+                "case_sha256": study["contract"]["case_sha256"], "data_sha256": study["contract"]["data_sha256"],
+                "material": material_group(study["contract"], job.parameters),
+            }
         audit = {
             "campaign_id": job.campaign_id,
             "trial_id": job.trial_id,

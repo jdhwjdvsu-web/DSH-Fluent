@@ -7,8 +7,10 @@ import hashlib
 import hmac
 import json
 from itertools import product
+import re
 import secrets
 import time
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
@@ -18,6 +20,14 @@ from .domain import fingerprint
 from ..store import now
 
 
+MATERIAL_STUDY_SCOPE = '100w_five_material_study.v1'
+MATERIAL_STUDY_OPERATIONS = {
+    'prior': 'verify_material_mapping',
+    'mapping': 'prepare_material_campaign',
+    'execution': 'submit_material_campaign_and_bound_verification',
+}
+
+
 class DiagnosticDelegation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     task_id: str = Field(pattern=r'^p1-task-[a-f0-9]{32}$')
@@ -25,6 +35,18 @@ class DiagnosticDelegation(BaseModel):
     authorization_source: str = Field(min_length=40, max_length=20000)
     authorization_reference: str = Field(min_length=8, max_length=500)
     plan_object: dict
+    case_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    data_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+class MaterialStudyDelegation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    scope: Literal[MATERIAL_STUDY_SCOPE]
+    task_id: str = Field(pattern=r'^p1-task-[a-f0-9]{32}$')
+    session_id: str = Field(pattern=r'^simulation-[a-f0-9]{32}$')
+    actor: Literal['Codex']
+    authorization_source: str = Field(min_length=40, max_length=20000)
+    authorization_reference: str = Field(min_length=8, max_length=500)
     case_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
     data_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
 
@@ -62,6 +84,8 @@ class Delegations:
                        '(id TEXT PRIMARY KEY, task_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, token_sha TEXT NOT NULL)')
 
     def create(self, body):
+        if isinstance(body, MaterialStudyDelegation):
+            return self.create_material_study(body)
         from ..capability_unlock.model_execution import PlanObject
         from ..capability_unlock.diagnostic_workflow import request as diagnostic_request
         from ..capability_unlock import fixed_grid
@@ -112,9 +136,90 @@ class Delegations:
         self.reviews.store.event(body.task_id, 'ui.diagnostic_delegation_registered', record)
         return {'delegation': record, 'credential': identifier + '.' + token}
 
-    def resolve(self, request, task, stage, draft_sha):
+    def create_material_study(self, body):
+        from ..capability_unlock.fixed_grid import CASE, DATA
+
+        if (body.case_sha256, body.data_sha256) != (CASE, DATA):
+            raise ValueError('MATERIAL_STUDY_DELEGATION_INPUT_IDENTITY_MISMATCH')
+        binding = self.reviews.binding(body.task_id)
+        task = self.reviews.store.task(body.task_id)
+        if task['stopped'] or binding['session_id'] != task['session_id'] or body.session_id != task['session_id']:
+            raise ValueError('MATERIAL_STUDY_DELEGATION_SESSION_MISMATCH')
+        model = self.reviews.catalog.get(binding['model_id'])
+        if (model['case_sha256'], model.get('data_sha256')) != (body.case_sha256, body.data_sha256):
+            raise ValueError('MATERIAL_STUDY_DELEGATION_INPUT_IDENTITY_MISMATCH')
+        if not callable(getattr(self.app.state, 'material_study_review_scope', None)):
+            raise ValueError('MATERIAL_STUDY_REVIEW_ADMISSION_UNAVAILABLE')
+        with self.reviews.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            owner = db.execute('SELECT owner_id FROM ui_task_owners WHERE task_id=?', (body.task_id,)).fetchone()
+            if not owner:
+                raise ValueError('DELEGATION_OWNER_REQUIRED')
+            if db.execute('SELECT 1 FROM ui_reviews WHERE task_id=?', (body.task_id,)).fetchone():
+                raise ValueError('DELEGATION_MUST_PRECEDE_REVIEWS')
+            if db.execute('SELECT 1 FROM ui_diagnostic_delegations WHERE task_id=?', (body.task_id,)).fetchone():
+                raise ValueError('DELEGATION_ALREADY_REGISTERED_NO_REISSUE')
+            identifier = 'delegation-' + uuid4().hex
+            token = secrets.token_urlsafe(32)
+            record = {
+                'id': identifier, 'task_id': body.task_id, 'session_id': body.session_id,
+                'owner_id': owner[0], 'actor': body.actor, 'kind': 'USER_DELEGATED_CODEX',
+                'scope': body.scope, 'allowed_stages': list(MATERIAL_STUDY_OPERATIONS),
+                'allowed_operations': MATERIAL_STUDY_OPERATIONS,
+                'authorization_reference': body.authorization_reference,
+                'authorization_source': body.authorization_source,
+                'authorization_sha256': hashlib.sha256(body.authorization_source.encode()).hexdigest(),
+                'binding_sha256': binding['binding_sha256'],
+                'case_sha256': body.case_sha256, 'data_sha256': body.data_sha256,
+                'created_at': now(), 'expires_at': time.time() + 8 * 3600,
+            }
+            db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
+                       (identifier, body.task_id, json.dumps(record, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
+        self.reviews.store.event(body.task_id, 'ui.material_study_delegation_registered', record)
+        return {'delegation': record, 'credential': identifier + '.' + token}
+
+    def resolve_material_study(self, record, binding, state, task, stage, draft_sha, *, decision, feedback):
+        if stage not in record['allowed_stages'] or decision not in ('accept', 'revise'):
+            raise ValueError('DELEGATED_MATERIAL_STUDY_OPERATION_NOT_ALLOWED')
+        if not isinstance(feedback, str) or not feedback.strip():
+            raise ValueError('DELEGATED_REVIEW_REASON_REQUIRED')
+        task_state = self.reviews.store.task(task)
+        if task_state['stopped'] or task_state['session_id'] != record['session_id'] or binding['session_id'] != record['session_id']:
+            raise ValueError('MATERIAL_STUDY_DELEGATION_SESSION_MISMATCH')
+        model = self.reviews.catalog.get(binding['model_id'])
+        if (model['case_sha256'], model.get('data_sha256')) != (record['case_sha256'], record['data_sha256']):
+            raise ValueError('MATERIAL_STUDY_DELEGATION_INPUT_IDENTITY_MISMATCH')
+        dependency = self.reviews.dependency(state, stage)
+        item = state['stages'][stage]
+        draft = item.get('draft')
+        if not draft or draft['sha'] != draft_sha or item['status'] == 'STALE' or draft['payload']['dependency_sha'] != dependency:
+            raise ValueError('REVIEW_DRAFT_CHANGED_REFRESH_REQUIRED')
+        scope = getattr(self.app.state, 'material_study_review_scope', None)
+        if not callable(scope):
+            raise ValueError('MATERIAL_STUDY_REVIEW_ADMISSION_UNAVAILABLE')
+        study_sha = scope(task, stage, draft)
+        if not isinstance(study_sha, str) or not re.fullmatch(r'[a-f0-9]{64}', study_sha):
+            raise ValueError('DELEGATED_MATERIAL_STUDY_SCOPE_UNVERIFIED')
+        for predecessor in record['allowed_stages'][:record['allowed_stages'].index(stage)]:
+            reviewed = (state['stages'][predecessor].get('review') or {}).get('authority') or {}
+            if reviewed.get('id') != record['id'] or reviewed.get('study_sha256') != study_sha:
+                raise ValueError('DELEGATED_MATERIAL_STUDY_SCOPE_CHANGED')
+        fields = ('id', 'kind', 'actor', 'authorization_reference', 'authorization_sha256', 'owner_id',
+                  'scope', 'task_id', 'session_id', 'case_sha256', 'data_sha256', 'binding_sha256')
+        return {
+            **{field: record[field] for field in fields},
+            'operation': record['allowed_operations'][stage], 'stage': stage,
+            'draft_sha256': draft_sha, 'dependency_sha256': dependency, 'study_sha256': study_sha,
+        }
+
+    def resolve(self, request, task, stage, draft_sha, *, decision=None, feedback=None):
         credential = request.headers.get('x-ui-delegation')
-        if not credential: return None
+        if not credential:
+            with self.reviews.store.db() as db:
+                row = db.execute('SELECT payload FROM ui_diagnostic_delegations WHERE task_id=?', (task,)).fetchone()
+            if row and json.loads(row['payload']).get('scope') == MATERIAL_STUDY_SCOPE:
+                raise HTTPException(403, 'MATERIAL_STUDY_DELEGATION_REQUIRED')
+            return None
         try:
             identifier, token = credential.split('.')
         except ValueError: raise HTTPException(403, 'DELEGATION_CREDENTIAL_REQUIRED') from None
@@ -127,7 +232,11 @@ class Delegations:
             raise HTTPException(403, 'DELEGATION_EXPIRED_OR_OWNER_CHANGED')
         binding = self.reviews.binding(task)
         if binding['binding_sha256'] != record['binding_sha256']: raise ValueError('DELEGATED_TASK_CHANGED')
-        stages = self.reviews.current(task)['stages']
+        state = self.reviews.current(task)
+        if record.get('scope') == MATERIAL_STUDY_SCOPE:
+            return self.resolve_material_study(record, binding, state, task, stage, draft_sha,
+                                               decision=decision, feedback=feedback)
+        stages = state['stages']
         if record.get('human_prior_review_id'):
             prior = stages['prior']
             if (stage not in record['allowed_stages'] or prior['status']!='REVIEWED'
@@ -142,7 +251,7 @@ class Delegations:
         return {k: record[k] for k in ('id', 'kind', 'actor', 'authorization_reference', 'authorization_sha256', 'plan_sha256')}
 
     def extension_plan(self, task, authority):
-        if not authority:return None
+        if not authority or authority.get('scope') == MATERIAL_STUDY_SCOPE:return None
         with self.reviews.store.db() as db:
             row=db.execute('SELECT payload FROM ui_diagnostic_delegations WHERE id=? AND task_id=?',
                            (authority['id'],task)).fetchone()
@@ -214,7 +323,7 @@ def install(app, security, reviews):
     app.state.diagnostic_delegations = service
 
     @app.post('/internal/diagnostic-delegations')
-    async def register(body: DiagnosticDelegation, request: Request):
+    async def register(body: DiagnosticDelegation | MaterialStudyDelegation, request: Request):
         if not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + security.admin):
             raise HTTPException(403, 'LOCAL_MAINTENANCE_AUTHORITY_REQUIRED')
         return service.create(body)

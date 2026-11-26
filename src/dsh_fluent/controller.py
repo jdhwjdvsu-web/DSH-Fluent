@@ -91,12 +91,14 @@ class FluentJobController:
                 TrialState.SUBMITTED.value,
                 TrialState.RUNNING.value,
             }:
+                material_binding = (self.spec.execution_contract or {}).get("material_study")
+                session_id = material_binding["session_id"] if material_binding else self.manifest.campaign_id
                 job_spec = {
                     "campaign_id": self.manifest.campaign_id,
                     "trial_id": name,
                     "attempt_id": attempt,
                     "idempotency_key": f"{self.manifest.campaign_id}:{name}:{attempt}",
-                    "session_id": self.manifest.campaign_id,
+                    "session_id": session_id,
                     "parameters": parameters,
                     "baseline_fingerprint": baseline_fingerprint(self.spec),
                     "timeout": timeout,
