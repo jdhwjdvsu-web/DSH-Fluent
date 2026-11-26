@@ -190,8 +190,21 @@ def _native_material(solver, point, reference, *, apply):
                 'controls': s.solution.controls.get_state(),
                 'residual': s.solution.monitor.residual.get_state()}
 
-    heater_volume = float(solver.fields.reduction.volume(locations=[heater]))
-    housing_volume = float(solver.fields.reduction.volume(locations=[housing]))
+    def zone_volume(name):
+        query = s.results.report.volume_integrals.get_volume
+        raw = query(cell_zones=[name])
+        if isinstance(raw, dict):
+            raw = raw.get(name, raw.get('net', raw.get('Net')))
+        if isinstance(raw, (tuple, list)):
+            matched = [entry[1] for entry in raw if isinstance(entry, (tuple, list))
+                       and len(entry) == 2 and str(entry[0]).strip() == name]
+            raw = matched[0] if len(matched) == 1 else raw[0] if len(raw) == 1 else raw
+        if type(raw) in {float, int} and raw > 0 and math.isfinite(raw):
+            return float(raw)
+        raise ValueError('MATERIAL_STUDY_NATIVE_VOLUME_QUERY_FORMAT:' + str(raw)[:400])
+
+    heater_volume = zone_volume(heater)
+    housing_volume = zone_volume(housing)
     if (not math.isclose(heater_volume, 0.00018, rel_tol=1e-8)
             or not math.isclose(housing_volume, 0.016868308689420106, rel_tol=1e-8)):
         raise ValueError('MATERIAL_STUDY_ZONE_VOLUME_MISMATCH')

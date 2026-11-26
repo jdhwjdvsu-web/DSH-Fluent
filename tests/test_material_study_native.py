@@ -169,7 +169,12 @@ def fake_solver(*, invalid_air=False):
     wall = {'thermal': {'thermal_condition': 'Coupled', 'wall_thickness': {'value': 0},
                         'heat_generation_rate': {'value': 0}, 'enable_shell_conduction': False,
                         'contact_resistance': None}}
-    settings = SimpleNamespace(setup=SimpleNamespace(models=state({}),
+    volume_report = SimpleNamespace(get_volume=lambda cell_zones: {
+        cell_zones[0]: .00018 if cell_zones == ['solid_heater'] else study.HOUSING_VOLUME
+    })
+    settings = SimpleNamespace(
+        results=SimpleNamespace(report=SimpleNamespace(volume_integrals=volume_report)),
+        setup=SimpleNamespace(models=state({}),
         boundary_conditions=state({}), materials=SimpleNamespace(solid=state(catalog), fluid=state({})),
         cell_zone_conditions=cell_zones),
         solution=SimpleNamespace(methods=state({}), controls=state({}),
@@ -178,8 +183,7 @@ def fake_solver(*, invalid_air=False):
     ids = {'solid_housing': 3, 'solid_heater': 2, study.BASE: 60, study.BASE_SHADOW: 113}
     fields = SimpleNamespace(solution_variable_info=SimpleNamespace(
         get_zones_info=lambda: {k: SimpleNamespace(zone_id=v) for k,v in ids.items()}),
-        reduction=SimpleNamespace(area=lambda **_: .0036,
-            volume=lambda locations: .00018 if locations == ['solid_heater'] else study.HOUSING_VOLUME),
+        reduction=SimpleNamespace(area=lambda **_: .0036),
         field_data=SimpleNamespace(is_data_valid=lambda: True))
     return SimpleNamespace(settings=settings, fields=fields), zones, catalog
 

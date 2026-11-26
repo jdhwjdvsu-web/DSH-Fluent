@@ -150,14 +150,15 @@ class UnlockTools(WorkbenchTools):
     def binding(self):
         return {'scope':'TASK_EXPERIMENT_COPIES','public_preview':False}
 
-    def _material_source(self, module, arguments, *, task_id, session_id, call_id, stopped, _parent_key=None):
+    def _material_source(self, module, name, argument, arguments, *, task_id, session_id, call_id, stopped):
         result = {
-            'ok': False, 'tool': 'research_read', 'task_id': task_id,
+            'ok': False, 'tool': name, 'task_id': task_id,
             'session_id': session_id, 'call_id': call_id, 'read_only': True,
             'source': {'kind': 'MATERIAL_SOURCE', 'live_solver_contacted': False},
         }
         try:
-            Draft202012Validator(obj({'document':STRING}, ['document'])).validate(arguments)
+            Draft202012Validator(obj({argument: STRING}, [argument])).validate(arguments)
+            source_id = arguments[argument]
             current = self.reviews.store.task(task_id)
             if stopped or current['stopped'] or current['session_id'] != session_id:
                 raise ValueError('TASK_SESSION_PERMISSION_REJECTED')
@@ -167,11 +168,11 @@ class UnlockTools(WorkbenchTools):
             evidence = c.task_output(task_id, call_id)
             data = c.operations.execute(
                 task_id, call_id, 'research', arguments,
-                lambda: module.read_source(arguments['document'], evidence_dir=evidence, root=c.root),
+                lambda: module.read_source(source_id, evidence_dir=evidence, root=c.root),
             )
             if data.get('status') != 'RETRIEVED':
                 raise ValueError('MATERIAL_SOURCE_EXTRACTION_INCOMPLETE')
-            result['source'].update(id=arguments['document'], grade=data['grade'], sha256=data['sha256'])
+            result['source'].update(id=source_id, grade=data['grade'], sha256=data['sha256'])
             result.update(ok=True,data=data,error=None)
         except (ValueError, RuntimeError, OSError, ValidationError) as exc:
             result['error']={'code':'MATERIAL_SOURCE_UNAVAILABLE','message':str(exc)[:450],'recoverable':True}
@@ -203,11 +204,12 @@ class UnlockTools(WorkbenchTools):
             return {'ok':False,'tool':name,'task_id':task_id,'session_id':session_id,'call_id':call_id,
                     'error':{'code':'OFFLINE_NATIVE_INSTANCE_FLUENT_DISABLED','recoverable':False},'source':{'solver_contacted':False}}
         development_tool=name.startswith(('development_','extension_')) or name in {'research_read','mapping_analyze','capabilities_report_gap'}
-        if name == 'research_read':
+        source_argument = {'capabilities_describe': 'capability_id', 'research_read': 'document'}.get(name)
+        if source_argument:
             from ..ui_v05 import material_sources
-            document = arguments.get('document')
-            if isinstance(document, str) and document in material_sources.SOURCE_IDS:
-                return self._material_source(material_sources, arguments, **common)
+            source_id = arguments.get(source_argument)
+            if isinstance(source_id, str) and source_id in material_sources.SOURCE_IDS:
+                return self._material_source(material_sources, name, source_argument, arguments, **common)
         if name in {'capabilities_search','math_evaluate'} or (name=='mapping_validate' and not arguments):
             current=self.reviews.store.task(task_id)
             if current['session_id']!=session_id or current['stopped'] or stopped:
@@ -280,6 +282,7 @@ class UnlockTools(WorkbenchTools):
                     from ..ui_v05.material_sources import catalog
                     from .material_study_compile import discovery_for
                     data['materials_source_catalog']=catalog()
+                    data['materials_source_tool']={'name':'capabilities_describe','arguments':{'capability_id':'exact catalog source_id'}}
                     study=discovery_for(c,task_id)
                     if study is not None:data['material_study']=study
             elif name=='fluent_adapter_test' and arguments.get('project')==material_study_review.PROJECT:

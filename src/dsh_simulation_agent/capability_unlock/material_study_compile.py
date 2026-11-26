@@ -38,7 +38,7 @@ def discovery_for(controller, task):
                 group: {"grade": grade, "density": "SI number", "specific_heat": "SI number",
                         "thermal_conductivity": "SI number",
                         **({key: "source-qualified description" for key in review.SOURCE_FIELDS}
-                           | {"source_event_ids": ["at least two matching research_read tool.result IDs"],
+                           | {"source_event_ids": ["at least two matching capabilities_describe source tool.result IDs"],
                               "property_basis": {field: {"source_event_id": "matching numeric publisher row ID",
                                   "interpretation": "publisher value and units, SI conversion and any rounding"}
                                   for field in review.FIELDS}}

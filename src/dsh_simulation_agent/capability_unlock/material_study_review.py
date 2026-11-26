@@ -63,7 +63,7 @@ def checks(reviews, task, content, evidence_ids):
         for i in ids:
             item = rows_found[i]
             source = item.get("source") or {}
-            if (not item.get("ok") or item.get("tool") != "research_read"
+            if (not item.get("ok") or item.get("tool") not in {"capabilities_describe", "research_read"}
                     or source.get("kind") != "MATERIAL_SOURCE" or source.get("grade") != GRADES[group]):
                 raise ValueError("MATERIAL_STUDY_SOURCE_GRADE_MISMATCH:" + group)
             source_id = source.get("id")
