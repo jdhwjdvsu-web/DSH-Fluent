@@ -75,3 +75,21 @@ def test_saved_material_fields_annotate_receipts_without_upgrading_the_gate():
     assert output["rows"][0]["average_temperature_gradient_K_m"] == 5
     assert output["rows"][0]["artifacts"]["temperature_image"] == image
     assert output["rows"][1] == comparison["rows"][1]
+
+
+def test_convergence_export_preserves_unsampled_iterations():
+    from dsh_fluent.codegen import RESULT_MARKER
+    from dsh_simulation_agent.capability_unlock.material_convergence import TEMPERATURES, traces
+
+    names = [*TEMPERATURES, "heat", "mass_in", "mass_out"]
+    sample = {name: [310.0, "K"] for name in names}
+    def segment(first):
+        marker = {"thermal_history_raw": [sample, sample]}
+        return (f" iter continuity time/iter\n {first} 1e-2 0:00 1\n"
+                f" {first + 1} 5e-3 0:00 0\n{RESULT_MARKER}{marker!r}\n")
+    guard = {"window": 2, "heat_net_report": "heat", "mass_in_report": "mass_in", "mass_out_report": "mass_out"}
+    residual, windows = traces(segment(10) + segment(14), guard)
+    assert [[iteration for iteration, _ in window] for window in windows] == [[10, 11], [14, 15]]
+    assert [item["iteration"] for item in residual["residual_rows"]] == [10, 11, 14, 15]
+    with pytest.raises(ValueError, match="WINDOW_OVERLAP"):
+        traces(segment(10) + segment(11), guard)

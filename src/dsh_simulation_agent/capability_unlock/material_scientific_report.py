@@ -53,7 +53,8 @@ def report(controller, task, session, origin="http://127.0.0.1:18838"):
     rows = comparison["rows"]
     prior_data = prior["content"]["plan_object"]["material_study"]["materials"]
     source_url = origin + "/api/ui/tasks/" + task
-    links = f"[原生证据与监控]({source_url}/report) · [工作台]({origin}/?task={task})"
+    links = (f"[原生证据与监控]({source_url}/report) · [工作台]({origin}/?task={task})"
+             f" · [完整结果 CSV]({source_url}/material-results.csv)")
     evidence = receipt(controller, task, run)
     rows_by_group = {row["group"]: row for row in rows}
     qualities = [row for row in rows if row.get("gate_passed") and type(row.get("thermal_resistance_K_W")) in {float,int}]
@@ -93,9 +94,10 @@ def report(controller, task, session, origin="http://127.0.0.1:18838"):
                  _fmt(((job.get("result") or {}).get("thermal_guard") or {}).get("heat_error_max"),8))
                 for job in run["jobs"]]),
         "## 温度与散热性能",
-        _table(["组", "壳体最大 K", "壳体体积均值 K", "表面最高 K", "表面均值 K", "基底 K",
+        _table(["组", "门禁", "导热率 W/(m·K)", "壳体质量 kg", "壳体最大 K", "壳体体积均值 K", "表面最高 K", "表面均值 K", "基底 K",
                 "平均梯度 K/m", "R K/W", "相对 A 改善 %", "单位质量热导 W/(K·kg)"],
-               [(r["group"], *(_fmt(r.get(k)) for k in ("temperature_max_K", "temperature_mean_K",
+               [(r["group"], r["gate_status"], r["properties"]["thermal_conductivity"],
+                 _fmt(r["housing_mass_kg"], 3), *(_fmt(r.get(k)) for k in ("temperature_max_K", "temperature_mean_K",
                  "temperature_surface_max_K", "temperature_surface_mean_K", "temperature_base_K",
                  "average_temperature_gradient_K_m", "thermal_resistance_K_W","resistance_improvement_pct",
                  "conductance_per_mass_W_K_kg"))) for r in rows]),
@@ -104,7 +106,14 @@ def report(controller, task, session, origin="http://127.0.0.1:18838"):
                [(r["group"], *(_fmt(r.get(k)) for k in ("mass_change_pct","interface_heat_W","heater_fluid_heat_W",
                    "heater_housing_heat_W","fluid_port_heat_W","outlet_temperature_K"))) for r in rows]),
         "热流为 Fluent 带符号积分值。两种图使用同一批次统一色阶。温度梯度由已保存的原生温度场与四面体网格重建。",
-        "在工作台“结果与真实证据”查看热阻和质量对照图。"]
+        "E 的温度、热阻和梯度均为末步诊断值。正式排名限通过原 Gate 的组。",
+        "在工作台“结果与真实证据”查看热阻和质量对照图。",
+        f"[壳体最高温度对照]({source_url}/material-convergence/all/maximum.svg)",
+        "## 求解收敛曲线",
+        "残差曲线保留所有持久化求解步，温度曲线使用实际记录的窗口。窗口之间保留采样间隔。",
+        _table(["组", "残差", "发热块最高温、体积均温和壳体基底温"],
+               [(g, f"[残差]({source_url}/material-convergence/{g}/residual.svg)",
+                    f"[温度]({source_url}/material-convergence/{g}/temperature.svg)") for g in "ABCDE"])]
     for row in rows:
         job_id = row.get("job_id")
         artifacts = row.get("artifacts") or {}
@@ -113,7 +122,9 @@ def report(controller, task, session, origin="http://127.0.0.1:18838"):
                      for key,label in (("temperature_image","温度云图"),("velocity_image","速度场"),
                                        ("case","求解 Case"),("data","求解 Data")) if key in artifacts]
             data.append(f"{row['group']} 组 · " + " · ".join(files))
-    check = comparison["comparison_6063"]
+    from .material_study_results import _compare_ab
+    check = _compare_ab({job["trial_id"]: job["result"] for job in run["jobs"] if job.get("result")},
+                        rows, binding["contract"])
     baseline = rows_by_group["A"]
     data.extend(["## H1–H5 及不确定性",
         f"H1。6063-T5 相对 A 的基底差 {_fmt(check.get('delta_T_base_K'))} K，"
@@ -139,10 +150,27 @@ def report(controller, task, session, origin="http://127.0.0.1:18838"):
         if efficient:
             data.append(f"本指标的单位质量热导最高为 {efficient['group']} 组 "
                         f"{_fmt(efficient['conductance_per_mass_W_K_kg'],6)} W/(K·kg)。")
+    from .material_convergence import evidence as convergence_evidence
+    closeout = convergence_evidence(controller, task, session)
+    e = closeout["groups"].get("E")
+    if e:
+        data.extend(["## 304 收敛诊断",
+            f"残差覆盖全部 {e['covered_residual_iterations']} 个新增步，温度共保存 {e['observed_temperature_rows']} 次观测。",
+            _table(["新增步", "最高温极差 K", "平均温极差 K", "基底温末值 K", "质量误差上界", "能量误差上界", "窗口残差"],
+                   [(s["added_iterations"], _fmt(s["temperatures_K"]["heater_max_temperature"]["range"]),
+                     _fmt(s["temperatures_K"]["heater_avg_temperature"]["range"]),
+                     _fmt(s["temperatures_K"]["housing-base-temperature"]["last"]),
+                     _fmt(s["mass_error_max"],8), _fmt(s["heat_error_max"],8),
+                     "PASS" if s["residual_window_pass"] else "FAIL") for s in e["segments"]]),
+            "末段温度窗口波动在多次续算后仍然反复上升。稳态迭代记录支持持续数值振荡的诊断，物理瞬态需要其他证据。"
+            "质量和能量守恒检查仍在原限值内，温度与残差检查决定本组未收敛。",
+            f"E 原生日志 SHA-256 `{e['solver_log_sha256']}`。"])
     verification=comparison["independent_verification"]
     data.extend(["## 独立复算与证据索引",
         f"独立复算状态 `{verification.get('status')}`。基底温度绝对差 {_fmt(verification.get('absolute_difference'),8)} K，"
         f"容限 {_fmt(verification.get('allowed_difference'),8)} K。",
+        "原计划最多允许一次独立复算，前提是五组均通过 Gate。E 已用完单组 2,500 步上限，原批次已关闭。"
+        "本次诊断和报告未派发续算或 A/B 重载 Job。固定网格重复性与网格无关性需要分别核验。",
         _table(["Trial", "Worker 结果 SHA-256"],
                [(j["trial_id"],f"`{j.get('result_sha256') or '—'}`") for j in run["jobs"]]),
         f"保存场二次提取证据 SHA-256 `{evidence['sha256'] if evidence else '—'}`。"])

@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -298,6 +298,35 @@ def create_app(root, workspace, evidence, port=8797, *, development=False, nativ
         return {'task': app.state.store.task(task_id), **state, 'plans': plans,
                 'activity':activity(task_id),
                 'current_runtime':__import__('dsh_simulation_agent.api',fromlist=['route_matches']).route_matches(app.state.store.task(task_id)['route'],app.state.route)}
+
+    @app.get('/api/ui/tasks/{task_id}/material-results.csv')
+    async def material_results_csv(task_id: str):
+        from ..capability_unlock.material_convergence import csv_export
+        task = owned(task_id)
+        if not controller:
+            raise HTTPException(404, "MATERIAL_RESULTS_UNAVAILABLE")
+        try:
+            csv = await asyncio.to_thread(csv_export, controller, task_id, task["session_id"])
+        except (OSError, KeyError, ValueError) as exc:
+            raise HTTPException(409, str(exc)[:300]) from None
+        return Response(csv.encode("utf-8-sig"), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="DSH-Fluent-material-results.csv"',
+                                 "Cache-Control": "private, no-store"})
+
+    @app.get('/api/ui/tasks/{task_id}/material-convergence/{group}/{kind}.svg')
+    async def material_convergence_figure(task_id: str, group: str, kind: str):
+        from ..capability_unlock.material_convergence import figure
+        task = owned(task_id)
+        if not controller or (group, kind) not in {
+            ("all", "maximum"), *((g, k) for g in "ABCDE" for k in ("residual", "temperature"))
+        }:
+            raise HTTPException(404, "MATERIAL_CONVERGENCE_FIGURE_UNKNOWN")
+        try:
+            svg = await asyncio.to_thread(figure, controller, task_id, task["session_id"], group, kind)
+        except (OSError, KeyError, ValueError) as exc:
+            raise HTTPException(409, str(exc)[:300]) from None
+        return Response(svg, media_type="image/svg+xml",
+                        headers={"Cache-Control": "private, no-store", "Content-Security-Policy": "sandbox; default-src 'none'"})
 
     @app.get('/api/ui/tasks/{task_id}/material-report.md')
     async def material_report(task_id: str, request: Request):
