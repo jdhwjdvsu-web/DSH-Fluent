@@ -212,7 +212,7 @@ def _linked_section(linked):
                     [(m['native_last_iteration'],"PASS" if m['gate_window_passed'] else "FAIL",
                       _fmt(m['thermal_guard']['temperature_spans_K'].get('heater_max_temperature')),
                       _fmt(m['thermal_guard']['temperature_spans_K'].get('heater_avg_temperature')),
-                      f"{(m.get('residuals') or {}).get('energy',0):.6g}" if 'energy' in (m.get('residuals') or {}) else "—",
+                      _fmt(((m.get('residuals') or {}).get('values') or {}).get('energy'),10),
                       _fmt(m['thermal_guard'].get('mass_error_max'),8),_fmt(m['thermal_guard'].get('heat_error_max'),8))
                      for m in job['segments']]))
     data.append(_table(["组","Job","Campaign","Worker","Gate","基底 K","基底窗均值 K","基底窗极差 K",

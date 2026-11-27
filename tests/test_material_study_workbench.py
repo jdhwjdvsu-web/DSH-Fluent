@@ -129,3 +129,25 @@ def test_material_resource_replacement_requires_stable_execution_identity():
         request({"material_followup":{**correction,"resource_retry_of":"job-failed"}})
     previous="execution-"+"a"*32
     assert request({"material_followup":{**correction,"resource_retry_of":previous}})["resource_retry_of"] == previous
+
+
+def test_resource_replacement_requires_durable_worker_prestart_evidence(tmp_path):
+    from types import SimpleNamespace
+    from dsh_simulation_agent.capability_unlock.material_followup import resource_rejection
+
+    ident = "job-"+"e"*20
+    worker = tmp_path/"persisted"
+    job = worker/"jobs"/ident
+    job.mkdir(parents=True)
+    (tmp_path/"runtime-assets.json").write_text(json.dumps({"primary_jobs_root":str(worker)}))
+    document = {"job_id":ident,"state":"FAILED","error":"available memory 1.71 GiB is below 2.00 GiB",
+                "retry_safe":True,"started_at":None}
+    (job/"job.json").write_text(json.dumps(document))
+    (job/"events.jsonl").write_text("\n".join(json.dumps({"job_id":ident,"state":state})
+                                                   for state in ("CREATED","FAILED")))
+    run = {"status":"FAILED_REQUIRES_REVIEW","jobs":[{"job_id":ident}],"deadline_utc":1234}
+    controller = SimpleNamespace(root=tmp_path/"source",execution=SimpleNamespace(status=lambda *_:run))
+    assert resource_rejection(controller,"task","plan")["deadline_utc"] == run["deadline_utc"]
+    (job/"job.json").write_text(json.dumps({**document,"started_at":"already started"}))
+    with pytest.raises(ValueError,match="NEEDS_PRESTART_REJECTION"):
+        resource_rejection(controller,"task","plan")

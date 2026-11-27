@@ -111,7 +111,7 @@ def resource_rejection(controller, task, previous):
     job=run['jobs'][0]
     assets=json.loads((controller.root.parent/'runtime-assets.json').read_text(encoding='utf-8'))
     root=Path(assets['primary_jobs_root'])
-    directory=safe_path(root,root/'jobs'/job['job_id'],exists=True)
+    directory=safe_path(root,root/'jobs'/job['job_id'])
     document_path=safe_path(directory,directory/'job.json',exists=True)
     document=json.loads(document_path.read_text(encoding='utf-8'))
     events_path=safe_path(directory,directory/'events.jsonl',exists=True)
