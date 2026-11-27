@@ -214,6 +214,34 @@ def csv_export(controller, task, session):
             "residual_window_pass":guard["residual_window_pass"], "stop_reason":job["result"]["stop_reason"],
             "result_scope": "GATE_QUALIFIED" if row["gate_passed"] else "UNCONVERGED_DIAGNOSTIC",
             "independent_solve_status":run["result"]["summary"]["material_comparison"]["independent_verification"]["status"]})
+    from .material_followup import results
+    linked=results(controller,task,session)
+    if linked:
+        original_rows={row['group']:row for row in result}
+        for version in linked['runs']:
+            kind=version['followup']['kind']
+            for job in version['jobs']:
+                group=job['trial_id']
+                source=original_rows[group]
+                metrics=job.get('metrics') or {}
+                guard=(job.get('segments') or [{}])[-1].get('thermal_guard',{})
+                result.append({
+                    **{k:source[k] for k in ('group','material','housing_mass_kg','density_kg_m3',
+                        'specific_heat_J_kg_K','thermal_conductivity_W_m_K','material_object')},
+                    'task_id':task,'session_id':session,'plan_id':version['plan'],'campaign_id':job['campaign_id'],
+                    'job_id':job['job_id'],'result_sha256':job['result_sha256'],'material_sha256':job.get('material_sha256'),
+                    'review_id':version['review_id'],'code_sha256':version['code_sha256'],
+                    'case_sha256':job.get('input_case_sha256'),'data_sha256':job.get('input_data_sha256'),
+                    'gate_status':(job.get('gate') or {}).get('status'),'gate_passed':job.get('gate_passed'),
+                    'iterations':job.get('iterations'),'stop_reason':job.get('stop_reason'),
+                    'temperature_base_K':metrics.get('T_base_K'),'temperature_max_K':metrics.get('T_housing_max_K'),
+                    'temperature_mean_K':metrics.get('T_housing_mean_K'),'thermal_resistance_K_W':metrics.get('R_th_K_W'),
+                    'base_window_mean_K':metrics.get('T_base_mean_201_K'),'base_window_range_K':metrics.get('T_base_span_201_K'),
+                    'base_window_samples':201 if metrics else None,'mass_error_max':guard.get('mass_error_max'),
+                    'heat_error_max':guard.get('heat_error_max'),'residual_window_pass':guard.get('residual_window_pass'),
+                    'result_scope':kind,'worker_state':job['worker_state'],'worker_error':job['error'],
+                    'independent_solve_status':linked['paired_repeat']['status'] if kind=='independent_reload' else None,
+                })
     columns = list(dict.fromkeys(key for row in result for key in row))
     output=StringIO(newline="")
     writer=DictWriter(output, fieldnames=columns)

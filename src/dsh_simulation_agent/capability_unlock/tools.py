@@ -207,7 +207,7 @@ class UnlockTools(WorkbenchTools):
         source_argument = {'capabilities_describe': 'capability_id', 'research_read': 'document'}.get(name)
         material_operation = arguments.get('capability_id') if name == 'capabilities_describe' else None
         if material_operation in ('material_study_saved_field_review', 'material_study_scientific_report',
-                                  'material_study_convergence_evidence'):
+                                  'material_study_convergence_evidence', 'material_study_linked_results'):
             if set(arguments) != {'capability_id'}:
                 return {'ok':False,'tool':name,**common,'error':{'code':'MATERIAL_REPORT_INPUT_INVALID'}}
             from .material_postprocessing import recover
@@ -218,6 +218,9 @@ class UnlockTools(WorkbenchTools):
                 if material_operation == 'material_study_scientific_report':
                     from .material_scientific_report import archive
                     data=archive(self.controller,task_id,session_id)
+                elif material_operation == 'material_study_linked_results':
+                    from .material_followup import results
+                    data=results(self.controller,task_id,session_id)
                 elif material_operation == 'material_study_convergence_evidence':
                     from .material_convergence import evidence
                     data=evidence(self.controller,task_id,session_id)

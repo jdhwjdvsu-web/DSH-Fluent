@@ -93,3 +93,29 @@ def test_convergence_export_preserves_unsampled_iterations():
     assert [item["iteration"] for item in residual["residual_rows"]] == [10, 11, 14, 15]
     with pytest.raises(ValueError, match="WINDOW_OVERLAP"):
         traces(segment(10) + segment(11), guard)
+
+
+def test_independent_material_reload_can_select_a_single_group():
+    from dsh_simulation_agent.capability_unlock.material_followup import request
+    config = {"kind":"independent_reload","groups":["B"],"seconds":1800,
+              "pseudo_courant":1,"maximum_iterations":2500}
+    assert request({"material_followup":config})["groups"] == ["B"]
+    with pytest.raises(ValueError,match="INVALID_BOUNDED"):
+        request({"material_followup":{**config,"seconds":3600}})
+    with pytest.raises(ValueError,match="REPEAT_NUMERICS"):
+        request({"material_followup":{**config,"pseudo_courant":.5}})
+
+
+def test_material_repeat_stays_anchored_to_the_preregistered_window():
+    from dsh_simulation_agent.capability_unlock.material_followup import assess_repeat
+
+    def metrics(base):
+        return {"T_base_K":base,"T_base_mean_201_K":base,
+                "T_base_span_201_K":.05,"R_th_K_W":(base-298.15)/100}
+
+    historical = {"A":metrics(324.85),"B":metrics(324.37)}
+    repeated = {group:{"gate_passed":True,"primary_gate_passed":True,"primary":values}
+                for group,values in historical.items()}
+    assert assess_repeat(historical,repeated,.1)["status"] == "REPEATED_ON_FIXED_GRID"
+    repeated["A"]["primary_gate_passed"] = False
+    assert assess_repeat(historical,repeated,.1)["status"] == "PRIMARY_WINDOW_NOT_QUALIFIED"

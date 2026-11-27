@@ -64,6 +64,23 @@ def _receipt(workspace, plan, run, binding):
     mapping_authority = json.loads(mapping[2])
     content = document["content"]
     material = {key: content.get(key) for key in ("plan_object", "compiled_contract")}
+    version = content.get("execution_version_id")
+    if version:
+        material["execution_version_id"] = version
+    compiled = content.get("compiled_contract") or {}
+    followup = compiled.get("material_followup")
+    frozen_followup = plan["payload"]["native_spec"]["execution_contract"].get("material_followup")
+    if followup != frozen_followup:
+        raise ValueError("MATERIAL_JOB_FOLLOWUP_CONTRACT_CHANGED")
+    if followup:
+        authorized = (version == plan.get("execution_version_id") == run.get("execution_version_id")
+            and authority.get("followup_draft_sha") == draft
+            and authority.get("followup_sha256") == _fingerprint(followup)
+            and authority.get("parent_review_id") == followup["parent_review_id"]
+            and authority.get("mapping_authority_id") == mapping_authority.get("id")
+            and authority.get("operation") == "submit_linked_material_jobs")
+    else:
+        authorized = not authority.get("followup_draft_sha") and mapping_authority.get("id") == authority.get("id")
     material_sha = _fingerprint([document["model_binding_sha"], "execution", dependency, material])
     valid_fingerprints = {material_sha}
     if earlier_revision:
@@ -74,7 +91,7 @@ def _receipt(workspace, plan, run, binding):
             or content.get("plan_id") != plan["id"]
             or (content.get("compiled_contract") or {}).get("material_study") != binding
             or authority.get("draft_sha256") != draft or authority.get("dependency_sha256") != dependency
-            or not authority.get("id") or mapping_authority.get("id") != authority["id"]):
+            or not authority.get("id") or not authorized):
         raise ValueError("MATERIAL_JOB_EXECUTION_REVIEW_CHANGED")
     for stage, reviewed in (("mapping", mapping_authority), ("execution", authority)):
         required = {

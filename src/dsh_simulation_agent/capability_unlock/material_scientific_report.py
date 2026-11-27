@@ -170,11 +170,54 @@ def report(controller, task, session, origin="http://127.0.0.1:18838"):
         f"独立复算状态 `{verification.get('status')}`。基底温度绝对差 {_fmt(verification.get('absolute_difference'),8)} K，"
         f"容限 {_fmt(verification.get('allowed_difference'),8)} K。",
         "原计划最多允许一次独立复算，前提是五组均通过 Gate。E 已用完单组 2,500 步上限，原批次已关闭。"
-        "本次诊断和报告未派发续算或 A/B 重载 Job。固定网格重复性与网格无关性需要分别核验。",
+        "原批次未派发续算或 A/B 重载 Job。固定网格重复性与网格无关性需要分别核验。",
         _table(["Trial", "Worker 结果 SHA-256"],
                [(j["trial_id"],f"`{j.get('result_sha256') or '—'}`") for j in run["jobs"]]),
         f"保存场二次提取证据 SHA-256 `{evidence['sha256'] if evidence else '—'}`。"])
+    from .material_followup import results
+    linked = results(controller,task,session)
+    if linked:
+        data.extend(_linked_section(linked))
     return "\n\n".join(data) + "\n"
+
+
+def _linked_section(linked):
+    check=linked['paired_repeat']
+    data=["## 关联诊断与独立重载",
+          "下列版本沿用原先验和映射审批，并在提交前冻结新的作业范围、设置和预算。排名表保留同起点原批次。",
+          f"304 纠错判定 `{linked['304_diagnosis']}`。连续两窗使用同一原 Gate。"
+          "归档 E 末态续算从不同初始场出发，用于数值诊断。",
+          f"A/B 主窗复现判定 `{check['status']}`。历史与复算 B−A 基底窗均值差分别为 "
+          f"{_fmt(check.get('original_delta_K'))} 和 {_fmt(check.get('repeat_delta_K'))} K，"
+          f"复算末值热阻差 {_fmt(check.get('repeat_delta_R_K_W'),8)} K/W。"
+          "预定主窗为绝对步 3300–3500。固定网格重复性结论不外推为网格无关性。"]
+    measurements=[]
+    for run in linked["runs"]:
+        data.append(f"版本 `{run['execution_version_id']}`，计划 `{run['plan']}`，"
+                    f"审批 `{run['review_id']}`，代码 `{run['code_sha256']}`。"
+                    f"预算 {run['followup']['seconds']} s，Courant {run['followup']['pseudo_courant']}，"
+                    f"状态 `{run['status']}`。{run.get('error') or ''}")
+        for job in run['jobs']:
+            m=job.get('metrics') or {}
+            measurements.append((job['trial_id'],job['job_id'],job['campaign_id'],job['worker_state'],
+                (job.get('gate') or {}).get('status','—'),_fmt(m.get('T_base_K')),_fmt(m.get('T_base_mean_201_K')),
+                _fmt(m.get('T_base_span_201_K')),_fmt(m.get('T_housing_max_K')),_fmt(m.get('T_housing_mean_K')),
+                _fmt(m.get('R_th_K_W'),8),job.get('iterations','—')))
+            data.append(f"Job `{job['job_id']}` · 结果 `{job['result_sha256']}` · "
+                        f"材料 `{job.get('material_sha256','—')}` · 输入 Case `{job.get('input_case_sha256','—')}` · "
+                        f"输入 Data `{job.get('input_data_sha256','—')}`。{job.get('error') or ''}")
+            if job.get('segments'):
+                data.append(_table(["绝对步","窗口 Gate","加热体最高温极差 K","加热体平均温极差 K",
+                    "能量残差末值","质量误差上界","热量误差上界"],
+                    [(m['native_last_iteration'],"PASS" if m['gate_window_passed'] else "FAIL",
+                      _fmt(m['thermal_guard']['temperature_spans_K'].get('heater_max_temperature')),
+                      _fmt(m['thermal_guard']['temperature_spans_K'].get('heater_avg_temperature')),
+                      f"{(m.get('residuals') or {}).get('energy',0):.6g}" if 'energy' in (m.get('residuals') or {}) else "—",
+                      _fmt(m['thermal_guard'].get('mass_error_max'),8),_fmt(m['thermal_guard'].get('heat_error_max'),8))
+                     for m in job['segments']]))
+    data.append(_table(["组","Job","Campaign","Worker","Gate","基底 K","基底窗均值 K","基底窗极差 K",
+                        "壳体最高 K","壳体均温 K","热阻 K/W","新增步"],measurements))
+    return data
 
 
 def archive(controller, task, session):

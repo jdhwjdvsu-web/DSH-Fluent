@@ -125,6 +125,9 @@ class ExecutionVersions:
         raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
 
     def create(self,task,request_id,base_sha,plan_object):
+        if "material_followup" in plan_object:
+            from .material_followup import create
+            return create(self,task,request_id,base_sha,plan_object)
         from .model_execution import PlanObject,mapping_contract,compile_plan
         c=self.c;reviews=c.app.state.reviews;self.db_ready()
         request_sha=digest([base_sha,plan_object]);identifier='execution-version-'+uuid5(NAMESPACE_URL,task+':'+request_id).hex
@@ -193,6 +196,9 @@ class ExecutionVersions:
     def preflight(self,task,session,plan_id,run):
         from .model_execution import compile_plan
         row=self.get(task,run['execution_version_id']);self.validate_inherited(row)
+        if 'material_followup' in row['plan_object']:
+            from .material_followup import preflight
+            return preflight(self,task,session,plan_id,run)
         path=Path(row['snapshot_path'])
         if sha(path)!=row['snapshot_sha256']:raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
         self.validate_recorded(task,json.loads(path.read_text(encoding='utf-8')),path)

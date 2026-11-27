@@ -70,7 +70,8 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, dia
     from .material_study import SELECTOR, TEMP_REPORTS, native_lines, validate_spec
     material = validate_spec(spec, point.values)
     if material:
-        lines.extend(native_lines(material, point.values))
+        checkpoint = (spec.execution_contract or {}).get('material_followup', {}).get('checkpoint')
+        lines.extend(native_lines(material, point.values, apply=not checkpoint))
         lines.append(f"__vp_applied[{SELECTOR!r}] = {point.values[SELECTOR]!r}")
     from .numerical_policy import solve_lines as numerical_policy_lines
     lines.extend(numerical_policy_lines(spec.solver.numerical_policy))
@@ -226,6 +227,9 @@ def build_design_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, dia
     from .execution_context import fresh_controlled
     if fresh_controlled(spec):
         lines.append("__vp_payload['execution_context_load_ack'] = __vp_execution_context_load_ack")
+        if (spec.execution_contract or {}).get('material_followup'):
+            lines.append("__vp_payload['material_pseudo_courant'] = "
+                         "{'initial': __vp_material_initial_courant, 'applied': __vp_material_courant}")
     if (spec.execution_contract or {}).get('diagnostic_request'):lines.append("__vp_payload['diagnostic_numerical_readback'] = __vp_diagnostic_numerics")
     if diagnostic_setup_prepared:
         from .diagnostic_capture import snapshot_lines
@@ -253,6 +257,20 @@ def build_evaluate_point_code(spec: ExperimentSpec, point: DesignPointSpec, *, c
         from .thermal_guard import setup_lines
         from .diagnostic_capture import initial_readback_lines
         setup=setup_lines(spec.solver.thermal_guard)
+        followup = (spec.execution_contract or {}).get('material_followup')
+        if followup:
+            # The frozen controls are read immediately after data load and before iteration.
+            control = "solver.settings.solution.controls.pseudo_time_method_local_time_step.pseudo_time_courant_number"
+            initial = 1
+            target = spec.solver.thermal_guard['pseudo_courant']
+            setup[1:1] = [f"__vp_material_initial_courant = {control}.get_state()"] if followup.get('checkpoint') else [
+                "__vp_material_initial_courant = None"]
+            if followup.get('checkpoint'):
+                setup[2:2] = [f"if __vp_material_initial_courant != {initial!r}:",
+                    "    raise ValueError('MATERIAL_FOLLOWUP_NATIVE_INITIAL_NUMERICS_CHANGED')"]
+            setup += [f"__vp_material_courant = {control}.get_state()",
+                      f"if __vp_material_courant != {target!r}:",
+                      "    raise ValueError('MATERIAL_FOLLOWUP_NATIVE_NUMERICS_CHANGED')"]
         # Read the loaded solver before ANY numerical setter. Do not reset to a
         # presumed value merely to manufacture the approved initial readback.
         lines.extend(setup[:1]+initial_readback_lines(spec)+setup[1:])

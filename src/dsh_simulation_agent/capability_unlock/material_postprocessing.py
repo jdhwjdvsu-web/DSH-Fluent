@@ -46,22 +46,11 @@ def receipt(controller, task, run):
 
 
 def _frozen_run(controller, task, session):
-    from .material_study_compile import _delegated
+    from .material_followup import parent
 
-    approved, scope = _delegated(controller, task, "execution")
-    identifier = approved["draft"]["payload"]["content"]["plan_id"]
-    broker = controller.execution
-    run = broker.status(task, identifier)
-    if not run.get("plan") or run["status"] == "RUNNING" or run.get("session") != session:
-        raise ValueError("MATERIAL_SAVED_FIELD_REVIEW_REQUIRES_TERMINAL_CAMPAIGN")
-    plan_file = safe_path(controller.workspace, controller.workspace / "execution-plan-records" / (identifier + ".json"), exists=True)
-    plan = _load(plan_file)
-    binding = plan["payload"]["native_spec"]["execution_contract"]["material_study"]
-    if (not run.get("jobs") or binding["scope_sha256"] != scope or (plan["task"], plan["session"]) != (task, session)
-            or plan["sha256"] != digest(plan["payload"])
-            or approved["review"]["id"] != run["review_id"]
-            or binding != approved["draft"]["payload"]["content"]["compiled_contract"]["material_study"]):
-        raise ValueError("MATERIAL_SAVED_FIELD_PLAN_BINDING_CHANGED")
+    run, plan, _, binding = parent(controller, task)
+    if run['session'] != session or not run['jobs']:
+        raise ValueError('MATERIAL_SAVED_FIELD_REVIEW_REQUIRES_TERMINAL_CAMPAIGN')
     return run, plan, binding
 
 

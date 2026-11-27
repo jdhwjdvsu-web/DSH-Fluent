@@ -410,6 +410,8 @@ class FluentExperimentRunner:
         await self._check_session("after_trial", stem)
         payload = extract_result_payload(stdout)
         numerical_base=payload.get('diagnostic_numerical_readback')
+        material_followup=(self.spec.execution_contract or {}).get('material_followup')
+        followup_courant=payload.get('material_pseudo_courant')
         field_snapshots=[]
         if fresh_controlled(self.spec):
             ack = payload.get('execution_context_load_ack') or {}
@@ -432,6 +434,7 @@ class FluentExperimentRunner:
             segment_stdout = stdout
             segment_budget = policy.base_iterations
             actual = 0
+            consecutive = 0
             while True:
                 segment_count = parse_iteration_statistics(segment_stdout,
                     initial_segment_iterations=segment_budget-policy.thermal_window_size)['iterations_actual']
@@ -453,9 +456,30 @@ class FluentExperimentRunner:
                     current_reports, temperatures, integrity = {}, {}, False
                 classification = classify_convergence(policy, guard_evaluation, current_reports,
                     segment_stdout, integrity=integrity, temperature_readback=temperatures)
-                reason = stop_reason(classification, actual, policy)
-                extension_audit.append(dict(iterations_actual=actual, classification=classification,
-                    stop_reason=reason, thermal_guard=guard_evaluation, policy_digest=policy.digest))
+                effective = classification
+                entry = dict(iterations_actual=actual, classification=classification,
+                    thermal_guard=guard_evaluation, policy_digest=policy.digest)
+                if material_followup:
+                    native_stop = parse_iteration_statistics(segment_stdout)['last_iteration_number']
+                    expected_start = material_followup['start_iterations'][name]
+                    if actual is None or native_stop != expected_start + actual:
+                        raise FluentExperimentError('Material follow-up native iteration provenance changed')
+                    initial = 1 if material_followup.get('checkpoint') else None
+                    if followup_courant != {'initial':initial,'applied':material_followup['pseudo_courant']}:
+                        raise FluentExperimentError('Material follow-up numerical readback missing')
+                    if classification != 'NON_EXTENDABLE_FAILURE':
+                        from .material_study import evaluate_measurements
+                        entry['material_study'] = evaluate_measurements(self.spec, values, payload,
+                            current_reports, payload['thermal_history_raw'], native_stop)
+                    entry.update(native_last_iteration=native_stop, gate_window_passed=classification=='CONVERGED',
+                                 residuals=parse_last_residuals(segment_stdout))
+                    consecutive = consecutive + 1 if classification=='CONVERGED' else 0
+                    required = material_followup.get('consecutive_passes',1)
+                    if classification=='CONVERGED' and consecutive<required and actual<policy.maximum_iterations:
+                        effective = 'EXTENDABLE_NOT_CONVERGED'
+                    entry['consecutive_passes'] = consecutive
+                reason = stop_reason(effective, actual, policy)
+                extension_audit.append({**entry,'stop_reason':reason})
                 atomic_json(self.output_dir / 'iteration_checks' / f'{stem}.json', extension_audit)
                 if reason is not None:
                     break
@@ -611,6 +635,11 @@ class FluentExperimentRunner:
             result['execution_context'] = {**payload['execution_context_load_ack'],
                 'mcp_server_epoch_id':self._session_observation.mcp_server_epoch_id,
                 'connection_generation':self._session_observation.connection_generation}
+        if material_followup:
+            result['material_followup_readback']={'pseudo_courant':followup_courant,
+                'start_iteration':material_followup['start_iterations'][name],
+                'consecutive_passes':consecutive,
+                'sustained':consecutive>=material_followup.get('consecutive_passes',1)}
         if payload.get('diagnostic_numerical_readback') is not None:
             result['diagnostic_numerical_readback']=payload['diagnostic_numerical_readback']
         if capture_config:

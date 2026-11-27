@@ -287,10 +287,17 @@ def validate_spec(spec, parameters=None):
         raise ValueError('MATERIAL_STUDY_WORKER_BINDING_INVALID')
     value = binding['contract']
     guard = spec.solver.thermal_guard or {}
+    followup = (spec.execution_contract or {}).get('material_followup') or {}
+    checkpoint = followup.get('checkpoint')
+    original = (CASE_SHA256, DATA_SHA256)
+    source = (spec.connection.baseline_sha256, guard.get('data_sha256'))
+    allowed = source == original or (checkpoint and followup.get('kind') == 'correct_e'
+        and source == (checkpoint['case_sha256'], checkpoint['data_sha256']))
+    if checkpoint and parameters is not None and material_group(value, parameters)['group'] != 'E':
+        raise ValueError('MATERIAL_CHECKPOINT_REQUIRES_GROUP_E')
     if (len(spec.parameters) != 1 or spec.parameters[0].name != SELECTOR
             or spec.parameters[0].collection_path != KEY
-            or spec.connection.baseline_sha256 != CASE_SHA256
-            or guard.get('data_sha256') != DATA_SHA256
+            or not allowed
             or guard.get('window') != 201 or guard.get('heat_source_W') != 100
             or (spec.execution_contract or {}).get('execution_context_mode') != 'FRESH_CONTROLLED'
             or spec.solver.initialization != 'none'):
@@ -300,9 +307,10 @@ def validate_spec(spec, parameters=None):
     return value
 
 
-def copy_inputs(case, data, directory):
+def copy_inputs(case, data, directory, *, expected=None):
     paths = {'case': Path(case), 'data': Path(data)}
-    expected = {'case': CASE_SHA256, 'data': DATA_SHA256}
+    if expected is None:
+        expected = {'case': CASE_SHA256, 'data': DATA_SHA256}
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     output = {}
@@ -322,12 +330,19 @@ def worker_copy(spec, parameters, directory):
     value = validate_spec(spec, parameters)
     if value is None:
         return spec
-    paths = copy_inputs(spec.connection.connect_kwargs['case_file_name'],
-                        spec.solver.thermal_guard['data_file'], directory)
-    conn = replace(spec.connection, connect_kwargs={**spec.connection.connect_kwargs,
-        'case_file_name': paths['case']})
+    followup = (spec.execution_contract or {}).get('material_followup') or {}
+    checkpoint = followup.get('checkpoint')
+    if checkpoint:
+        expected = {key: checkpoint[key + '_sha256'] for key in ('case','data')}
+        paths = copy_inputs(checkpoint['case'], checkpoint['data'], directory, expected=expected)
+    else:
+        expected = {'case': CASE_SHA256, 'data': DATA_SHA256}
+        paths = copy_inputs(spec.connection.connect_kwargs['case_file_name'],
+                            spec.solver.thermal_guard['data_file'], directory)
+    conn = replace(spec.connection, baseline_sha256=expected['case'],
+                   connect_kwargs={**spec.connection.connect_kwargs,'case_file_name':paths['case']})
     solver = replace(spec.solver, thermal_guard={**spec.solver.thermal_guard,
-        'data_file': paths['data']})
+        'data_file': paths['data'],'data_sha256':expected['data']})
     return replace(spec, connection=conn, solver=solver)
 
 

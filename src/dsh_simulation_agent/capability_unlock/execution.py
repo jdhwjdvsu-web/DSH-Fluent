@@ -74,6 +74,11 @@ class ExecutionBroker:
             if plan.get('recorded_evidence_only'):
                 row=self.versions.get(plan['task'],plan['execution_version_id'])
                 self.versions.validate_inherited(row)
+                followup=p['native_spec'].get('execution_contract',{}).get('material_followup')
+                if followup:
+                    from .material_followup import admission
+                    admission(c,plan['task'],followup)
+                    return {str(i):path for i,path in enumerate(plan['files'])}
                 path=Path(row['snapshot_path'])
                 if sha(path)!=row['snapshot_sha256']:raise ValueError('EXECUTION_VERSION_EVIDENCE_INVALID')
                 self.versions.validate_recorded(plan['task'],json.loads(path.read_text(encoding='utf-8')),path)
@@ -359,8 +364,9 @@ class ExecutionBroker:
         study=contract.get('material_study')
         if study:
             from dsh_fluent.material_study import SELECTOR
-            if points!=[{SELECTOR:i} for i in range(5)]:
-                raise ValueError('MATERIAL_STUDY_REQUIRES_ORDERED_A_TO_E')
+            groups=(contract.get('material_followup') or {}).get('groups',list("ABCDE"))
+            if points!=[{SELECTOR:"ABCDE".index(g)} for g in groups]:
+                raise ValueError('MATERIAL_STUDY_REQUIRES_ORDERED_APPROVED_GROUPS')
         for i,values in enumerate(points):
             normalized,gate=validate_parameter_values(experiment.semantic_spec,values)
             if not gate.passed:raise ValueError('FIXED_POINT_OUTSIDE_QUALIFIED_DOMAIN')
@@ -368,7 +374,7 @@ class ExecutionBroker:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
             name='diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i)
             if i==1 and fixed_grid.uses_local_comparison(grid):name='baseline-repeat'
-            if study:name='ABCDE'[i]
+            if study:name=groups[i]
             output.append({'name':name,'parameters':normalized})
         return output
 
@@ -588,6 +594,8 @@ class ExecutionBroker:
             from .material_study_results import project
             summary['experiment_mode']='HOUSING_MATERIAL_STUDY'
             summary['material_comparison']=project(rows, study, summary.get('verification'))
+            if execution_contract.get('material_followup'):
+                summary['material_followup']=execution_contract['material_followup']
         if local:
             from .local_improvement import assess
             summary['improvement']=assess(rows,reuse[2],summary.get('verification'),summary.get('best_params'),
@@ -608,6 +616,7 @@ class ExecutionBroker:
             **({'diagnostic_target':plan['payload']['diagnostic_target']} if plan['payload'].get('diagnostic_target') else {}),
             **({'fixed_grid':raw['execution_contract']['fixed_grid']} if raw.get('execution_contract',{}).get('fixed_grid') else {}),
             **({'material_study':raw['execution_contract']['material_study']} if raw.get('execution_contract',{}).get('material_study') else {}),
+            **({'material_followup':raw['execution_contract']['material_followup']} if raw.get('execution_contract',{}).get('material_followup') else {}),
             'solver':raw['solver'],'reports':raw['reports'],'objective':raw['objective'],
             **({'temperature_sampling':raw.get('execution_contract',{}).get('temperature_sampling')} if raw.get('execution_contract',{}).get('temperature_sampling') else {}),
             'plan_id':plan['id'],'budget':{k:plan.get(k) for k in ('evaluations','iterations','trial_limit','verification_limit','seconds')}}
@@ -647,7 +656,7 @@ class ExecutionBroker:
 
     @staticmethod
     def scientific_contract(public):
-        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target','fixed_grid','material_study') if k in public}
+        return {k:public[k] for k in ('fixed_points','solver','reports','objective','budget','execution_kind','temperature_sampling','diagnostic_target','fixed_grid','material_study','material_followup') if k in public}
 
     def prepare(self, task, identifier, seconds, *, recorded_only=False):
         # Publishing a new technical handle and reserving an approved campaign
@@ -707,6 +716,13 @@ class ExecutionBroker:
                     'independent_best_recompute':plan['verification_limit'],'total_budget_seconds':seconds,'total_runs':plan['evaluations'],
                     'initialization':solver['initialization'],'temperature_sampling':public.get('temperature_sampling')},
                 verification_strategy='本版本不执行独立复算。' if not plan['verification_limit'] else str(plan['verification_limit'])+'次预算内独立复算。')
+            followup=public.get('material_followup')
+            if followup:
+                groups="、".join(followup['groups'])
+                content['summary']=f"材料关联复核 {groups}。{seconds} 秒共享硬预算，单组最多 {followup['maximum_iterations']} 步。"
+                source='E 组归档检查点独立重载' if followup.get('checkpoint') else '原始输入独立重载'
+                content['scope']=f"仅 {groups}。{source}。伪 Courant {followup['pseudo_courant']}。"
+                content['verification_strategy']='本版各组作业即为独立重载复算。' if followup['kind']=='independent_reload' else '本版仅执行 304 数值纠错。'
             content.update(execution_version_id=row['version_id'],execution_version_number=row['number'],
                 base_execution_sha=row['base_execution_sha'],compile_mode='RECORDED_EVIDENCE_NO_SOLVER',
                 temperature_history_scope=plan['plan_object'].get('temperature_history_scope','window'))
@@ -726,7 +742,9 @@ class ExecutionBroker:
                 or recover and (approved['review']['id']!=run['review_id']
                     or approved['draft']['sha']!=run['recovery']['approval_draft_sha256'])):
             raise ValueError('APPROVED_EXECUTION_PLAN_REQUIRED')
-        plan, experiment, registry = self.restore_plan(plan_id) if recover else self._current(task,plan_id)
+        stored=self.restore_plan(plan_id)[0]
+        followup=stored['payload']['native_spec'].get('execution_contract',{}).get('material_followup')
+        plan, experiment, registry = self.restore_plan(plan_id) if recover else self._current(task,plan_id,recorded_only=bool(followup))
         if plan['session']!=session:raise ValueError('EXECUTION_TASK_SESSION_MISMATCH')
         validate_experiment(experiment,registry)
         output = c.task_output(task,plan_id)/'campaign'
@@ -818,7 +836,7 @@ class ExecutionBroker:
                                     state['failed']=True
                                 if kind=='verification' and not complete:
                                     raise ValueError('INDEPENDENT_VERIFICATION_EVIDENCE_INCOMPLETE')
-                            elif not gate.passed:state['failed']=True
+                            elif not gate.passed and not (followup and followup['kind']=='independent_reload'):state['failed']=True
                             c.app.state.store.event(task,'ui.execution.result',{'name':name,'gate':gate.to_dict()})
                             return value
                         except BaseException:
@@ -914,7 +932,8 @@ class ExecutionBroker:
                         row['qualification']='FAIL'
                 records.append(row)
                 atomic_json(output/'point_results'/f'point-{i:04d}.json',row)
-                if row.get('qualification','PASS' if gate.passed else 'FAIL') not in {'PASS','TEMPERATURE_STABILITY_FAIL'}:break
+                independent_pair=(experiment.native_spec.execution_contract or {}).get('material_followup',{}).get('kind')=='independent_reload'
+                if not independent_pair and row.get('qualification','PASS' if gate.passed else 'FAIL') not in {'PASS','TEMPERATURE_STABILITY_FAIL'}:break
         finally:
             await runner.close_session()
         return records

@@ -45,6 +45,7 @@ class MaterialStudyDelegation(BaseModel):
     task_id: str = Field(pattern=r'^p1-task-[a-f0-9]{32}$')
     session_id: str = Field(pattern=r'^simulation-[a-f0-9]{32}$')
     actor: Literal['Codex']
+    followup_draft_sha: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     authorization_source: str = Field(min_length=40, max_length=20000)
     authorization_reference: str = Field(min_length=8, max_length=500)
     case_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
@@ -76,12 +77,29 @@ def matches_plan_fingerprint(plan, expected):
     return False
 
 
+def followup_authority(draft):
+    content = draft['payload']['content']
+    compiled = content.get('compiled_contract') or {}
+    followup = compiled.get('material_followup')
+    if not followup:
+        return None
+    return {
+        'followup_draft_sha': draft['sha'],
+        'followup_sha256': fingerprint(followup),
+        'parent_review_id': followup['parent_review_id'],
+    }
+
+
 class Delegations:
     def __init__(self, app, security, reviews):
         self.app, self.security, self.reviews = app, security, reviews
         with reviews.store.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS ui_diagnostic_delegations '
                        '(id TEXT PRIMARY KEY, task_id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, token_sha TEXT NOT NULL)')
+
+            db.execute('''CREATE TABLE IF NOT EXISTS ui_material_followup_delegations
+                (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, draft_sha TEXT NOT NULL,
+                 payload TEXT NOT NULL, token_sha TEXT NOT NULL, UNIQUE(task_id,draft_sha))''')
 
     def create(self, body):
         if isinstance(body, MaterialStudyDelegation):
@@ -150,14 +168,37 @@ class Delegations:
             raise ValueError('MATERIAL_STUDY_DELEGATION_INPUT_IDENTITY_MISMATCH')
         if not callable(getattr(self.app.state, 'material_study_review_scope', None)):
             raise ValueError('MATERIAL_STUDY_REVIEW_ADMISSION_UNAVAILABLE')
+        extra = {}
+        if body.followup_draft_sha:
+            stage = self.reviews.current(body.task_id)['stages']['execution']
+            draft = stage.get('draft')
+            if stage['status'] != 'AWAITING_REVIEW' or not draft or draft['sha'] != body.followup_draft_sha:
+                raise ValueError('MATERIAL_FOLLOWUP_DELEGATION_REQUIRES_CURRENT_DRAFT')
+            extra = followup_authority(draft)
+            if not extra:
+                raise ValueError('MATERIAL_FOLLOWUP_DELEGATION_REQUIRES_LINKED_PLAN')
         with self.reviews.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             owner = db.execute('SELECT owner_id FROM ui_task_owners WHERE task_id=?', (body.task_id,)).fetchone()
             if not owner:
                 raise ValueError('DELEGATION_OWNER_REQUIRED')
-            if db.execute('SELECT 1 FROM ui_reviews WHERE task_id=?', (body.task_id,)).fetchone():
+            if extra:
+                receipt = db.execute('''SELECT r.decision,a.payload FROM ui_reviews r
+                    JOIN ui_review_authorities a ON a.review_id=r.id
+                    WHERE r.id=? AND r.task_id=? AND r.stage='execution' ''',
+                    (extra['parent_review_id'], body.task_id)).fetchone()
+                if not receipt or receipt[0] != 'accept':
+                    raise ValueError('MATERIAL_FOLLOWUP_PARENT_APPROVAL_REQUIRED')
+                parent = json.loads(receipt[1])
+                if parent.get('scope') != body.scope or parent.get('followup_draft_sha'):
+                    raise ValueError('MATERIAL_FOLLOWUP_PARENT_APPROVAL_REQUIRED')
+                extra['mapping_authority_id'] = parent['id']
+                if db.execute('SELECT 1 FROM ui_material_followup_delegations WHERE task_id=? AND draft_sha=?',
+                              (body.task_id, body.followup_draft_sha)).fetchone():
+                    raise ValueError('DELEGATION_ALREADY_REGISTERED_NO_REISSUE')
+            elif db.execute('SELECT 1 FROM ui_reviews WHERE task_id=?', (body.task_id,)).fetchone():
                 raise ValueError('DELEGATION_MUST_PRECEDE_REVIEWS')
-            if db.execute('SELECT 1 FROM ui_diagnostic_delegations WHERE task_id=?', (body.task_id,)).fetchone():
+            elif db.execute('SELECT 1 FROM ui_diagnostic_delegations WHERE task_id=?',(body.task_id,)).fetchone():
                 raise ValueError('DELEGATION_ALREADY_REGISTERED_NO_REISSUE')
             identifier = 'delegation-' + uuid4().hex
             token = secrets.token_urlsafe(32)
@@ -173,8 +214,16 @@ class Delegations:
                 'case_sha256': body.case_sha256, 'data_sha256': body.data_sha256,
                 'created_at': now(), 'expires_at': time.time() + 8 * 3600,
             }
-            db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
-                       (identifier, body.task_id, json.dumps(record, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
+            if extra:
+                record.update(extra, allowed_stages=['execution'],
+                    allowed_operations={'execution': 'submit_linked_material_jobs'})
+                db.execute('INSERT INTO ui_material_followup_delegations VALUES(?,?,?,?,?)',
+                           (identifier,body.task_id,body.followup_draft_sha,
+                            json.dumps(record,ensure_ascii=False),hashlib.sha256(token.encode()).hexdigest()))
+            else:
+                db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
+                           (identifier,body.task_id,json.dumps(record,ensure_ascii=False),
+                            hashlib.sha256(token.encode()).hexdigest()))
         self.reviews.store.event(body.task_id, 'ui.material_study_delegation_registered', record)
         return {'delegation': record, 'credential': identifier + '.' + token}
 
@@ -197,6 +246,10 @@ class Delegations:
         scope = getattr(self.app.state, 'material_study_review_scope', None)
         if not callable(scope):
             raise ValueError('MATERIAL_STUDY_REVIEW_ADMISSION_UNAVAILABLE')
+        extra = followup_authority(draft) if stage == 'execution' else None
+        if (bool(extra) != bool(record.get('followup_draft_sha'))
+                or extra and any(record.get(key) != value for key,value in extra.items())):
+            raise ValueError('MATERIAL_FOLLOWUP_DELEGATION_SCOPE_CHANGED')
         study_sha = scope(task, stage, draft)
         if not isinstance(study_sha, str) or not re.fullmatch(r'[a-f0-9]{64}', study_sha):
             raise ValueError('DELEGATED_MATERIAL_STUDY_SCOPE_UNVERIFIED')
@@ -208,6 +261,7 @@ class Delegations:
                   'scope', 'task_id', 'session_id', 'case_sha256', 'data_sha256', 'binding_sha256')
         return {
             **{field: record[field] for field in fields},
+            **({**extra, 'mapping_authority_id': record['mapping_authority_id']} if extra else {}),
             'operation': record['allowed_operations'][stage], 'stage': stage,
             'draft_sha256': draft_sha, 'dependency_sha256': dependency, 'study_sha256': study_sha,
         }
@@ -225,6 +279,9 @@ class Delegations:
         except ValueError: raise HTTPException(403, 'DELEGATION_CREDENTIAL_REQUIRED') from None
         with self.reviews.store.db() as db:
             row = db.execute('SELECT payload,token_sha FROM ui_diagnostic_delegations WHERE id=? AND task_id=?', (identifier, task)).fetchone()
+            if not row:
+                row = db.execute('SELECT payload,token_sha FROM ui_material_followup_delegations WHERE id=? AND task_id=?',
+                                 (identifier, task)).fetchone()
         if not row or not hmac.compare_digest(row['token_sha'], hashlib.sha256(token.encode()).hexdigest()):
             raise HTTPException(403, 'DELEGATION_NOT_AUTHORIZED')
         record = json.loads(row['payload'])
