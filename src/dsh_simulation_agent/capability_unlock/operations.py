@@ -20,6 +20,23 @@ class Operations:
             db.row_factory=sqlite3.Row
             yield db
 
+    def reconcile_prestart_rejection(self, task, plan_id, plan_sha, iterations, evidence):
+        """Retire an unresolved reservation after its durable Worker admission was verified."""
+        operation='campaign:'+plan_id
+        key='campaign-'+plan_id
+        request=digest([{'plan':plan_sha},operation,iterations])
+        with self.lock,self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            old=db.execute('SELECT * FROM operations WHERE task=? AND key=?',(task,key)).fetchone()
+            if (not old or old['operation']!=operation or old['request']!=request
+                    or old['iterations']!=iterations or old['state'] not in {'UNCERTAIN','FAILED_CONFIRMED'}):
+                raise ValueError('EXACT_PRESTART_OPERATION_RESERVATION_REQUIRED')
+            if old['state']=='FAILED_CONFIRMED':
+                return False
+            db.execute("UPDATE operations SET state='FAILED_CONFIRMED',result=? WHERE task=? AND key=?",
+                       (canonical(evidence),task,key))
+            return True
+
     def execute(self,task,key,operation,request,action,*,iterations=0,iteration_limit=100000,parent_key=None,resume_campaign=False):
         if type(iterations) is not int or iterations<0 or iterations>iteration_limit:
             raise ValueError('EXECUTION_BUDGET_EXHAUSTED')

@@ -151,3 +151,20 @@ def test_resource_replacement_requires_durable_worker_prestart_evidence(tmp_path
     (job/"job.json").write_text(json.dumps({**document,"started_at":"already started"}))
     with pytest.raises(ValueError,match="NEEDS_PRESTART_REJECTION"):
         resource_rejection(controller,"task","plan")
+
+
+def test_prestart_reconciliation_only_retires_exact_reservation(tmp_path):
+    from dsh_simulation_agent.capability_unlock.operations import Operations
+
+    ops=Operations(tmp_path)
+    plan="execution-test"
+    proof={"job_id":"job-rejected","job_sha256":"actual-hash"}
+    def stop():
+        raise ValueError("capacity below Worker floor")
+    with pytest.raises(ValueError,match="below Worker"):
+        ops.execute("task","campaign-"+plan,"campaign:"+plan,{"plan":"persisted-sha"},stop,iterations=1000)
+    with pytest.raises(ValueError,match="EXACT_PRESTART"):
+        ops.reconcile_prestart_rejection("task",plan,"tampered",1000,proof)
+    assert ops.reconcile_prestart_rejection("task",plan,"persisted-sha",1000,proof)
+    assert not ops.reconcile_prestart_rejection("task",plan,"persisted-sha",1000,proof)
+    assert ops.execute("task","campaign-next","campaign:next",{},lambda:{"started":True}) == {"started":True}

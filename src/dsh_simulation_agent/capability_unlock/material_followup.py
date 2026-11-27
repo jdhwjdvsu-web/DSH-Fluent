@@ -160,11 +160,19 @@ def create(versions,task,request_id,base_sha,plan_object):
             if prior.get("kind")==cfg["kind"] and set(prior["groups"]).intersection(groups):
                 overlaps.append((previous,prior))
     if cfg.get("resource_retry_of"):
-        if (len(overlaps)!=1 or overlaps[0][0]["plan"]!=cfg["resource_retry_of"]
-                or overlaps[0][1].get("resource_retry_of")
-                or any(overlaps[0][1].get(k)!=v for k,v in cfg.items() if k!="resource_retry_of")):
+        previous_id=cfg["resource_retry_of"]
+        initial=next(((run,prior) for run,prior in overlaps if run["plan"]==previous_id),None)
+        abandoned_replacement=[run for run,prior in overlaps if run["plan"]!=previous_id
+                                and prior.get("resource_retry_of")==previous_id
+                                and run["status"]=="FAILED_REQUIRES_REVIEW"
+                                and run.get("error")=="PREVIOUS_OPERATION_UNCERTAIN_STOP"
+                                and not Path(run["output"]).exists()
+                                and not broker.status(task,run["plan"])["jobs"]]
+        if (not initial or initial[1].get("resource_retry_of")
+                or len(overlaps)!=len(abandoned_replacement)+1 or len(abandoned_replacement)>1
+                or any(initial[1].get(k)!=v for k,v in cfg.items() if k!="resource_retry_of")):
             raise ValueError("MATERIAL_RESOURCE_REPLACEMENT_SCOPE_CHANGED")
-        choice["resource_rejection"]=resource_rejection(c,task,cfg["resource_retry_of"])
+        choice["resource_rejection"]=resource_rejection(c,task,previous_id)
         if choice["resource_rejection"]["deadline_utc"]-time.time()<300:
             raise ValueError("MATERIAL_RESOURCE_REPLACEMENT_BUDGET_EXPIRED")
     elif overlaps:
@@ -249,7 +257,19 @@ def preflight(versions,task,session,plan_id,run):
     c=versions.c
     plan,exp,registry=broker._current(task,plan_id,recorded_only=True)
     versions.validate_inherited(versions.get(task,run['execution_version_id']))
-    _delegated(c,task,'execution')
+    approved,_scope=_delegated(c,task,'execution')
+    authorization=approved['review']['authority']
+    choice=exp.native_spec.execution_contract['material_followup']
+    if choice.get('resource_retry_of'):
+        previous=choice['resource_retry_of']
+        proof=resource_rejection(c,task,previous)
+        if proof!=choice['resource_rejection']:
+            raise ValueError('MATERIAL_FOLLOWUP_RESOURCE_REJECTION_CHANGED')
+        _, prior=_read(c,previous)
+        if c.operations.reconcile_prestart_rejection(task,previous,prior['sha256'],prior['iterations'],proof):
+            c.app.state.store.event(task,'ui.execution.prestart_reconciled',
+                {'plan':previous,'replacement_plan':plan_id,'review_id':approved['review']['id'],
+                 'authority_id':authorization['id'],'worker_evidence':proof})
     native=native_for(c,task,session)
     if native.gateway is None:
         c.connect_native(task,session,c.resources(task),seconds=300)

@@ -185,7 +185,9 @@ class FluentJobController:
                 error=status.get("error") or f"Job ended as {job_state}",
             )
             failure=FluentExperimentError(status.get("error") or f"Fluent Job ended as {job_state}")
-            failure.termination_confirmed=status.get('termination_confirmed') is True
+            prestart_rejected=(job_state=='FAILED' and status.get('retry_safe') is True
+                               and 'started_at' in status and status['started_at'] is None)
+            failure.termination_confirmed=status.get('termination_confirmed') is True or prestart_rejected
             raise failure
         raise FluentExperimentError("Fluent Job exhausted its retry budget")
 
