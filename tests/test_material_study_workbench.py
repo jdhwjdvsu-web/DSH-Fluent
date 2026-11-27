@@ -119,3 +119,13 @@ def test_material_repeat_stays_anchored_to_the_preregistered_window():
     assert assess_repeat(historical,repeated,.1)["status"] == "REPEATED_ON_FIXED_GRID"
     repeated["A"]["primary_gate_passed"] = False
     assert assess_repeat(historical,repeated,.1)["status"] == "PRIMARY_WINDOW_NOT_QUALIFIED"
+
+
+def test_material_resource_replacement_requires_stable_execution_identity():
+    from dsh_simulation_agent.capability_unlock.material_followup import request
+    correction={"kind":"correct_e","groups":["E"],"seconds":1800,
+                "pseudo_courant":.5,"maximum_iterations":1000}
+    with pytest.raises(ValueError,match="INVALID_BOUNDED"):
+        request({"material_followup":{**correction,"resource_retry_of":"job-failed"}})
+    previous="execution-"+"a"*32
+    assert request({"material_followup":{**correction,"resource_retry_of":previous}})["resource_retry_of"] == previous

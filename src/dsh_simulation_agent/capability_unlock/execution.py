@@ -154,6 +154,11 @@ class ExecutionBroker:
                 run.update(deadline_utc=time.time()+plan['seconds'], budget_seconds=plan['seconds'])
             if plan.get('execution_version_id'):
                 run.update(execution_version_id=plan['execution_version_id'],phase='PREPARING',deadline_utc=time.time()+plan['seconds'])
+            technical=(contract.get('material_followup') or {}).get('resource_rejection')
+            if technical:
+                run['deadline_utc']=min(run['deadline_utc'],technical['deadline_utc'])
+                if time.time()>=run['deadline_utc']:
+                    raise ValueError('MATERIAL_RESOURCE_REPLACEMENT_BUDGET_EXPIRED')
             self.runs[plan_id]=run;self._save()
             self._launch(task,session,plan_id,plan,run)
             return dict(run)
@@ -722,6 +727,9 @@ class ExecutionBroker:
                 content['summary']=f"材料关联复核 {groups}。{seconds} 秒共享硬预算，单组最多 {followup['maximum_iterations']} 步。"
                 source='E 组归档检查点独立重载' if followup.get('checkpoint') else '原始输入独立重载'
                 content['scope']=f"仅 {groups}。{source}。伪 Courant {followup['pseudo_courant']}。"
+                rejection=followup.get('resource_rejection')
+                if rejection:
+                    content['summary']+=f" 资源拒绝作业 {rejection['job_id']} 从未开始求解。本版沿用该版本原截止时间。"
                 content['verification_strategy']='本版各组作业即为独立重载复算。' if followup['kind']=='independent_reload' else '本版仅执行 304 数值纠错。'
             content.update(execution_version_id=row['version_id'],execution_version_number=row['number'],
                 base_execution_sha=row['base_execution_sha'],compile_mode='RECORDED_EVIDENCE_NO_SOLVER',

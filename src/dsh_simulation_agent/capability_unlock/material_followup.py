@@ -2,7 +2,10 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 import json
+import re
+import time
 from uuid import NAMESPACE_URL, uuid5
 
 from dsh_fluent.execution_validation import digest, execution_payload
@@ -17,7 +20,10 @@ from .resources import safe_path, sha
 
 def request(plan_object):
     value = plan_object.get("material_followup")
-    if not isinstance(value,dict) or set(value)!={"kind","groups","seconds","pseudo_courant","maximum_iterations"}:
+    required={"kind","groups","seconds","pseudo_courant","maximum_iterations"}
+    if (not isinstance(value,dict) or not required.issubset(value) or set(value)-required-{"resource_retry_of"}
+            or "resource_retry_of" in value and (not isinstance(value["resource_retry_of"],str)
+                or not re.fullmatch(r'execution-[a-f0-9]{32}',value["resource_retry_of"]))):
         raise ValueError("INVALID_BOUNDED_MATERIAL_FOLLOWUP")
     kind,groups=value["kind"],value["groups"]
     if (kind not in ("independent_reload","correct_e") or not isinstance(groups,list)
@@ -92,7 +98,33 @@ def admission(controller, task, followup):
             raise ValueError('MATERIAL_FOLLOWUP_SOURCE_RESULT_CHANGED')
     if 'checkpoint' in followup and checkpoint(run,binding)!=followup['checkpoint']:
         raise ValueError('MATERIAL_FOLLOWUP_CHECKPOINT_CHANGED')
+    if followup.get('resource_retry_of') and resource_rejection(controller,task,followup['resource_retry_of'])!=followup['resource_rejection']:
+        raise ValueError('MATERIAL_FOLLOWUP_RESOURCE_REJECTION_CHANGED')
     return plan,binding
+
+
+def resource_rejection(controller, task, previous):
+    """Check the Worker refused admission before it acquired or changed Fluent."""
+    run = controller.execution.status(task, previous)
+    if run['status']!='FAILED_REQUIRES_REVIEW' or len(run['jobs'])!=1:
+        raise ValueError('MATERIAL_RESOURCE_REPLACEMENT_NEEDS_PRESTART_REJECTION')
+    job=run['jobs'][0]
+    assets=json.loads((controller.root.parent/'runtime-assets.json').read_text(encoding='utf-8'))
+    root=Path(assets['primary_jobs_root'])
+    directory=safe_path(root,root/'jobs'/job['job_id'],exists=True)
+    document_path=safe_path(directory,directory/'job.json',exists=True)
+    document=json.loads(document_path.read_text(encoding='utf-8'))
+    events_path=safe_path(directory,directory/'events.jsonl',exists=True)
+    events=[json.loads(line) for line in events_path.read_text(encoding='utf-8').splitlines()]
+    if (document.get('job_id')!=job['job_id'] or document.get('state')!='FAILED'
+            or document.get('started_at') is not None or document.get('retry_safe') is not True
+            or not re.fullmatch(r'available memory [0-9.]+ GiB is below [0-9.]+ GiB',document.get('error',''))
+            or (directory/'result.json').exists() or (directory/'solver_stdout').exists()
+            or [event['state'] for event in events]!=['CREATED','FAILED']
+            or any(event['job_id']!=job['job_id'] for event in events)):
+        raise ValueError('MATERIAL_RESOURCE_REPLACEMENT_NEEDS_PRESTART_REJECTION')
+    return {'job_id':job['job_id'],'job_sha256':sha(document_path),'events_sha256':sha(events_path),
+            'deadline_utc':run['deadline_utc'],'reason':document['error']}
 
 
 def create(versions,task,request_id,base_sha,plan_object):
@@ -120,12 +152,23 @@ def create(versions,task,request_id,base_sha,plan_object):
             "parent_plan_file_sha256":sha(original_path),"source_results":sources}
     if set(sources)!=set(groups):
         raise ValueError("MATERIAL_FOLLOWUP_SOURCE_RESULT_REQUIRED")
+    overlaps=[]
     for previous in broker.runs.values():
         if previous["task"]==task and previous.get("execution_version_id"):
             _, record=_read(c,previous["plan"])
             prior=record["payload"]["native_spec"]["execution_contract"].get("material_followup") or {}
             if prior.get("kind")==cfg["kind"] and set(prior["groups"]).intersection(groups):
-                raise ValueError("MATERIAL_FOLLOWUP_ALREADY_DISPATCHED")
+                overlaps.append((previous,prior))
+    if cfg.get("resource_retry_of"):
+        if (len(overlaps)!=1 or overlaps[0][0]["plan"]!=cfg["resource_retry_of"]
+                or overlaps[0][1].get("resource_retry_of")
+                or any(overlaps[0][1].get(k)!=v for k,v in cfg.items() if k!="resource_retry_of")):
+            raise ValueError("MATERIAL_RESOURCE_REPLACEMENT_SCOPE_CHANGED")
+        choice["resource_rejection"]=resource_rejection(c,task,cfg["resource_retry_of"])
+        if choice["resource_rejection"]["deadline_utc"]-time.time()<300:
+            raise ValueError("MATERIAL_RESOURCE_REPLACEMENT_BUDGET_EXPIRED")
+    elif overlaps:
+        raise ValueError("MATERIAL_FOLLOWUP_ALREADY_DISPATCHED")
     if cfg["kind"]=="correct_e":
         choice.update(checkpoint=checkpoint(run,binding), consecutive_passes=2)
     else:
