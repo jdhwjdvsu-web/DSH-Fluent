@@ -904,6 +904,8 @@ class ExecutionBroker:
         runner=MappingRunnerAdapter(experiment.semantic_spec,output,native_spec=experiment.native_spec,
             resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         records=[]
+        contract=getattr(experiment.native_spec,'execution_contract',None) or {}
+        independent_reloads=contract.get('material_followup',{}).get('kind')=='independent_reload'
         historical=historical or {}
         remaining=sum(p['name'] not in historical for p in points)
         try:
@@ -932,8 +934,7 @@ class ExecutionBroker:
                         row['qualification']='FAIL'
                 records.append(row)
                 atomic_json(output/'point_results'/f'point-{i:04d}.json',row)
-                independent_pair=(experiment.native_spec.execution_contract or {}).get('material_followup',{}).get('kind')=='independent_reload'
-                if not independent_pair and row.get('qualification','PASS' if gate.passed else 'FAIL') not in {'PASS','TEMPERATURE_STABILITY_FAIL'}:break
+                if not independent_reloads and row.get('qualification','PASS' if gate.passed else 'FAIL') not in {'PASS','TEMPERATURE_STABILITY_FAIL'}:break
         finally:
             await runner.close_session()
         return records
