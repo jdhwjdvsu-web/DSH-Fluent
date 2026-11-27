@@ -535,7 +535,7 @@ class ExecutionBroker:
             return MappingRunnerAdapter(spec,path,native_spec=experiment.native_spec,
                 resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         points=plan['payload']['fixed_points']
-        execution_contract=experiment.native_spec.execution_contract or {} if experiment is not None else {}
+        execution_contract=getattr(getattr(experiment, "native_spec", None), "execution_contract", None) or {}
         grid=execution_contract.get('fixed_grid')
         study=execution_contract.get('material_study')
         local=fixed_grid.uses_local_comparison(grid)
