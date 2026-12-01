@@ -1,6 +1,7 @@
 """Offline scoped-authority tests. No production approvals or Fluent."""
 import copy
 from uuid import uuid4
+import pytest
 from test_development_upload import dev, upload, create, HDF
 from test_scientific_review_workflow import publish
 
@@ -109,7 +110,8 @@ def test_local_delegation_keeps_existing_human_prior_and_covers_remaining_stages
     assert 'authority' not in app.state.reviews.require(t['id'],'prior')['review']
 
 
-def test_extension_delegation_advances_registered_drafts_and_launches_only_after_third_review(dev,monkeypatch):
+@pytest.mark.parametrize('sweep', [False, True])
+def test_frozen_grid_advances_registered_drafts_and_launches_only_after_third_review(dev,monkeypatch,sweep):
     import time
     from dsh_simulation_agent.capability_unlock import fixed_grid
     app,c,h,t,_,body,admin=provision(dev)
@@ -122,6 +124,11 @@ def test_extension_delegation_advances_registered_drafts_and_launches_only_after
             'reuse_job_results':{f'job-{i:020x}':'a'*64 for i in range(5)}}},
         'points':[dict(zip(bindings,p)) for p in fixed_grid.EXTENSION_ANGLES],
         'mode':'fixed_points','verify_best':True,'seconds':14400,'prior':'NONE'}
+    if sweep:
+        plan.update(points=[dict(zip(bindings,(-40, minus))) for minus in range(-45,46,5)],
+                    verify_best=False,seconds=2700)
+        plan['bindings'][fixed_grid.KEY]=fixed_grid.sweep_policy(19)
+        plan['proposal']['termination']=dict(max_trials=19,max_wall_time_seconds=51300)
     grant=c.post('/internal/diagnostic-delegations',headers=admin,json={**body,'plan_object':plan}).json()
     assert 'approved_plan_object' not in grant['delegation']
     headers={**h,'x-ui-delegation':grant['credential']}
@@ -135,6 +142,7 @@ def test_extension_delegation_advances_registered_drafts_and_launches_only_after
             app.state.reviews.publish(t['id'],args['stage'],args['content'],args['evidence_event_ids'])
         elif name=='simulation_prepare':
             assert args['snapshot_id']=='OFFLINE_SCAN'
+            assert args['plan_object']['points']==plan['points']
             publish(app,t,'execution',{'plan_object':args['plan_object'],'plan_id':'OFFLINE_EXECUTION'})
         return {'ok':True,'data':data}
     monkeypatch.setattr(app.state.capability.tools,'call',call)

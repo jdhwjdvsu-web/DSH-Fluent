@@ -263,9 +263,9 @@ class OwnedNative:
             save(out/'connect-failure.json',diagnostic)
             raise NativeConnectError(code,diagnostic) from exc
 
-    def reserve_runtime(self, seconds):
+    def reserve_runtime(self, seconds, *, maximum=21600):
         """Apply the computation's finite runtime budget for the current task."""
-        if type(seconds) is not int or not 1 <= seconds <= 21600:
+        if type(seconds) is not int or not 1 <= seconds <= maximum:
             raise ValueError('BOUNDED_RUNTIME_SECONDS_REQUIRED')
         with self.lock:
             if self.timer:

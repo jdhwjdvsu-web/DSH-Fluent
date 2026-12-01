@@ -238,7 +238,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
     grid=fixed_grid.request(plan.model_dump())
     # Preserve the byte-compatible native tool envelope. The reviewed binding
     # carries the refinement-only effective deadline and enters the plan hash.
-    seconds=grid['wall_budget_seconds'] if fixed_grid.has_extended_budget(grid) else plan.seconds
+    seconds=grid['wall_budget_seconds'] if fixed_grid.has_extended_budget(grid) or fixed_grid.is_sweep(grid) else plan.seconds
     if diagnostic and (plan.mode!='fixed_points' or plan.verify_best or not plan.points or len(plan.points)!=1 or plan.proposal.get('termination',{}).get('max_trials')!=1):
         raise ValueError('DIAGNOSTIC_REQUIRES_SINGLE_FIXED_TARGET_WITHOUT_OPTIMIZATION')
     approved=c.app.state.reviews.require(task,'mapping')['draft']['payload']['content']
@@ -293,7 +293,7 @@ def compile_plan(broker, task, session, snapshot_id, plan_object, *, recorded=No
         'solve_timeout_seconds':seconds,'connect_timeout_seconds':240,'client_timeout_seconds':60,'tool_timeout_seconds':120},
         # This is a shared campaign budget, not an equal per-point allocation.
         # The controller/Worker clamp each Job to the actual remaining deadline.
-        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':seconds,'heartbeat_seconds':2}}
+        'optimization':{'max_attempts_per_trial':1,'trial_timeout_seconds':plan.seconds if fixed_grid.is_sweep(grid) else seconds,'heartbeat_seconds':2}}
     endpoint='http://127.0.0.1:1/mcp' if recorded else native_for(c,task,session).require(task,session).endpoint
     experiment=compile_resolved_experiment(template,profile,resolved,reg,endpoint,task_id=task)
     def bind(spec):

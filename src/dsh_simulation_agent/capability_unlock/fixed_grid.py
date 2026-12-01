@@ -38,6 +38,42 @@ EXTENSION_POLICY = {**LOCAL_POLICY,'kind':'100w_local_extension.v1',
     'reuse_execution_id':'execution-4425608f8d2646bf9539db9e6a739fa7',
     'reuse_execution_sha256':'b19456403b35819d285620e57f2e09559e249e1a25f1479dcb863c3445f58e21'}
 BASELINES = {'baseline','baseline-repeat'}
+SWEEP_KIND = '100w_global_5deg_batch.v1'
+SWEEP_MAX_POINTS = 19
+SWEEP_POINT_SECONDS = 2700
+SWEEP_MAX_SECONDS = SWEEP_MAX_POINTS * SWEEP_POINT_SECONDS
+
+
+def is_sweep(grid):
+    return bool(grid and grid.get('kind') == SWEEP_KIND)
+
+
+def sweep_policy(count):
+    return {'kind': SWEEP_KIND, 'solver_changes': CHANGE,
+            'wall_budget_seconds': count * SWEEP_POINT_SECONDS}
+
+
+def sweep_request(plan, policy, variables):
+    names = ('ambient_inlet_plus', 'ambient_inlet_minus')
+    bindings = plan['bindings']
+    points = plan.get('points') or []
+    count = len(points)
+    if (len(bindings) != 3 or set(variables) != set(names)
+            or any(b.get('kind') != 'inlet_direction_angle_xy' for key,b in bindings.items() if key != KEY)
+            or not 1 <= count <= SWEEP_MAX_POINTS or policy != sweep_policy(count)
+            or plan['mode'] != 'fixed_points' or plan['verify_best'] is not False
+            or plan['seconds'] != SWEEP_POINT_SECONDS):
+        raise ValueError('EXACT_100W_SWEEP_BATCH_CONTRACT_REQUIRED')
+    axes = tuple(variables[name] for name in names)
+    angles = range(-45, 46, 5)
+    if any(set(point) != set(axes) or any(point[axis] not in angles for axis in axes) for point in points):
+        raise ValueError('SWEEP_BATCH_GRID_POINTS_REQUIRED')
+    if len({tuple(point[axis] for axis in axes) for point in points}) != count:
+        raise ValueError('SWEEP_BATCH_POINTS_MUST_BE_UNIQUE')
+    termination = plan['proposal']['termination']
+    if (termination['max_trials'], termination['max_wall_time_seconds']) != (count, policy['wall_budget_seconds']):
+        raise ValueError('SWEEP_BATCH_BUDGET_MISMATCH')
+    return policy
 
 
 def is_local(grid):
@@ -76,6 +112,8 @@ def request(plan):
     names = ('ambient_inlet_plus', 'ambient_inlet_minus')
     proposal = plan['proposal']
     policy = bindings[KEY]
+    if is_sweep(policy):
+        return sweep_request(plan, policy, variables)
     refined = is_refinement(policy)
     local = is_local(policy)
     extension = is_extension(policy)

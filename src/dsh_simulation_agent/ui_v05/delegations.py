@@ -148,7 +148,7 @@ class Delegations:
             if grid: record['scope'] = grid['kind']
             if human_prior_id:
                 record.update(human_prior_review_id=human_prior_id, allowed_stages=['mapping','execution'])
-            stored = {**record,'approved_plan_object':plan} if fixed_grid.is_extension(grid) else record
+            stored = {**record,'approved_plan_object':plan} if fixed_grid.is_extension(grid) or fixed_grid.is_sweep(grid) else record
             db.execute('INSERT INTO ui_diagnostic_delegations VALUES(?,?,?,?)',
                        (identifier, body.task_id, json.dumps(stored, ensure_ascii=False), hashlib.sha256(token.encode()).hexdigest()))
         self.reviews.store.event(body.task_id, 'ui.diagnostic_delegation_registered', record)
@@ -316,7 +316,8 @@ class Delegations:
         plan=record.get('approved_plan_object')
         if plan is None:return None
         from ..capability_unlock import fixed_grid
-        if (not fixed_grid.is_extension(fixed_grid.request(plan)) or fingerprint(plan)!=authority['plan_sha256']
+        grid=fixed_grid.request(plan)
+        if (not (fixed_grid.is_extension(grid) or fixed_grid.is_sweep(grid)) or fingerprint(plan)!=authority['plan_sha256']
                 or record['plan_sha256']!=authority['plan_sha256']):
             raise ValueError('DELEGATED_EXTENSION_PLAN_CHANGED')
         return plan

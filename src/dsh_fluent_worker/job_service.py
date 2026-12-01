@@ -55,6 +55,18 @@ class SingleWorkerJobService:
             grid=(spec.experiment_spec.get('execution_contract') or {}).get('fixed_grid') or {}
             maximum_seconds=21600 if grid.get('kind') in {
                 '100w_fixed_grid_refinement.v1','100w_local_refinement.v1','100w_local_extension.v1'} else 14400
+            from dsh_simulation_agent.capability_unlock import fixed_grid
+            if fixed_grid.is_sweep(grid):
+                contract=spec.experiment_spec['execution_contract']
+                count=budget.get('evaluations') if isinstance(budget,dict) else None
+                if (type(count) is not int or not 1<=count<=fixed_grid.SWEEP_MAX_POINTS
+                        or grid!=fixed_grid.sweep_policy(count) or budget.get('seconds')!=grid['wall_budget_seconds']
+                        or spec.timeout>fixed_grid.SWEEP_POINT_SECONDS
+                        or contract.get('execution_context_mode')!='FRESH_CONTROLLED'):
+                    raise ValueError('INVALID_SWEEP_BATCH_COMPUTE_BUDGET')
+                guard=spec.experiment_spec['solver']['thermal_guard']
+                fixed_grid.require_identity(spec.experiment_spec['connection']['baseline_sha256'],guard['data_sha256'])
+                maximum_seconds=grid['wall_budget_seconds']
             if (not isinstance(budget,dict) or set(budget)!={'evaluations','seconds'}
                     or type(budget['evaluations']) is not int or not 1<=budget['evaluations']<=101
                     or type(budget['seconds']) is not int or not 1<=budget['seconds']<=maximum_seconds):

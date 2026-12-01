@@ -375,9 +375,10 @@ class ExecutionBroker:
         for i,values in enumerate(points):
             normalized,gate=validate_parameter_values(experiment.semantic_spec,values)
             if not gate.passed:raise ValueError('FIXED_POINT_OUTSIDE_QUALIFIED_DOMAIN')
-            if i==0 and not diagnostic and normalized!=experiment.semantic_spec.design_points[0].values:
+            if i==0 and not diagnostic and not fixed_grid.is_sweep(grid) and normalized!=experiment.semantic_spec.design_points[0].values:
                 raise ValueError('FIXED_BASELINE_MUST_MATCH_QUALIFIED_INITIAL_VALUES')
             name='diagnostic' if diagnostic else 'baseline' if i==0 else 'candidate' if i==1 else 'candidate-'+str(i)
+            if fixed_grid.is_sweep(grid):name=f'sweep-{i+1:02d}'
             if i==1 and fixed_grid.uses_local_comparison(grid):name='baseline-repeat'
             if study:name=groups[i]
             output.append({'name':name,'parameters':normalized})
@@ -544,6 +545,11 @@ class ExecutionBroker:
         grid=execution_contract.get('fixed_grid')
         study=execution_contract.get('material_study')
         local=fixed_grid.uses_local_comparison(grid)
+        if fixed_grid.is_sweep(grid):
+            rows=await ExecutionBroker._point_records(experiment,output,registry,points,factory)
+            return {'experiment_mode':'FIXED_GRID_SWEEP','solved_points':len(rows),
+                    'points':rows+[{**p,'status':'not_run'} for p in points[len(rows):]],
+                    'best_status':'NOT_APPLICABLE_SWEEP'}
         if grid:
             reserve=grid['reserve_seconds_per_remaining_job']
             def can_start(jobs):
@@ -682,8 +688,10 @@ class ExecutionBroker:
         c = self.controller
         grid=(experiment.native_spec.execution_contract or {}).get('fixed_grid')
         refined=fixed_grid.has_extended_budget(grid)
-        if (type(seconds) is not int or not 1<=seconds<=(fixed_grid.REFINEMENT_SECONDS if refined else 14400)
-                or refined and seconds!=grid['wall_budget_seconds']):
+        sweep=fixed_grid.is_sweep(grid)
+        maximum=fixed_grid.SWEEP_MAX_SECONDS if sweep else fixed_grid.REFINEMENT_SECONDS if refined else 14400
+        if (type(seconds) is not int or not 1<=seconds<=maximum
+                or (refined or sweep) and seconds!=grid['wall_budget_seconds']):
             raise ValueError('BOUNDED_EXECUTION_SECONDS_REQUIRED')
         if seconds<experiment.resolved_task.task.termination.max_wall_time_seconds:
             raise ValueError('EXECUTION_TIME_BUDGET_TOO_SMALL')
@@ -792,7 +800,11 @@ class ExecutionBroker:
             if remaining < 1:raise ValueError('EXECUTION_TIME_BUDGET_EXHAUSTED')
             if not recover:output.mkdir()
             deadline=time.monotonic()+remaining
-            native_for(c,task,session).reserve_runtime(remaining)
+            native=native_for(c,task,session)
+            if fixed_grid.is_sweep(grid):
+                native.reserve_runtime(remaining, maximum=fixed_grid.SWEEP_MAX_SECONDS)
+            else:
+                native.reserve_runtime(remaining)
             # The validated campaign has a finite monotonic deadline.
             state = {'trials':int(recover),'verification':0,'failed':False,'names':{'baseline'} if recover else set()}
             def guard():
@@ -836,7 +848,10 @@ class ExecutionBroker:
                                 data=safe_path(c.workspace,str(case)[:-7]+'.dat.h5',exists=True)
                                 value['saved_case_data']={'case':str(case),'case_sha256':sha(case),
                                     'data':str(data),'data_sha256':sha(data)}
-                            if grid:
+                            if fixed_grid.is_sweep(grid):
+                                if not fixed_grid.evidence_complete(value):
+                                    raise ValueError('SWEEP_POINT_EVIDENCE_INCOMPLETE')
+                            elif grid:
                                 complete=fixed_grid.evidence_complete(value)
                                 if not complete or not gate.passed and (
                                         kind=='verification' or name in fixed_grid.BASELINES
@@ -913,7 +928,8 @@ class ExecutionBroker:
             resolved_task=experiment.resolved_task,registry=registry,native_runner_factory=factory)
         records=[]
         contract=getattr(experiment.native_spec,'execution_contract',None) or {}
-        independent_reloads=contract.get('material_followup',{}).get('kind')=='independent_reload'
+        independent_reloads=(fixed_grid.is_sweep(contract.get('fixed_grid'))
+                             or contract.get('material_followup',{}).get('kind')=='independent_reload')
         historical=historical or {}
         remaining=sum(p['name'] not in historical for p in points)
         try:

@@ -145,3 +145,32 @@ def test_cleanup_receipt_failure_never_claims_safe_retry(tmp_path,monkeypatch):
         assert result['state']=='ORPHANED' and result['retry_safe'] is False
         assert result['termination_confirmed'] is False
     asyncio.run(scenario())
+
+
+def test_global_sweep_worker_admits_nineteen_serial_jobs_and_preserves_caps(tmp_path):
+    from dsh_simulation_agent.capability_unlock import fixed_grid
+
+    async def scenario():
+        executor = RecordingExecutor()
+        service = SingleWorkerJobService(JobStore(tmp_path), executor)
+        experiment_spec = {
+            'connection': {'baseline_sha256': fixed_grid.CASE},
+            'solver': {'thermal_guard': {'data_sha256': fixed_grid.DATA}},
+            'execution_contract': {
+                'fixed_grid': fixed_grid.sweep_policy(19),
+                'compute_budget': {'evaluations':19, 'seconds':51300},
+                'execution_context_mode': 'FRESH_CONTROLLED',
+            },
+        }
+        jobs = [await service.submit_job({**job_spec(f'sweep-{i:02d}'), 'experiment_spec': experiment_spec})
+                for i in range(1, 20)]
+        states = await wait_terminal(service, *(job['job_id'] for job in jobs))
+        assert states == ['SUCCEEDED'] * 19
+        assert executor.calls == 19 and executor.max_active == 1
+        last = {**job_spec('sweep-20'), 'experiment_spec': experiment_spec}
+        with pytest.raises(ValueError, match='PLAN_EVALUATION_BUDGET_EXHAUSTED'):
+            await service.submit_job(last)
+        with pytest.raises(ValueError, match='INVALID_SWEEP_BATCH_COMPUTE_BUDGET'):
+            await service.submit_job({**last, 'timeout': 2701})
+
+    asyncio.run(scenario())
